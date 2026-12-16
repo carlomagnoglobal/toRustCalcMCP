@@ -3920,3 +3920,16 @@ fn test_free_noops_and_runtime() {
     assert_eq!(it.eval_render("runtime() >= 0").unwrap(), "1");
     assert_eq!(it.eval_render("base2()").unwrap(), "0");
 }
+
+#[test]
+fn test_hash_known_vectors() {
+    let mut it = torustcalcmcp::eval::Interp::new();
+    for (expr, want) in [
+        ("sha1(\"abc\")", "a9993e364706816aba3e25717850c26c9cd0d89d"),
+        ("md5(\"abc\")", "900150983cd24fb0d6963f7d28e17f72"),
+        ("crc32(\"123456789\")", "1985902208"),
+    ] {
+        let out = it.eval_render(expr).unwrap();
+        assert!(format!("{out:?}").contains(want), "{expr} -> {out:?}");
+    }
+}

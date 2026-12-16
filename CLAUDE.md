@@ -59,7 +59,7 @@ cargo test
 
 These reflect the exact environment this was developed in; adjust for a normal dev box.
 
-- **Toolchain:** developed against **rustc/cargo 1.75** (Ubuntu apt package).
+- **Toolchain:** requires **rustc/cargo 1.95+** (`rust-version` in Cargo.toml).
   `rustup` was *not* available (no network to `static.rust-lang.org`). If there is
   no toolchain:
   ```sh
@@ -74,7 +74,7 @@ These reflect the exact environment this was developed in; adjust for a normal d
   (`cp a/{x,y}` fails). Write explicit loops or full paths.
 - **Deliverables/outputs** (sandbox only): copy final files to
   `/mnt/user-data/outputs/` and present them; `target/` is intentionally not shipped.
-- MSRV-sensitive: stick to syntax that compiles on 1.75 (no newer std APIs).
+- MSRV-sensitive: stick to syntax that compiles on 1.95 (no newer std APIs).
 
 ---
 
@@ -156,7 +156,7 @@ live in `src/` and compile cleanly.
   notifications and must get **no** response; unknown method → JSON-RPC `-32601`.
 - **Two binaries must both keep working** after any change (`toRustCalcMCP` and
   `rcalc`). Run the §3 smoke tests + `cargo test` before declaring done.
-- **Keep MSRV 1.75.** If you add a dependency, run `cargo build --locked` and
+- **Keep MSRV 1.95.** If you add a dependency, run `cargo build --locked` and
   commit the updated `Cargo.lock`.
 
 ### How to add a builtin (worked example)
@@ -822,7 +822,7 @@ Read this to understand *why* the code looks the way it does before changing it.
    statement's value is printed (calc behaviour), so `x=7; x^2` prints `7` then `49`.
 10. **Known sharp edges for the next instance:** f64 transcendentals (#1); no
     user-defined functions / control flow yet (#2); `^` is power (bit-xor must be a
-    function, #3); sandbox shell is `dash` (no brace expansion); keep MSRV 1.75.
+    function, #3); sandbox shell is `dash` (no brace expansion); keep MSRV 1.75 (since raised to 1.95).
 
 ---
 

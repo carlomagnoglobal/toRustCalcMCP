@@ -181,7 +181,7 @@ docker run -i --rm ghcr.io/carlomagnoglobal/toRustCalcMCP:latest
 
 ### Option 2 Issues
 - **"cargo not found"** → Install Rust: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
-- **Compilation error** → Ensure Rust 1.75+: `rustc --version`
+- **Compilation error** → Ensure Rust 1.95+: `rustc --version`
 
 ### Option 3 Issues
 - **"docker: command not found"** → Install Docker Desktop

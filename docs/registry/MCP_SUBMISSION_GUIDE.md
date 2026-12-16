@@ -249,7 +249,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"calc_eval"
 | Requirement | Option 1 | Option 2 | Option 3 |
 |-------------|----------|----------|----------|
 | Disk Space | ~50 MB | ~1.5 GB | ~20 GB |
-| Runtime | None | Rust 1.75+ | Docker |
+| Runtime | None | Rust 1.95+ | Docker |
 | Network | No | Yes (during build) | Yes (during pull) |
 | Setup Time | 2 min | 5-10 min | 5-15 min |
 

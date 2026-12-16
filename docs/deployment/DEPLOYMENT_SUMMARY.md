@@ -19,7 +19,7 @@
 
 ### 2. **Source Build with Cargo (Option 2)**
 - ✅ Fully documented in DEPLOYMENT.md
-- ✅ Works on any system with Rust 1.75+
+- ✅ Works on any system with Rust 1.95+
 - ✅ Automatic build on first run if using cargo launch
 - ✅ Easy updates: `git pull` + rebuild
 

@@ -1,7 +1,8 @@
 [package]
 name = "torustcalcmcp"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
+rust-version = "1.95"
 description = "A Rust port of calc (lcn2/calc): exact-rational calculator usable as the `rcalc` CLI and as an MCP (JSON-RPC 2.0) server."
 license = "LGPL-2.1"
 authors = ["Elis Javier Mendez Perez"]
@@ -30,12 +31,11 @@ num-bigint  = "0.4"
 num-rational = "0.4"
 num-integer = "0.1"
 num-traits  = "0.2"
-serde       = { version = "1", features = ["derive"] }
-serde_json  = "1"
-sha1        = "0.10"
-md5         = "0.7"
-crc         = "3.0"
-rustyline   = "14"
+serde_json  = "1.0.157"
+sha1        = "0.11"
+md5         = "0.8"
+crc         = "3.4"
+rustyline   = "19"
 tiny_http   = "0.12"
 
 [[bin]]

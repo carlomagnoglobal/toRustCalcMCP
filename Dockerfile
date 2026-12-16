@@ -1,8 +1,8 @@
 # Multi-stage Dockerfile for toRustCalcMCP
 
 # Stage 1: Builder
-# Using latest Rust for maximum compatibility
-FROM rust:latest AS builder
+# Latest Rust; same Debian release as the runtime stage so glibc matches
+FROM rust:slim-trixie AS builder
 
 WORKDIR /app
 
@@ -13,10 +13,10 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 
 # Build the release binary
-RUN cargo build --release --bin toRustCalcMCP
+RUN cargo build --release --locked --bin toRustCalcMCP
 
 # Stage 2: Runtime
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 WORKDIR /app
 
@@ -36,4 +36,4 @@ LABEL org.opencontainers.image.title="toRustCalcMCP"
 LABEL org.opencontainers.image.description="Rust port of calc - exact-rational calculator as MCP server"
 LABEL org.opencontainers.image.authors="Elis Javier Mendez Perez"
 LABEL org.opencontainers.image.source="https://github.com/carlomagnoglobal/toRustCalcMCP"
-LABEL org.opencontainers.image.version="0.1.0"
+LABEL org.opencontainers.image.version="0.4.0"

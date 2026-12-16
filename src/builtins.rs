@@ -3563,7 +3563,7 @@ fn f_sha1(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let result = hasher.finalize();
 
     // Convert to hex string
-    let hex_string = format!("{:x}", result);
+    let hex_string = result.iter().map(|b| format!("{b:02x}")).collect();
     Ok(Value::Str(hex_string))
 }
 
