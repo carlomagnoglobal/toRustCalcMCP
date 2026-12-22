@@ -180,6 +180,12 @@ The architecture is stable; adding more functions is straightforward.
 
 ## License
 
-LGPL-2.1, matching calc upstream.
+GNU Lesser General Public License version 2.1 only (`LGPL-2.1-only`), the same
+license as [calc](https://github.com/lcn2/calc). The full text is in
+[`LICENSE`](LICENSE).
+
+Copyright (c) 2026 Carlo Magno Global. `calc` is copyright its authors, David I.
+Bell, Landon Curt Noll and others; its test suite in `tests/upstream/` is
+included unmodified.
 
 # Test CI workflow

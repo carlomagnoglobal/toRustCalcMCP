@@ -43,8 +43,6 @@ the suite now takes about 110 s in debug, up from 60 s.
 
 ## Open decisions
 
-- **License:** `LICENSE` says MIT, `Cargo.toml` says LGPL-2.1. Settle this before
-  publishing with the LGPL test files included.
 - **"Full parity" wording** in `README.md` and `CLAUDE.md` holds for builtin names,
   not behaviour. Reword or keep.
 

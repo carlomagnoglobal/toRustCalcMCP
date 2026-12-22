@@ -7,7 +7,7 @@
     "documentation": "https://github.com/carlomagnoglobal/toRustCalcMCP#readme",
     "installation_guide": "https://github.com/carlomagnoglobal/toRustCalcMCP/blob/main/DEPLOYMENT.md",
     "version": "0.5.0",
-    "license": "LGPL-2.1",
+    "license": "LGPL-2.1-only",
     "authors": ["Elis Javier Mendez Perez"],
     "categories": ["calculator", "math", "utility", "mcp"]
   },
