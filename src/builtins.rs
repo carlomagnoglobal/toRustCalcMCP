@@ -5,6 +5,7 @@ use crate::eval::Interp;
 use crate::number::{self, Num};
 use crate::value::Value;
 use num_bigint::BigInt;
+use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 fn argc(name: &str, args: &[Value], expected: usize) -> Result<(), String> {
@@ -1569,18 +1570,47 @@ fn f_hnrmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Phase 5.3: Rational Approximations
 
-fn f_appr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() || a.len() > 2 {
-        return Err("appr: expects 1 or 2 arguments".to_string());
-    }
-    let x = n(a, 0)?;
-    let epsilon = if a.len() == 2 {
-        n(a, 1)?
+/// calc's default rounding mode: nearest, ties to an even multiple.
+const DEFAULT_APPR_MODE: u8 = 24;
+
+fn f_appr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("appr", a, 1, 3)?;
+    let epsilon = if a.len() > 1 {
+        n(a, 1)?.clone()
     } else {
-        &_it.epsilon()
+        it.epsilon()
     };
-    let result = number::appr(x, epsilon)?;
-    Ok(Value::Number(result))
+    let mode = if a.len() > 2 {
+        // Only the five lowest bits matter.
+        let z = int(a, 2)?;
+        u8::try_from(z.mod_floor(&BigInt::from(32))).map_err(|_| "appr: bad mode")?
+    } else {
+        DEFAULT_APPR_MODE
+    };
+    appr_value(&a[0], &epsilon, mode)
+}
+
+/// Apply `appr` to a number, the parts of a complex, or each list element.
+fn appr_value(x: &Value, epsilon: &Num, mode: u8) -> Result<Value, String> {
+    Ok(match x {
+        Value::Number(x) => Value::Number(number::appr(x, epsilon, mode)),
+        Value::Complex(re, im) => {
+            let re = number::appr(re, epsilon, mode);
+            let im = number::appr(im, epsilon, mode);
+            if im.is_zero() {
+                Value::Number(re)
+            } else {
+                Value::Complex(re, im)
+            }
+        }
+        Value::List(items) => Value::List(
+            items
+                .iter()
+                .map(|v| appr_value(v, epsilon, mode))
+                .collect::<Result<_, _>>()?,
+        ),
+        _ => return Err("not a number".to_string()),
+    })
 }
 
 fn f_cfappr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -8175,8 +8205,8 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("hnrmod", "hnrmod(x,y)", "Hensel modular"),
         (
             "appr",
-            "appr(x[,eps])",
-            "rational approximation within epsilon",
+            "appr(x[,eps[,mode]])",
+            "multiple of eps near x, rounded per mode",
         ),
         (
             "cfappr",

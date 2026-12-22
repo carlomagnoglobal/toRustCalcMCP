@@ -381,7 +381,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - Total tests: 154 → 159 (+5)
 
 ### 5.3 Rational Approximations — DONE
-   - ✅ `appr(x, [eps])` — round x to nearest multiple of eps (ties away from zero)
+   - ✅ `appr(x, [eps])` — round x to a multiple of eps (default ties to even; see §17.2)
      (fixed: previously returned x unchanged or an integer numerator; now matches calc)
    - ✅ `cfappr(x, [maxd])` — continued fraction approximation with max denominator
    - ✅ `cfsim(x, [maxd])` — continued fraction simplification (same as cfappr)
@@ -729,7 +729,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.0 Upstream test suite — vendored, parity NOT reached
    - ✅ `regress.cal` + `test*.cal` from lcn2/calc in `tests/upstream/` (LGPL-2.1, do not edit)
    - ✅ `tests/upstream_regress.rs` runs each `vrfy` on its own; baseline in `tests/upstream/passing.txt`
-   - ⬜ 3,753 cases, 1,163 pass in release (1,161 in the debug baseline). Triage with
+   - ⬜ 3,753 cases, 1,291 pass in release (1,289 in the debug baseline). Triage with
      `target/upstream_failures.tsv`; after fixes, regenerate the baseline (see `tests/upstream/README.md`)
 
 ### 17.1 Language: braced functions and logic operators — DONE
@@ -737,8 +737,13 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `!x`, `x!`, `&&`, `||` (yield an operand, as calc), `++`/`--`, `+= -= *= /=`, `'...'` strings
    - ✅ Function locals are no longer visible to callees; recursion is capped at 512 calls
    - ✅ `isdefined` returns 1 builtin / 2 user function / 0, as calc
-   - ⬜ Not done: chained `++++a`, `undefine`, `mat`, `obj`, `read`, bit operators `& |`;
-     `-7^2` still parses as `(-7)^2`
+   - ⬜ Not done: chained `++++a`, `undefine`, `mat`, `obj`, `read`
+
+### 17.2 Arithmetic matching calc — DONE
+   - ✅ `-7^2` is `-49`; a leading sign applies to the whole first term
+   - ✅ `&`, `|` (bind tighter than `*`), `<<`, `>>` (same level as `^`)
+   - ✅ `%` and `//` implemented (both previously failed on every input)
+   - ✅ `appr(x, eps, mode)` with all 32 rounding modes; default 24, so `appr(2.5,1)` is `2`
 
 ## 100% Coverage Achieved
 

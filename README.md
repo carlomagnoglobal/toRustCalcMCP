@@ -90,7 +90,8 @@ changes them for the session.
 
 Functions may have braced bodies with `return`, `local`, `global`, `if`/`else`,
 `while`, `for (;;)`, `break` and `continue`. `!`, `&&`, `||`, `++`, `--` and
-`+= -= *= /=` behave as in calc.
+`+= -= *= /=` behave as in calc, as do `&`, `|`, `<<`, `>>`, `%`, `//` and
+operator precedence (`-7^2` is `-49`).
 
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
@@ -158,7 +159,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,163
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,291
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

@@ -1417,11 +1417,19 @@ fn test_appr_rounds_to_nearest_multiple() {
 }
 
 #[test]
-fn test_appr_ties_away_from_zero() {
-    let mut it = Interp::new();
-    // 2.5 to the nearest 1 rounds away from zero -> 3
-    let result = it.eval_render("appr(2.5, 1)").unwrap();
-    assert_eq!(result.trim_start_matches('~'), "3");
+fn test_appr_ties_to_even_by_default() {
+    // Matches calc's default config("appr") = 24.
+    assert_eq!(
+        render("appr(2.5, 1); appr(3.5, 1); appr(-2.5, 1)"),
+        "2\n4\n-2"
+    );
+}
+
+#[test]
+fn test_appr_rounding_modes() {
+    // Expected values come from `calc help appr`.
+    let src = "appr(-5.44, 0.1, 0); appr(5.44, -0.1, 0); appr(5.7, 1, 3); appr(-5.7, 1, 4)";
+    assert_eq!(render(src), "-5.5\n5.5\n6\n-6");
 }
 
 #[test]
@@ -4004,4 +4012,37 @@ fn test_runaway_recursion_is_an_error() {
 fn test_isdefined_kinds() {
     let src = "x = 1; define f() = 1; isdefined(\"abs\"); isdefined(\"f\"); isdefined(\"x\")";
     assert_eq!(render(src), "1\n1\n2\n0");
+}
+
+#[test]
+fn test_unary_minus_precedence() {
+    assert_eq!(
+        render("-7^2; -16^-2 == -1/256; -6 % 4; 2 * -3^2"),
+        "-49\n1\n-2\n-18"
+    );
+}
+
+#[test]
+fn test_bit_operators() {
+    let src = "7&18; 3|17; 3<<4; 5>>1; 3<<-1; 5>>-2; 1<<2<<3; (-3)&5; (-5)>>1";
+    assert_eq!(render(src), "2\n19\n48\n2\n1\n20\n65536\n5\n-2");
+}
+
+#[test]
+fn test_bit_operators_bind_tighter_than_arithmetic() {
+    assert_eq!(render("6*3&5; 2|3*4; 2&3|1; -3&5"), "6\n12\n3\n-1");
+}
+
+#[test]
+fn test_bit_operator_errors() {
+    let mut it = Interp::new();
+    assert!(it.eval_str("1.5 & 3").is_err());
+    assert!(it.eval_str("1 << 2^40").is_err());
+}
+
+#[test]
+fn test_mod_and_integer_division() {
+    // Expected values are calc's output for the same expressions.
+    let src = "7%3; 7%-3; (-7)%3; 5.5%2; 5%0; 7//-2; (-7)//2; 5//0; -6%4";
+    assert_eq!(render(src), "1\n-2\n2\n1.5\n5\n-3\n-3\n0\n-2");
 }

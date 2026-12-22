@@ -419,6 +419,10 @@ impl Interp {
         }
         let rv = self.eval(r)?;
 
+        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr) {
+            return bit_op(op, &lv, &rv);
+        }
+
         // Extract real and imaginary parts
         let (lr, li) = match &lv {
             Value::Number(n) => (n.clone(), Num::zero()),
@@ -462,9 +466,14 @@ impl Interp {
                     return Err("complex base exponentiation not supported".to_string());
                 }
             }
-            BinOp::And | BinOp::Or => unreachable!("handled above"),
+            BinOp::And | BinOp::Or | BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => {
+                unreachable!("handled above")
+            }
             BinOp::IntDiv | BinOp::Mod => {
-                return Err(format!("{:?} not supported for complex numbers", op));
+                if !li.is_zero() || !ri.is_zero() {
+                    return Err("// and % are not supported for complex numbers".to_string());
+                }
+                Value::Number(divide(op, &lr, &rr))
             }
             BinOp::Eq => Value::boolean(lr == rr && li == ri),
             BinOp::Ne => Value::boolean(lr != rr || li != ri),
@@ -509,6 +518,61 @@ impl Interp {
     pub fn epsilon(&self) -> Num {
         self.cfg.epsilon.clone()
     }
+}
+
+/// `//` and `%` with calc's default rounding: the quotient truncates toward
+/// zero, the remainder takes the sign of the divisor, and dividing by zero
+/// gives a zero quotient.
+fn divide(op: BinOp, x: &Num, y: &Num) -> Num {
+    if y.is_zero() {
+        return if op == BinOp::Mod {
+            x.clone()
+        } else {
+            Num::zero()
+        };
+    }
+    let q = x / y;
+    if op == BinOp::IntDiv {
+        q.trunc()
+    } else {
+        x - y * q.floor()
+    }
+}
+
+/// Largest left shift, so that a typo cannot exhaust memory.
+const MAX_SHIFT: i64 = 1 << 24;
+
+/// Integer `&`, `|`, `<<`, `>>`. Negative values are two's complement for
+/// `&`/`|`; shifts move the magnitude and keep the sign, as in calc.
+fn bit_op(op: BinOp, l: &Value, r: &Value) -> Result<Value, String> {
+    let (l, r) = (l.as_number()?, r.as_number()?);
+    if !l.is_integer() || !r.is_integer() {
+        return Err("bit operators need integers".to_string());
+    }
+    let (a, b) = (l.to_integer(), r.to_integer());
+    let result = match op {
+        BinOp::BitAnd => a & b,
+        BinOp::BitOr => a | b,
+        _ => {
+            let count = b.to_i64().ok_or("shift count out of range")?;
+            let left = if op == BinOp::Shl {
+                count
+            } else {
+                count.checked_neg().ok_or("shift count out of range")?
+            };
+            if left > MAX_SHIFT {
+                return Err("shift count out of range".to_string());
+            }
+            let magnitude = a.magnitude();
+            let shifted = if left >= 0 {
+                magnitude << left as u64
+            } else {
+                magnitude >> left.unsigned_abs()
+            };
+            num_bigint::BigInt::from_biguint(a.sign(), shifted)
+        }
+    };
+    Ok(Value::Number(Num::from_integer(result)))
 }
 
 fn is_true(value: &Value) -> bool {

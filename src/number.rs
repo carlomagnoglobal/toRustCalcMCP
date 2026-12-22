@@ -1905,22 +1905,52 @@ pub fn hnrmod(x: &Num, y: &Num) -> Result<Num, String> {
 
 // Phase 5.3: Rational Approximations
 
-/// Approximate a number as a simple rational within epsilon
-/// Returns the input if it's already a rational number, or a simple approximation
-/// Approximate `x` as the nearest multiple of `epsilon` (calc's `appr`).
-/// Returns `round(x / epsilon) * epsilon`, where rounding is to the nearest
-/// integer with ties rounded away from zero. With `epsilon = 0` the value is
-/// returned unchanged (exact).
-pub fn appr(x: &Num, epsilon: &Num) -> Result<Num, String> {
+/// calc's `appr`: a multiple of `epsilon` near `x`, chosen by the rounding
+/// `mode` (see `calc help appr`). Exact multiples are returned unchanged.
+pub fn appr(x: &Num, epsilon: &Num, mode: u8) -> Num {
     if epsilon.is_zero() {
-        return Ok(x.clone());
+        return x.clone();
     }
-
-    // q = nearest integer to x / epsilon; the multiple q * epsilon is the
-    // closest representable value on the epsilon grid.
-    let quotient = x / epsilon;
-    let q = Num::from_integer(quotient.round().to_integer());
-    Ok(round_to_epsilon(&(&q * epsilon), epsilon))
+    let q = x / epsilon;
+    if q.is_integer() {
+        return x.clone();
+    }
+    // Choose between the multiples of epsilon below and above q.
+    let low = q.floor();
+    let high = q.ceil();
+    let mut mode = mode % 32;
+    if mode >= 16 {
+        let below = &q - &low;
+        let above = &high - &q;
+        if below != above {
+            let nearest = if below < above { low } else { high };
+            return nearest * epsilon;
+        }
+        mode -= 16;
+    }
+    let (xp, yp, qp) = (x.is_positive(), epsilon.is_positive(), q.is_positive());
+    let low_is_even = low.to_integer().is_even();
+    let even = |want: bool| low_is_even == want;
+    let take_low = match mode {
+        0 => true,
+        1 => false,
+        2 => qp,
+        3 => !qp,
+        4 => yp,
+        5 => !yp,
+        6 => qp == yp,
+        7 => qp != yp,
+        8 => even(true),
+        9 => even(false),
+        10 => even(qp),
+        11 => even(!qp),
+        12 => even(yp),
+        13 => even(!yp),
+        14 => even(xp),
+        _ => even(!xp),
+    };
+    let chosen = if take_low { low } else { high };
+    chosen * epsilon
 }
 
 /// Continued fraction approximation with max denominator constraint

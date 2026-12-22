@@ -52,6 +52,10 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    Shl,
+    Shr,
 }
 
 struct Parser {
@@ -177,6 +181,10 @@ impl Parser {
                 | Tok::Gt
                 | Tok::GtEq
                 | Tok::AndAnd
+                | Tok::Amp
+                | Tok::Pipe
+                | Tok::Shl
+                | Tok::Shr
                 | Tok::OrOr,
             ) => {
                 self.pos = start;
@@ -397,7 +405,20 @@ impl Parser {
     }
 
     fn parse_addition(&mut self) -> Result<Expr, String> {
+        // As in calc, a leading sign applies to the whole first term, so
+        // `-6 % 4` is `-(6 % 4)`.
+        let sign = match self.peek() {
+            Some(Tok::Minus) => Some(UnOp::Neg),
+            Some(Tok::Plus) => Some(UnOp::Pos),
+            _ => None,
+        };
+        if sign.is_some() {
+            self.advance();
+        }
         let mut expr = self.parse_multiplication()?;
+        if let Some(op) = sign {
+            expr = Expr::Unary(op, Box::new(expr));
+        }
 
         loop {
             let op = match self.peek() {
@@ -414,7 +435,7 @@ impl Parser {
     }
 
     fn parse_multiplication(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_power()?;
+        let mut expr = self.parse_bit_or()?;
 
         loop {
             let op = match self.peek() {
@@ -425,24 +446,46 @@ impl Parser {
                 _ => break,
             };
             self.advance();
-            let right = self.parse_power()?;
+            let right = self.parse_bit_or()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(right));
         }
 
         Ok(expr)
     }
 
-    fn parse_power(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_unary()?;
-
-        // ^ is right-associative
-        if self.peek() == Some(&Tok::Caret) {
+    // `|` and `&` bind tighter than arithmetic, unlike C.
+    fn parse_bit_or(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_bit_and()?;
+        while self.peek() == Some(&Tok::Pipe) {
             self.advance();
-            let right = self.parse_power()?;
-            expr = Expr::Binary(BinOp::Pow, Box::new(expr), Box::new(right));
+            let right = self.parse_bit_and()?;
+            expr = Expr::Binary(BinOp::BitOr, Box::new(expr), Box::new(right));
         }
-
         Ok(expr)
+    }
+
+    fn parse_bit_and(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_unary()?;
+        while self.peek() == Some(&Tok::Amp) {
+            self.advance();
+            let right = self.parse_unary()?;
+            expr = Expr::Binary(BinOp::BitAnd, Box::new(expr), Box::new(right));
+        }
+        Ok(expr)
+    }
+
+    /// `^`, `<<` and `>>` share one right-associative level, above unary signs.
+    fn parse_power(&mut self) -> Result<Expr, String> {
+        let expr = self.parse_postfix()?;
+        let op = match self.peek() {
+            Some(Tok::Caret) => BinOp::Pow,
+            Some(Tok::Shl) => BinOp::Shl,
+            Some(Tok::Shr) => BinOp::Shr,
+            _ => return Ok(expr),
+        };
+        self.advance();
+        let right = self.parse_unary()?;
+        Ok(Expr::Binary(op, Box::new(expr), Box::new(right)))
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
@@ -464,7 +507,7 @@ impl Parser {
             }
             Some(Tok::PlusPlus) => self.parse_prefix_step(1),
             Some(Tok::MinusMinus) => self.parse_prefix_step(-1),
-            _ => self.parse_postfix(),
+            _ => self.parse_power(),
         }
     }
 

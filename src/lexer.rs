@@ -45,6 +45,10 @@ pub enum Tok {
     OrOr,
     PlusPlus,
     MinusMinus,
+    Amp,
+    Pipe,
+    Shl,
+    Shr,
     OpEqual(char), // += -= *= /=
 }
 
@@ -86,6 +90,10 @@ impl fmt::Display for Tok {
             Tok::OrOr => write!(f, "||"),
             Tok::PlusPlus => write!(f, "++"),
             Tok::MinusMinus => write!(f, "--"),
+            Tok::Amp => write!(f, "&"),
+            Tok::Pipe => write!(f, "|"),
+            Tok::Shl => write!(f, "<<"),
+            Tok::Shr => write!(f, ">>"),
             Tok::OpEqual(c) => write!(f, "{}=", c),
         }
     }
@@ -177,16 +185,21 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             }
             '&' | '|' => {
                 chars.next();
-                if chars.next_if_eq(&ch).is_none() {
-                    return Err(format!("unexpected character: {}", ch));
-                }
-                toks.push(if ch == '&' { Tok::AndAnd } else { Tok::OrOr });
+                let doubled = chars.next_if_eq(&ch).is_some();
+                toks.push(match (ch, doubled) {
+                    ('&', false) => Tok::Amp,
+                    ('&', true) => Tok::AndAnd,
+                    (_, false) => Tok::Pipe,
+                    (_, true) => Tok::OrOr,
+                });
             }
             '<' => {
                 chars.next();
                 if chars.peek() == Some(&'=') {
                     chars.next();
                     toks.push(Tok::LtEq);
+                } else if chars.next_if_eq(&'<').is_some() {
+                    toks.push(Tok::Shl);
                 } else {
                     toks.push(Tok::Lt);
                 }
@@ -196,6 +209,8 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 if chars.peek() == Some(&'=') {
                     chars.next();
                     toks.push(Tok::GtEq);
+                } else if chars.next_if_eq(&'>').is_some() {
+                    toks.push(Tok::Shr);
                 } else {
                     toks.push(Tok::Gt);
                 }
