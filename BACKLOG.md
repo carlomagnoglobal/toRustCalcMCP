@@ -7,7 +7,7 @@ Last updated: 2026-12-22. Goal: pass the upstream `calc` tests in `tests/upstrea
 - Upstream: **1,487 of 3,753** pass in release, 2,264 fail, 2 are skipped.
 - Debug baseline (`tests/upstream/passing.txt`): 1,483 cases (slow passes are left out).
 - `cargo test`, clippy and fmt were clean on 2026-12-22.
-- `v0.5.0` is released (binaries for four platforms, Docker images).
+- Latest release: `v0.6.0`.
 
 ## Start here
 

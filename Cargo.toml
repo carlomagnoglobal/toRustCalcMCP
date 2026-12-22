@@ -1,6 +1,6 @@
 [package]
 name = "torustcalcmcp"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.95"
 description = "A Rust port of calc (lcn2/calc): exact-rational calculator usable as the `rcalc` CLI and as an MCP (JSON-RPC 2.0) server."
