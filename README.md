@@ -1,6 +1,6 @@
 # toRustCalcMCP
 
-[![License](https://img.shields.io/badge/license-LGPL--2.1-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 [![Crates.io](https://img.shields.io/badge/crates.io-toRustCalcMCP-brightgreen)](https://crates.io/crates/toRustCalcMCP)
 
@@ -180,12 +180,10 @@ The architecture is stable; adding more functions is straightforward.
 
 ## License
 
-GNU Lesser General Public License version 2.1 only (`LGPL-2.1-only`), the same
-license as [calc](https://github.com/lcn2/calc). The full text is in
-[`LICENSE`](LICENSE).
+This port is released under the [MIT License](LICENSE).
 
-Copyright (c) 2026 Carlo Magno Global. `calc` is copyright its authors, David I.
-Bell, Landon Curt Noll and others; its test suite in `tests/upstream/` is
-included unmodified.
+The original [`calc`](https://github.com/lcn2/calc) is licensed under LGPL-2.1.
+Its test suite, included unmodified in [`tests/upstream/`](tests/upstream/),
+keeps that license (see `tests/upstream/COPYING-LGPL`) and is not covered by MIT.
 
 # Test CI workflow
