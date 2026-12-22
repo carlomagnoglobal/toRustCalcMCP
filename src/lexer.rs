@@ -265,7 +265,20 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             _ if ch.is_ascii_digit()
                 || (ch == '.' && chars.clone().nth(1).is_some_and(|c| c.is_ascii_digit())) =>
             {
-                toks.push(lex_number(&mut chars)?);
+                let mut number = lex_number(&mut chars)?;
+                // A trailing `i` makes an imaginary literal, as in `3+4i`.
+                let mut rest = chars.clone();
+                if rest.next() == Some('i')
+                    && !rest
+                        .peek()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+                {
+                    chars.next();
+                    if let Tok::Number(text) = &mut number {
+                        text.push('i');
+                    }
+                }
+                toks.push(number);
             }
             _ if ch.is_ascii_alphabetic() || ch == '_' => {
                 let tok = lex_ident(&mut chars);

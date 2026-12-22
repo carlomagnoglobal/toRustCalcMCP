@@ -118,6 +118,34 @@ impl Parser {
         }
     }
 
+    /// A statement, allowing the comma operator: `a, b` yields `b`.
+    fn parse_statement(&mut self) -> Result<Expr, String> {
+        let first = self.parse_expr()?;
+        self.parse_comma_tail(first)
+    }
+
+    /// An expression where the comma operator applies, as in `for (a, b; ...)`.
+    fn parse_comma(&mut self) -> Result<Expr, String> {
+        let first = self.parse_assignment()?;
+        self.parse_comma_tail(first)
+    }
+
+    fn parse_comma_tail(&mut self, first: Expr) -> Result<Expr, String> {
+        if self.peek() != Some(&Tok::Comma) {
+            return Ok(first);
+        }
+        let mut items = vec![first];
+        while self.peek() == Some(&Tok::Comma) {
+            self.advance();
+            // calc allows a trailing comma, as in `errcount(0),;`.
+            if self.at_end() {
+                break;
+            }
+            items.push(self.parse_assignment()?);
+        }
+        Ok(Expr::Block(items))
+    }
+
     /// Whether the current position ends a statement.
     fn at_end(&self) -> bool {
         matches!(self.peek(), None | Some(Tok::Semicolon | Tok::RBrace))
@@ -165,7 +193,7 @@ impl Parser {
         }
         let start = self.pos;
         self.advance();
-        let inner = self.parse_assignment()?;
+        let inner = self.parse_comma()?;
         self.expect(Tok::RParen)?;
         match self.peek() {
             Some(
@@ -199,7 +227,7 @@ impl Parser {
         if self.peek() == Some(&Tok::Semicolon) {
             return Ok(Expr::Block(Vec::new()));
         }
-        self.parse_expr()
+        self.parse_statement()
     }
 
     fn parse_define(&mut self) -> Result<Expr, String> {
@@ -265,7 +293,7 @@ impl Parser {
             let e = if self.peek() == Some(&end) {
                 empty
             } else {
-                self.parse_assignment()?
+                self.parse_comma()?
             };
             self.expect(end)?;
             Ok(Box::new(e))
@@ -328,7 +356,7 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut stmts = Vec::new();
         while self.peek() != Some(&Tok::RBrace) && self.peek().is_some() {
-            stmts.push(self.parse_expr()?);
+            stmts.push(self.parse_statement()?);
             if self.peek() == Some(&Tok::Semicolon) {
                 self.advance();
             } else if self.peek() != Some(&Tok::RBrace) && !self.after_block() {
@@ -569,7 +597,7 @@ impl Parser {
             Some(Tok::String(s)) => Ok(Expr::Str(s)),
             Some(Tok::Ident(s)) => Ok(Expr::Var(s)),
             Some(Tok::LParen) => {
-                let expr = self.parse_expr()?;
+                let expr = self.parse_statement()?;
                 self.expect(Tok::RParen)?;
                 Ok(expr)
             }
@@ -603,7 +631,7 @@ pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
             parser.advance();
             continue;
         }
-        exprs.push(parser.parse_expr()?);
+        exprs.push(parser.parse_statement()?);
         if parser.peek() == Some(&Tok::Semicolon) {
             parser.advance();
         } else if parser.peek().is_some() && !parser.after_block() {

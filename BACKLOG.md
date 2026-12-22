@@ -4,8 +4,8 @@ Last updated: 2026-12-22. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **1,291 of 3,753** pass in release, 2,460 fail, 2 are skipped.
-- Debug baseline (`tests/upstream/passing.txt`): 1,289 cases (slow passes are left out).
+- Upstream: **1,487 of 3,753** pass in release, 2,264 fail, 2 are skipped.
+- Debug baseline (`tests/upstream/passing.txt`): 1,483 cases (slow passes are left out).
 - `cargo test`, clippy and fmt were clean on 2026-12-22.
 - `v0.5.0` is released (binaries for four platforms, Docker images).
 
@@ -18,25 +18,28 @@ Last updated: 2026-12-22. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Next, in order
 
-Triage of "result is not 1" (520 cases) found these causes. Counts are cases whose
-assertion calls that builtin; a fix may not clear all of them.
-
 | # | Task | Where | Cases | Done when |
 |---|------|-------|-------|-----------|
-| 1 | Comma operator, e.g. `for (s=0, i=0; ...)` (parse error today, so later checks see stale values) | `parser.rs` | part of the variable-only group | `regress.cal` 5502-5511 pass |
-| 2 | Type predicates on files: port stores a file as a plain number, so `isint(f)` is 1 (`calc`: 0) | `value.rs`, `builtins.rs` | about 68 (`iseven`, `isint`, `isreal`, `isnum`, `issimple`) | a file is its own value type |
-| 3 | `euler(n)` is wrong (`euler(2)` gives 3, `calc` gives -1) | `builtins.rs` | 6 | matches `calc` for n = 0..20 |
-| 4 | `scale(x,n)` must be `x * 2^n`; port rounds to decimal places | `builtins.rs` | at least 1 | `scale(3,4)` is 48 |
-| 5 | `sizeof` returns bytes; `calc` returns element storage (0 for `1`) | `builtins.rs` | 21 | match `calc help sizeof` |
-| 6 | Output arguments: `quomod(x,y,a,b)` must set `a` and `b` | `eval.rs`, `builtins.rs` | 16 stop on arity | `regress.cal` 930-932 pass |
-| 7 | `base()` is a display mode in `calc`; port sets input/output radix | `builtins.rs`, `config.rs` | 7, plus 8 for `base2` | match `calc help base` |
-| 8 | Seeded generators differ, so `randombit` values never match | `number.rs` | 23 | port calc's generator, or record as out of scope |
-| 9 | Assignment to an expression: `(v = 3) = 4`, `(v += 3) *= 4`, `++(b = a)`, `++++a` | `parser.rs`, `eval.rs` | several in `test_newop` | `regress.cal` 2202-2245 pass |
+| 1 | Triage "result is not 1" again | anywhere | 621 | causes listed here |
+| 2 | Assignment to an expression: `(v = 3) = 4`, `++(b = a)`, `++++a` | `parser.rs`, `eval.rs` | several in `test_newop` | `regress.cal` 2202-2245 pass |
+| 3 | `undefine`, `.`, `&= \|= <<= >>=` | `lexer.rs`, `parser.rs` | part of parse errors | behave as `calc help` |
+| 4 | Optional arguments such as `randbit(n)`; `bit` of a string | `builtins.rs` | at least 28 | match `calc help <name>` |
+| 5 | `mat`, `obj`, `read` | new language features | likely "cannot index" (82), "size() requires a list" (48) | design before coding |
 
-Not yet diagnosed: the rest of "result is not 1", "not a number" (318), "undefined
-variable" (about 286) and parse errors (about 280). Also still missing: `undefine`,
-`.`, `&= |= <<= >>=`, `mat`, `obj`, `read`, and optional arguments such as
-`randbit(n)`.
+Other large groups: "undefined variable" (283), "undefined function" (89), "not a
+number" (86), parse errors (about 140).
+
+Slow: 11 statements hit the 5 s limit in debug builds, nine of them
+`ln(exp(x)^n)` checks (`regress.cal` around line 2985). Cause not yet confirmed;
+the suite now takes about 110 s in debug, up from 60 s.
+
+## Needs your decision
+
+- **`base()` / `base2()`:** in `calc` these are display modes (`base(16)` prints
+  `0xff`); the port uses `base()` to set input and output radix. Matching `calc`
+  breaks that documented behaviour.
+- **Seeded random numbers:** matching `randombit` values means porting `calc`'s
+  generator. About 23 cases.
 
 ## Open decisions
 
@@ -51,3 +54,6 @@ variable" (about 286) and parse errors (about 280). Also still missing: `undefin
 - `isdefined` reports functions (1 builtin, 2 user), no longer variables.
 - Recursion errors after 512 calls; all binaries run on a larger stack.
 - `appr` defaults to ties-to-even like `calc` (`appr(2.5,1)` was `3`, now `2`).
+- `scale(x,n)` is `x * 2^n` and needs both arguments; it used to round to `n` decimals.
+- `fopen` returns a file value shown as `file(3)`, no longer the number `3`.
+- `euler` and `sizeof` return different (now `calc`-matching) values.

@@ -1642,17 +1642,18 @@ fn f_cfsim(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_scale(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() || a.len() > 2 {
-        return Err("scale: expects 1 or 2 arguments".to_string());
+    argc("scale", a, 2)?;
+    let places = int(a, 1)?
+        .to_i64()
+        .filter(|p| p.unsigned_abs() <= 1 << 24)
+        .ok_or("scale: power out of range")?;
+    let two = Num::from_integer(BigInt::from(1) << places.unsigned_abs());
+    let factor = if places < 0 { two.recip() } else { two };
+    match &a[0] {
+        Value::Number(x) => Ok(Value::Number(x * factor)),
+        Value::Complex(re, im) => Ok(Value::Complex(re * &factor, im * &factor)),
+        _ => Err("not a number".to_string()),
     }
-    let x = n(a, 0)?;
-    let places = if a.len() == 2 {
-        int(a, 1)?.to_i64().ok_or("scale: places out of range")?
-    } else {
-        0
-    };
-    let result = number::scale(x, places)?;
-    Ok(Value::Number(result))
 }
 
 // Phase 5.4: Matrix Operations
@@ -2136,12 +2137,22 @@ use std::io::{Read, Seek, SeekFrom, Write};
 // ---- File I/O extensions (upstream-parity batch B7) ----
 
 // Validate fd and return its open_files index.
+/// A file argument: a file value, or its descriptor number.
+fn fd_arg(name: &str, a: &[Value]) -> Result<i64, String> {
+    match a.first() {
+        Some(Value::File(fd)) => Ok(*fd),
+        _ => int(a, 0)?
+            .to_i64()
+            .ok_or_else(|| format!("{name}: fd out of range")),
+    }
+}
+
 fn fd_index(name: &str, it: &Interp, fd: i64) -> Result<usize, String> {
     if fd < 3 || fd >= it.next_fd {
         return Err(format!("{}: invalid file descriptor", name));
     }
     let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
+    if it.open_files.get(idx).is_none_or(|f| f.0.is_empty()) {
         return Err(format!("{}: file not open", name));
     }
     Ok(idx)
@@ -2150,7 +2161,7 @@ fn fd_index(name: &str, it: &Interp, fd: i64) -> Result<usize, String> {
 // ferror(fd): 1 if the descriptor's file is in an error state (unreadable), else 0
 fn f_ferror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ferror", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("ferror: fd out of range")?;
+    let fd = fd_arg("ferror", a)?;
     let ok = match fd_index("ferror", it, fd) {
         Ok(idx) => std::fs::metadata(&it.open_files[idx].0).is_ok(),
         Err(_) => false,
@@ -2161,7 +2172,7 @@ fn f_ferror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // fgetstr(fd): next line without the newline, advancing the position
 fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetstr", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fgetstr: fd out of range")?;
+    let fd = fd_arg("fgetstr", a)?;
     let idx = fd_index("fgetstr", it, fd)?;
     let (path, pos) = it.open_files[idx].clone();
     let content = std::fs::read_to_string(&path)
@@ -2181,7 +2192,7 @@ fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // fgetfield(fd): next whitespace-delimited token, advancing the position
 fn f_fgetfield(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfield", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fgetfield: fd out of range")?;
+    let fd = fd_arg("fgetfield", a)?;
     let idx = fd_index("fgetfield", it, fd)?;
     let (path, pos) = it.open_files[idx].clone();
     let content = std::fs::read_to_string(&path)
@@ -2202,7 +2213,7 @@ fn f_fgetfield(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // fgetfile(fd): everything from the current position to EOF
 fn f_fgetfile(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfile", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fgetfile: fd out of range")?;
+    let fd = fd_arg("fgetfile", a)?;
     let idx = fd_index("fgetfile", it, fd)?;
     let (path, pos) = it.open_files[idx].clone();
     let content = std::fs::read_to_string(&path)
@@ -2239,7 +2250,7 @@ fn f_fpathopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // freopen(fd, mode [, name]): reuse a descriptor for a (new) file
 fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("freopen", a, 2, 3)?;
-    let fd = int(a, 0)?.to_i64().ok_or("freopen: fd out of range")?;
+    let fd = fd_arg("freopen", a)?;
     let idx = fd_index("freopen", it, fd)?;
     let mode = str_arg("freopen", a, 1)?.to_string();
     let name = if a.len() == 3 {
@@ -2278,11 +2289,12 @@ fn f_files(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("files", a, 0, 1)?;
     if a.is_empty() {
         let fds: Vec<Value> = (0..it.open_files.len())
-            .map(|i| Value::Number(Num::from_integer(BigInt::from(i as i64 + 3))))
+            .filter(|&i| !it.open_files[i].0.is_empty())
+            .map(|i| Value::File(i as i64 + 3))
             .collect();
         return Ok(Value::List(fds));
     }
-    let fd = int(a, 0)?.to_i64().ok_or("files: fd out of range")?;
+    let fd = fd_arg("files", a)?;
     match fd_index("files", it, fd) {
         Ok(idx) => Ok(Value::Str(it.open_files[idx].0.clone())),
         Err(_) => Ok(Value::Null),
@@ -2292,7 +2304,8 @@ fn f_files(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // isatty(fd): 1 if the descriptor is a terminal (only possible for std fds)
 fn f_isatty(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isatty", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("isatty: fd out of range")?;
+    // Anything that is not a file is not a terminal.
+    let fd = fd_arg("isatty", a).unwrap_or(-1);
     use std::io::IsTerminal;
     let tty = match fd {
         0 => std::io::stdin().is_terminal(),
@@ -2306,7 +2319,7 @@ fn f_isatty(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // ungetc(fd): push the last-read byte back (moves the position back one)
 fn f_ungetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("ungetc", a, 1, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("ungetc: fd out of range")?;
+    let fd = fd_arg("ungetc", a)?;
     let idx = fd_index("ungetc", it, fd)?;
     if it.open_files[idx].1 > 0 {
         it.open_files[idx].1 -= 1;
@@ -2358,13 +2371,13 @@ fn f_fopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     it.open_files.push((filename, 0)); // path, position
     it.next_fd += 1;
 
-    Ok(Value::Number(Num::from_integer(BigInt::from(fd))))
+    Ok(Value::File(fd))
 }
 
 // Close a file
 fn f_fclose(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fclose", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fclose: fd out of range")?;
+    let fd = fd_arg("fclose", a)?;
 
     if fd < 3 || fd as usize >= it.next_fd as usize || fd as usize - 3 >= it.open_files.len() {
         return Err("fclose: invalid file descriptor".to_string());
@@ -2372,9 +2385,8 @@ fn f_fclose(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     // Remove from open files
     let idx = (fd - 3) as usize;
-    if idx < it.open_files.len() {
-        it.open_files.remove(idx);
-    }
+    // Keep the slot, so that other descriptors still name the same files.
+    it.open_files[idx] = (String::new(), 0);
 
     Ok(Value::Number(Num::zero()))
 }
@@ -2382,7 +2394,7 @@ fn f_fclose(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Read a line from a file
 fn f_fgets(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgets", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fgets: fd out of range")?;
+    let fd = fd_arg("fgets", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("fgets: invalid file descriptor".to_string());
@@ -2411,7 +2423,7 @@ fn f_fgets(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Read a character from a file
 fn f_fgetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetc", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fgetc: fd out of range")?;
+    let fd = fd_arg("fgetc", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("fgetc: invalid file descriptor".to_string());
@@ -2443,7 +2455,7 @@ fn f_fgetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Write string to a file
 fn f_fputs(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fputs", a, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fputs: fd out of range")?;
+    let fd = fd_arg("fputs", a)?;
     let text = match &a[1] {
         Value::Str(s) => s.clone(),
         _ => return Err("fputs: text must be a string".to_string()),
@@ -2475,7 +2487,7 @@ fn f_fputs(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Write character to a file
 fn f_fputc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fputc", a, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fputc: fd out of range")?;
+    let fd = fd_arg("fputc", a)?;
     let ch = int(a, 1)?.to_i64().ok_or("fputc: character out of range")?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
@@ -2503,7 +2515,7 @@ fn f_fputc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Seek to position in file
 fn f_seek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("seek", a, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("seek: fd out of range")?;
+    let fd = fd_arg("seek", a)?;
     let offset = int(a, 1)?.to_i64().ok_or("seek: offset out of range")?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
@@ -2526,7 +2538,7 @@ fn f_seek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get current position in file
 fn f_tell(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("tell", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("tell: fd out of range")?;
+    let fd = fd_arg("tell", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("tell: invalid file descriptor".to_string());
@@ -2544,7 +2556,7 @@ fn f_tell(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Check end-of-file
 fn f_eof(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("eof", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("eof: fd out of range")?;
+    let fd = fd_arg("eof", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("eof: invalid file descriptor".to_string());
@@ -2603,7 +2615,7 @@ fn f_rename(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Flush file buffer (no-op in our implementation, just return success)
 fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fflush", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fflush: fd out of range")?;
+    let fd = fd_arg("fflush", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("fflush: invalid file descriptor".to_string());
@@ -2616,7 +2628,7 @@ fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Rewind file to beginning
 fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rewind", a, 1)?;
-    let fd = int(a, 0)?.to_i64().ok_or("rewind: fd out of range")?;
+    let fd = fd_arg("rewind", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("rewind: invalid file descriptor".to_string());
@@ -2641,7 +2653,7 @@ fn f_fileno(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Read bytes from file
 fn f_fread(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fread", a, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fread: fd out of range")?;
+    let fd = fd_arg("fread", a)?;
     let size = int(a, 1)?.to_usize().ok_or("fread: size out of range")?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
@@ -2674,7 +2686,7 @@ fn f_fread(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Write bytes to file
 fn f_fwrite(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fwrite", a, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fwrite: fd out of range")?;
+    let fd = fd_arg("fwrite", a)?;
     let data = match &a[1] {
         Value::Str(s) => s.clone(),
         _ => return Err("fwrite: data must be a string".to_string()),
@@ -2706,7 +2718,7 @@ fn f_fwrite(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Seek with whence parameter (0=SEEK_SET, 1=SEEK_CUR, 2=SEEK_END)
 fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fseek", a, 3)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fseek: fd out of range")?;
+    let fd = fd_arg("fseek", a)?;
     let offset = int(a, 1)?.to_i64().ok_or("fseek: offset out of range")?;
     let whence = int(a, 2)?.to_i64().ok_or("fseek: whence out of range")?;
 
@@ -2769,7 +2781,7 @@ fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("fprintf: expects at least 2 arguments (fd, value, ...)".to_string());
     }
 
-    let fd = int(a, 0)?.to_i64().ok_or("fprintf: fd out of range")?;
+    let fd = fd_arg("fprintf", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("fprintf: invalid file descriptor".to_string());
@@ -2807,7 +2819,7 @@ fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Read formatted data from file (simplified scanf)
 fn f_fscan(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fscan", a, 2)?;
-    let fd = int(a, 0)?.to_i64().ok_or("fscan: fd out of range")?;
+    let fd = fd_arg("fscan", a)?;
     let fmt = match &a[1] {
         Value::Str(s) => s.clone(),
         _ => return Err("fscan: format must be a string".to_string()),
@@ -4138,6 +4150,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(_) => "list",
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
+        Value::File(_) => "file",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -4338,15 +4351,10 @@ fn f_istype(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Open-file-descriptor test
-fn f_isfile(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_isfile(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isfile", a, 1)?;
-    Ok(Value::boolean(match &a[0] {
-        Value::Number(x) if x.is_integer() => match x.numer().to_i64() {
-            Some(fd) => fd >= 3 && ((fd - 3) as usize) < it.open_files.len(),
-            None => false,
-        },
-        _ => false,
-    }))
+    // As in calc, a closed file is still a file.
+    Ok(Value::boolean(matches!(a[0], Value::File(_))))
 }
 
 // Type predicates for types this port does not model as distinct values:
@@ -5663,7 +5671,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => !s.is_empty(),
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
-        Value::Function(_, _) => true,
+        Value::Function(_, _) | Value::File(_) => true,
         Value::Null => false,
     }))
 }
@@ -5856,6 +5864,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(_) => "list",
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
+        Value::File(_) => "file",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -5864,26 +5873,36 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get size representation of value
 fn f_sizeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("sizeof", a, 1)?;
-    let size = match &a[0] {
-        Value::Number(n) => {
-            // Rough estimate of bigint size in bytes
-            let (numer, denom) = (n.numer(), n.denom());
-            let numer_bits = numer.bits();
-            let denom_bits = denom.bits();
-            ((numer_bits + denom_bits) / 8 + 16) as i64 // Add overhead
+    Ok(Value::Number(Num::from_integer(BigInt::from(
+        storage_size(&a[0]),
+    ))))
+}
+
+/// Bytes of value storage as calc counts them: 32-bit words per number, none
+/// for the shared values 0, 1 and -1, and the trailing NUL of a string.
+fn storage_size(v: &Value) -> u64 {
+    fn int_size(i: &BigInt) -> u64 {
+        match i.bits() {
+            0 | 1 => 0,
+            bits => bits.div_ceil(32) * 4,
         }
-        Value::Complex(r, i) => {
-            let rb = r.numer().bits() + r.denom().bits();
-            let ib = i.numer().bits() + i.denom().bits();
-            ((rb + ib) / 8 + 32) as i64
-        }
-        Value::Str(s) => s.len() as i64,
-        Value::List(items) => (items.len() * 8) as i64,
-        Value::Hash(map) => (map.len() * 16) as i64,
-        Value::Function(_, _) => 32,
-        Value::Null => 1,
-    };
-    Ok(Value::Number(Num::from_integer(BigInt::from(size))))
+    }
+    fn num_size(x: &Num) -> u64 {
+        let denom = if x.is_integer() {
+            0
+        } else {
+            int_size(x.denom())
+        };
+        int_size(x.numer()) + denom
+    }
+    match v {
+        Value::Number(x) => num_size(x),
+        Value::Complex(re, im) => num_size(re) + num_size(im),
+        Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
+        Value::List(items) => items.iter().map(storage_size).sum(),
+        Value::Hash(map) => map.values().map(storage_size).sum(),
+        Value::Null | Value::File(_) | Value::Function(_, _) => 0,
+    }
 }
 
 // List environment variables
