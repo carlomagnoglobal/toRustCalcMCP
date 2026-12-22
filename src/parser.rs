@@ -19,12 +19,20 @@ pub enum Expr {
     For(String, Box<Expr>, Box<Expr>, Box<Expr>), // var, start, end, body
     Block(Vec<Expr>),                       // sequence of statements
     Print(Vec<Expr>),                       // print args
+    CFor(Box<Expr>, Box<Expr>, Box<Expr>, Box<Expr>), // init, cond, step, body
+    Local(Vec<(String, Option<Expr>)>),
+    Global(Vec<(String, Option<Expr>)>),
+    Return(Option<Box<Expr>>),
+    Break,
+    Continue,
+    Step(String, i8, bool), // name, +1 or -1, prefix
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnOp {
     Neg,
     Pos,
+    Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +50,8 @@ pub enum BinOp {
     Le,
     Gt,
     Ge,
+    And,
+    Or,
 }
 
 struct Parser {
@@ -86,8 +96,102 @@ impl Parser {
             Some(Tok::For) => self.parse_for(),
             Some(Tok::Print) => self.parse_print(),
             Some(Tok::LBrace) => self.parse_block(),
+            Some(Tok::Ident(w)) => match w.as_str() {
+                "return" => self.parse_return(),
+                "local" => Ok(Expr::Local(self.parse_declarations()?)),
+                "global" => Ok(Expr::Global(self.parse_declarations()?)),
+                "break" => {
+                    self.advance();
+                    Ok(Expr::Break)
+                }
+                "continue" => {
+                    self.advance();
+                    Ok(Expr::Continue)
+                }
+                _ => self.parse_assignment(),
+            },
             _ => self.parse_assignment(),
         }
+    }
+
+    /// Whether the current position ends a statement.
+    fn at_end(&self) -> bool {
+        matches!(self.peek(), None | Some(Tok::Semicolon | Tok::RBrace))
+    }
+
+    /// Whether the previous token closed a block, making `;` optional.
+    fn after_block(&self) -> bool {
+        self.pos > 0 && self.toks[self.pos - 1] == Tok::RBrace
+    }
+
+    fn parse_return(&mut self) -> Result<Expr, String> {
+        self.advance();
+        if self.at_end() {
+            return Ok(Expr::Return(None));
+        }
+        Ok(Expr::Return(Some(Box::new(self.parse_assignment()?))))
+    }
+
+    fn parse_declarations(&mut self) -> Result<Vec<(String, Option<Expr>)>, String> {
+        self.advance();
+        let mut names = Vec::new();
+        loop {
+            let Some(Tok::Ident(name)) = self.advance() else {
+                return Err("expected variable name".to_string());
+            };
+            let init = if self.peek() == Some(&Tok::Equal) {
+                self.advance();
+                Some(self.parse_assignment()?)
+            } else {
+                None
+            };
+            names.push((name, init));
+            if self.peek() != Some(&Tok::Comma) {
+                return Ok(names);
+            }
+            self.advance();
+        }
+    }
+
+    /// Condition of `if`/`while`. A leading parenthesised group is the whole
+    /// condition unless an operator follows it, so `if (x) -y;` works.
+    fn parse_condition(&mut self) -> Result<Expr, String> {
+        if self.peek() != Some(&Tok::LParen) {
+            return self.parse_assignment();
+        }
+        let start = self.pos;
+        self.advance();
+        let inner = self.parse_assignment()?;
+        self.expect(Tok::RParen)?;
+        match self.peek() {
+            Some(
+                Tok::Star
+                | Tok::Slash
+                | Tok::SlashSlash
+                | Tok::Percent
+                | Tok::Caret
+                | Tok::EqEq
+                | Tok::BangEq
+                | Tok::Lt
+                | Tok::LtEq
+                | Tok::Gt
+                | Tok::GtEq
+                | Tok::AndAnd
+                | Tok::OrOr,
+            ) => {
+                self.pos = start;
+                self.parse_assignment()
+            }
+            _ => Ok(inner),
+        }
+    }
+
+    /// A loop or branch body; a bare `;` is an empty one.
+    fn parse_body(&mut self) -> Result<Expr, String> {
+        if self.peek() == Some(&Tok::Semicolon) {
+            return Ok(Expr::Block(Vec::new()));
+        }
+        self.parse_expr()
     }
 
     fn parse_define(&mut self) -> Result<Expr, String> {
@@ -112,22 +216,27 @@ impl Parser {
             }
         }
         self.expect(Tok::RParen)?;
-        self.expect(Tok::Equal)?;
-        let body = Box::new(self.parse_assignment()?);
-        Ok(Expr::Define(name, params, body))
+        let body = if self.peek() == Some(&Tok::LBrace) {
+            self.parse_block()?
+        } else {
+            self.expect(Tok::Equal)?;
+            self.parse_assignment()?
+        };
+        Ok(Expr::Define(name, params, Box::new(body)))
     }
 
     fn parse_if(&mut self) -> Result<Expr, String> {
         self.expect(Tok::If)?;
-        let cond = Box::new(self.parse_assignment()?);
-        let then_branch = Box::new(self.parse_assignment()?);
-        let else_branch = if self
-            .peek()
-            .map(|t| matches!(t, Tok::Ident(s) if s == "else"))
-            .unwrap_or(false)
-        {
+        let cond = Box::new(self.parse_condition()?);
+        let then_branch = Box::new(self.parse_body()?);
+        // `if (c) a; else b;` has a `;` before `else`.
+        let is_else = |t: Option<&Tok>| matches!(t, Some(Tok::Ident(s)) if s == "else");
+        if self.peek() == Some(&Tok::Semicolon) && is_else(self.toks.get(self.pos + 1)) {
             self.advance();
-            Some(Box::new(self.parse_assignment()?))
+        }
+        let else_branch = if is_else(self.peek()) {
+            self.advance();
+            Some(Box::new(self.parse_body()?))
         } else {
             None
         };
@@ -136,13 +245,36 @@ impl Parser {
 
     fn parse_while(&mut self) -> Result<Expr, String> {
         self.expect(Tok::While)?;
-        let cond = Box::new(self.parse_assignment()?);
-        let body = Box::new(self.parse_assignment()?);
+        let cond = Box::new(self.parse_condition()?);
+        let body = Box::new(self.parse_body()?);
         Ok(Expr::While(cond, body))
+    }
+
+    /// `for (init; cond; step) body`; each clause may be empty.
+    fn parse_c_for(&mut self) -> Result<Expr, String> {
+        self.expect(Tok::LParen)?;
+        let mut clause = |end: Tok, empty: Expr| -> Result<Box<Expr>, String> {
+            let e = if self.peek() == Some(&end) {
+                empty
+            } else {
+                self.parse_assignment()?
+            };
+            self.expect(end)?;
+            Ok(Box::new(e))
+        };
+        let nothing = Expr::Block(Vec::new());
+        let init = clause(Tok::Semicolon, nothing.clone())?;
+        let cond = clause(Tok::Semicolon, Expr::Number("1".to_string()))?;
+        let step = clause(Tok::RParen, nothing)?;
+        let body = Box::new(self.parse_body()?);
+        Ok(Expr::CFor(init, cond, step, body))
     }
 
     fn parse_for(&mut self) -> Result<Expr, String> {
         self.expect(Tok::For)?;
+        if self.peek() == Some(&Tok::LParen) {
+            return self.parse_c_for();
+        }
         let var = match self.advance() {
             Some(Tok::Ident(v)) => v,
             _ => return Err("expected loop variable".to_string()),
@@ -161,7 +293,7 @@ impl Parser {
             return Err("expected ',' or 'to' in for loop".to_string());
         }
         let end = Box::new(self.parse_assignment()?);
-        let body = Box::new(self.parse_assignment()?);
+        let body = Box::new(self.parse_body()?);
         Ok(Expr::For(var, start, end, body))
     }
 
@@ -191,8 +323,7 @@ impl Parser {
             stmts.push(self.parse_expr()?);
             if self.peek() == Some(&Tok::Semicolon) {
                 self.advance();
-            } else if self.peek() != Some(&Tok::RBrace) {
-                // Allow implicit semicolons before closing brace or next statement
+            } else if self.peek() != Some(&Tok::RBrace) && !self.after_block() {
                 break;
             }
         }
@@ -208,12 +339,40 @@ impl Parser {
                 let rhs = self.parse_assignment()?;
                 return Ok(Expr::Assign(name.clone(), Box::new(rhs)));
             }
+            if let Some(&Tok::OpEqual(c)) = self.peek() {
+                self.advance();
+                let op = match c {
+                    '+' => BinOp::Add,
+                    '-' => BinOp::Sub,
+                    '*' => BinOp::Mul,
+                    _ => BinOp::Div,
+                };
+                let rhs = self.parse_assignment()?;
+                let value = Expr::Binary(op, Box::new(expr.clone()), Box::new(rhs));
+                return Ok(Expr::Assign(name.clone(), Box::new(value)));
+            }
         }
         Ok(expr)
     }
 
     fn parse_logical_or(&mut self) -> Result<Expr, String> {
-        self.parse_comparison()
+        let mut expr = self.parse_logical_and()?;
+        while self.peek() == Some(&Tok::OrOr) {
+            self.advance();
+            let right = self.parse_logical_and()?;
+            expr = Expr::Binary(BinOp::Or, Box::new(expr), Box::new(right));
+        }
+        Ok(expr)
+    }
+
+    fn parse_logical_and(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_comparison()?;
+        while self.peek() == Some(&Tok::AndAnd) {
+            self.advance();
+            let right = self.parse_comparison()?;
+            expr = Expr::Binary(BinOp::And, Box::new(expr), Box::new(right));
+        }
+        Ok(expr)
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, String> {
@@ -298,7 +457,22 @@ impl Parser {
                 let expr = self.parse_unary()?;
                 Ok(Expr::Unary(UnOp::Pos, Box::new(expr)))
             }
+            Some(Tok::Bang) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Unary(UnOp::Not, Box::new(expr)))
+            }
+            Some(Tok::PlusPlus) => self.parse_prefix_step(1),
+            Some(Tok::MinusMinus) => self.parse_prefix_step(-1),
             _ => self.parse_postfix(),
+        }
+    }
+
+    fn parse_prefix_step(&mut self, delta: i8) -> Result<Expr, String> {
+        self.advance();
+        match self.advance() {
+            Some(Tok::Ident(name)) => Ok(Expr::Step(name, delta, true)),
+            _ => Err("expected variable after ++ or --".to_string()),
         }
     }
 
@@ -324,6 +498,20 @@ impl Parser {
                     let index = self.parse_expr()?;
                     self.expect(Tok::RBracket)?;
                     expr = Expr::Index(Box::new(expr), Box::new(index));
+                }
+                Some(Tok::Bang) => {
+                    self.advance();
+                    expr = Expr::Call("fact".to_string(), vec![expr]);
+                }
+                Some(&(Tok::PlusPlus | Tok::MinusMinus)) => {
+                    let Expr::Var(name) = &expr else { break };
+                    let delta = if self.peek() == Some(&Tok::PlusPlus) {
+                        1
+                    } else {
+                        -1
+                    };
+                    expr = Expr::Step(name.clone(), delta, false);
+                    self.advance();
                 }
                 _ => break,
             }
@@ -375,7 +563,7 @@ pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
         exprs.push(parser.parse_expr()?);
         if parser.peek() == Some(&Tok::Semicolon) {
             parser.advance();
-        } else if parser.peek().is_some() {
+        } else if parser.peek().is_some() && !parser.after_block() {
             return Err("expected ; or end of input".to_string());
         }
     }

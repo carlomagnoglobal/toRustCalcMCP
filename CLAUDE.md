@@ -170,6 +170,9 @@ live in `src/` and compile cleanly.
 
 ## 6. Pending tasks (prioritized) — the actual TODO
 
+**Open work lives in [`BACKLOG.md`](BACKLOG.md) — start there.** The list below is
+the history of finished items.
+
 Each item lists **where it slots in** and a **done-when** acceptance check. Pick
 top-down; they're ordered by value-to-effort and by what unblocks the most.
 
@@ -722,6 +725,20 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
      scan scanf rcin rcout rcpow rcsq free* runtime links ltol
    - Builtins: 356 → 483 registered names
    - Total tests: 381 → 418 (all passing)
+
+### 17.0 Upstream test suite — vendored, parity NOT reached
+   - ✅ `regress.cal` + `test*.cal` from lcn2/calc in `tests/upstream/` (LGPL-2.1, do not edit)
+   - ✅ `tests/upstream_regress.rs` runs each `vrfy` on its own; baseline in `tests/upstream/passing.txt`
+   - ⬜ 3,753 cases, 1,163 pass in release (1,161 in the debug baseline). Triage with
+     `target/upstream_failures.tsv`; after fixes, regenerate the baseline (see `tests/upstream/README.md`)
+
+### 17.1 Language: braced functions and logic operators — DONE
+   - ✅ `define f(a) { ... }`, `return`, `local`, `global`, `break`, `continue`, C-style `for (;;)`
+   - ✅ `!x`, `x!`, `&&`, `||` (yield an operand, as calc), `++`/`--`, `+= -= *= /=`, `'...'` strings
+   - ✅ Function locals are no longer visible to callees; recursion is capped at 512 calls
+   - ✅ `isdefined` returns 1 builtin / 2 user function / 0, as calc
+   - ⬜ Not done: chained `++++a`, `undefine`, `mat`, `obj`, `read`, bit operators `& |`;
+     `-7^2` still parses as `(-7)^2`
 
 ## 100% Coverage Achieved
 

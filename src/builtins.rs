@@ -5767,6 +5767,18 @@ fn f_vars(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Check if variable is defined
+/// `isdefined(name)`: 1 for a builtin, 2 for a user function, 0 otherwise.
+fn f_isdefined(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("isdefined", a, 1)?;
+    let name = str_arg("isdefined", a, 0)?;
+    let kind = if matches!(it.global_vars.get(name), Some(Value::Function(..))) {
+        2
+    } else {
+        i64::from(it.builtins.contains_key(name))
+    };
+    Ok(Value::Number(Num::from_integer(BigInt::from(kind))))
+}
+
 fn f_defined(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("defined", a, 1)?;
     let name = match &a[0] {
@@ -7264,7 +7276,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("issimple".to_string(), f_issimple as BuiltinFn);
     builtins.insert("istype".to_string(), f_istype as BuiltinFn);
     builtins.insert("isfile".to_string(), f_isfile as BuiltinFn);
-    builtins.insert("isdefined".to_string(), f_defined as BuiltinFn);
+    builtins.insert("isdefined".to_string(), f_isdefined as BuiltinFn);
     builtins.insert("isrand".to_string(), f_isrand as BuiltinFn);
     builtins.insert("israndom".to_string(), f_israndom as BuiltinFn);
     builtins.insert("isconfig".to_string(), f_isconfig as BuiltinFn);
@@ -7979,7 +7991,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         (
             "isdefined",
             "isdefined(name)",
-            "1 if name is a defined variable",
+            "1 builtin, 2 user function, 0 neither",
         ),
         (
             "isrand",

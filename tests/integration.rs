@@ -3933,3 +3933,75 @@ fn test_hash_known_vectors() {
         assert!(format!("{out:?}").contains(want), "{expr} -> {out:?}");
     }
 }
+
+fn render(src: &str) -> String {
+    Interp::new().eval_render(src).unwrap()
+}
+
+#[test]
+fn test_logic_operators_yield_operands() {
+    assert_eq!(
+        render("2 || 3; 2 && 3; 0 || 3; 0 && 3; !0; !7"),
+        "2\n3\n3\n0\n1\n0"
+    );
+}
+
+#[test]
+fn test_logic_operators_short_circuit() {
+    assert_eq!(render("1 || missing(); 0 && missing()"), "1\n0");
+}
+
+#[test]
+fn test_postfix_factorial() {
+    assert_eq!(render("3!; -3!; 3 != 4"), "6\n-6\n1");
+}
+
+#[test]
+fn test_braced_function_with_loop_and_return() {
+    let src = "define f(n) { local s = 0, i;
+        for (i = 1; i <= n; i++) { if (i == 3) continue; if (i > 5) break; s += i; }
+        return s; }
+        f(9)";
+    assert_eq!(render(src), "12");
+}
+
+#[test]
+fn test_braced_recursion_and_else_after_semicolon() {
+    let src = "define g(n) { if (n < 2) return 1; else return n * g(n - 1); } g(5)";
+    assert_eq!(render(src), "120");
+}
+
+#[test]
+fn test_locals_and_globals() {
+    let src = "x = 1; y = 1; define f() { local x = 5; y = 7; } f(); x; y";
+    assert_eq!(render(src), "1\n1\n7\n1\n7");
+}
+
+#[test]
+fn test_increment_and_double_sign() {
+    assert_eq!(
+        render("x = 5; x++; x; ++x; x--; 2--3; 2++3"),
+        "5\n5\n6\n7\n7\n5\n5"
+    );
+}
+
+#[test]
+fn test_print_inside_function_is_kept() {
+    assert_eq!(render("define h() { print \"a\"; return 2; } h()"), "a\n2");
+}
+
+#[test]
+fn test_runaway_recursion_is_an_error() {
+    // Same order of stack as a main thread; test threads get only 2 MB.
+    let worker = std::thread::Builder::new().stack_size(16 << 20).spawn(|| {
+        let err = Interp::new().eval_str("define r(n) = r(n + 1); r(1)");
+        assert_eq!(err.unwrap_err(), "recursion too deep");
+    });
+    worker.unwrap().join().unwrap();
+}
+
+#[test]
+fn test_isdefined_kinds() {
+    let src = "x = 1; define f() = 1; isdefined(\"abs\"); isdefined(\"f\"); isdefined(\"x\")";
+    assert_eq!(render(src), "1\n1\n2\n0");
+}

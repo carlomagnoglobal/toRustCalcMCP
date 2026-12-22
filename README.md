@@ -88,6 +88,10 @@ changes them for the session.
 
 ## Language supported
 
+Functions may have braced bodies with `return`, `local`, `global`, `if`/`else`,
+`while`, `for (;;)`, `break` and `continue`. `!`, `&&`, `||`, `++`, `--` and
+`+= -= *= /=` behave as in calc.
+
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
 - Variables and assignment: `x = 7; x^2`.
@@ -150,6 +154,13 @@ rather than shipping fake stubs:
 - ✅ Base conversion (2-36, input and output)
 - ✅ Arbitrary-precision arithmetic (exact rationals; exact 1/10^20 epsilon)
 - ✅ File loading (`-f filename`), file I/O builtins, REPL, pipe mode
+
+### Upstream test suite
+
+The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,163
+currently pass in a release build, so "parity" here refers to builtin **names**,
+not behaviour or the scripting language.
 
 ## Scope — Architecture & Design
 

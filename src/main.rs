@@ -3,6 +3,10 @@ use torustcalcmcp::cli;
 use torustcalcmcp::mcp;
 
 fn main() -> Result<(), String> {
+    torustcalcmcp::with_deep_stack(run)
+}
+
+fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
     let prog = args.first().map(|s| s.as_str()).unwrap_or("calc");
     let is_rcalc = prog.ends_with("rcalc");

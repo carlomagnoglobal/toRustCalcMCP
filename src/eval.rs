@@ -10,6 +10,19 @@ use std::collections::HashMap;
 
 pub type BuiltinFn = fn(&mut Interp, &[Value]) -> Result<Value, String>;
 
+/// Pending non-local exit from a block or loop.
+pub enum Flow {
+    Return(Value),
+    Break,
+    Continue,
+}
+
+/// Deepest allowed nesting of user function calls, to avoid stack overflow.
+const MAX_CALL_DEPTH: usize = 512;
+
+/// Most lines kept from `print` inside blocks, so a runaway loop stays bounded.
+const MAX_OUTPUT_LINES: usize = 100_000;
+
 pub struct Interp {
     pub cfg: Config,
     pub global_vars: HashMap<String, Value>,
@@ -27,6 +40,8 @@ pub struct Interp {
     pub eval_stack: Vec<Value>,               // Evaluation stack for push/pop
     pub argv_vec: Vec<String>,                // Command-line arguments
     pub current_cmd: String,                  // Current command buffer
+    pub flow: Option<Flow>,                   // Pending return/break/continue
+    pub output: Vec<String>,                  // Text printed inside blocks
 }
 
 impl Default for Interp {
@@ -48,6 +63,8 @@ impl Default for Interp {
             eval_stack: Vec::new(),
             argv_vec: Vec::new(),
             current_cmd: String::new(),
+            flow: None,
+            output: Vec::new(),
         };
         builtins::register(&mut it.builtins);
         it
@@ -61,11 +78,9 @@ impl Interp {
 
     // Get a variable from the current scope or parent scopes
     fn get_var(&self, name: &str) -> Option<Value> {
-        // Check local scopes from innermost to outermost
-        for scope in self.scope_stack.iter().rev() {
-            if let Some(v) = scope.get(name) {
-                return Some(v.clone());
-            }
+        // Only the current function's locals are visible, not the caller's.
+        if let Some(v) = self.scope_stack.last().and_then(|s| s.get(name)) {
+            return Some(v.clone());
         }
         // Check global scope
         self.global_vars.get(name).cloned()
@@ -73,7 +88,12 @@ impl Interp {
 
     // Set a variable in the current scope
     fn set_var(&mut self, name: String, value: Value) {
-        if let Some(scope) = self.scope_stack.last_mut() {
+        let is_global = self.global_vars.contains_key(&name);
+        if let Some(scope) = self
+            .scope_stack
+            .last_mut()
+            .filter(|s| !is_global || s.contains_key(&name))
+        {
             scope.insert(name, value);
         } else {
             self.global_vars.insert(name, value);
@@ -88,18 +108,23 @@ impl Interp {
         let stmts = crate::parser::parse(src)?;
         let mut out = Vec::with_capacity(stmts.len());
         for s in stmts {
-            out.push(self.eval(&s)?);
+            let value = self.eval(&s);
+            // A `return` outside a function ends that statement only.
+            let value = match self.flow.take() {
+                Some(Flow::Return(v)) => value.map(|_| v),
+                _ => value,
+            }?;
+            out.push(value);
         }
         Ok(out)
     }
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
+        self.output.clear();
         let vals = self.eval_all(src)?;
-        let lines: Vec<String> = vals
-            .iter()
-            .map(|v| v.render(&self.cfg))
-            .filter(|s| !s.is_empty())
-            .collect();
+        let mut lines = std::mem::take(&mut self.output);
+        lines.extend(vals.iter().map(|v| v.render(&self.cfg)));
+        let lines: Vec<String> = lines.into_iter().filter(|s| !s.is_empty()).collect();
         Ok(lines.join("\n"))
     }
 
@@ -115,17 +140,57 @@ impl Interp {
                         args.len()
                     ));
                 }
-                let mut local_scope = HashMap::new();
-                for (param, arg) in params.iter().zip(args.iter()) {
-                    local_scope.insert(param.clone(), arg.clone());
-                }
-                self.scope_stack.push(local_scope);
-                let result = self.eval(body);
-                self.scope_stack.pop();
-                result
+                self.apply(params, body, args)
             }
             _ => Err("not a function".to_string()),
         }
+    }
+
+    /// Run a function body in a new scope; the caller has checked the arity.
+    fn apply(&mut self, params: &[String], body: &Expr, args: &[Value]) -> Result<Value, String> {
+        if self.scope_stack.len() >= MAX_CALL_DEPTH {
+            return Err("recursion too deep".to_string());
+        }
+        let local_scope = params.iter().cloned().zip(args.iter().cloned()).collect();
+        self.scope_stack.push(local_scope);
+        let result = self.eval(body);
+        self.scope_stack.pop();
+        match self.flow.take() {
+            Some(Flow::Return(v)) => result.map(|_| v),
+            _ => result,
+        }
+    }
+
+    /// Evaluate a statement inside a block or loop, keeping what it prints.
+    fn exec(&mut self, stmt: &Expr) -> Result<Value, String> {
+        let value = self.eval(stmt)?;
+        if let (Expr::Print(_), Value::Str(text)) = (stmt, &value) {
+            if self.output.len() < MAX_OUTPUT_LINES {
+                self.output.push(text.clone());
+            }
+            return Ok(Value::Null);
+        }
+        Ok(value)
+    }
+
+    /// Handle `break`/`continue` after a loop body; true means leave the loop.
+    fn loop_exit(&mut self) -> bool {
+        match self.flow {
+            Some(Flow::Continue) => {
+                self.flow = None;
+                false
+            }
+            Some(Flow::Break) => {
+                self.flow = None;
+                true
+            }
+            Some(Flow::Return(_)) => true,
+            None => false,
+        }
+    }
+
+    fn truthy(&mut self, cond: &Expr) -> Result<bool, String> {
+        Ok(is_true(&self.eval(cond)?))
     }
 
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
@@ -145,6 +210,7 @@ impl Interp {
             Expr::Unary(op, inner) => {
                 let v = self.eval(inner)?;
                 Ok(match op {
+                    UnOp::Not => Value::boolean(!is_true(&v)),
                     UnOp::Neg => match v {
                         Value::Number(n) => Value::Number(-n),
                         Value::Complex(r, i) => Value::Complex(-r, -i),
@@ -173,15 +239,7 @@ impl Interp {
                             argv.len()
                         ));
                     }
-                    // Create new scope for function call
-                    let mut local_scope = HashMap::new();
-                    for (param, arg) in params.iter().zip(argv.iter()) {
-                        local_scope.insert(param.clone(), arg.clone());
-                    }
-                    self.scope_stack.push(local_scope);
-                    let result = self.eval(&body);
-                    self.scope_stack.pop();
-                    return result;
+                    return self.apply(&params, &body, &argv);
                 }
                 // Otherwise look for builtin
                 let Some(f) = self.builtins.get(name).copied() else {
@@ -195,59 +253,111 @@ impl Interp {
                 Ok(Value::Null)
             }
             Expr::If(cond, then_b, else_b) => {
-                let cond_val = self.eval(cond)?;
-                let is_true = match cond_val {
-                    Value::Number(n) => !n.is_zero(),
-                    Value::Null => false,
-                    _ => true,
-                };
-                if is_true {
-                    self.eval(then_b)
+                if self.truthy(cond)? {
+                    self.exec(then_b)
                 } else if let Some(else_branch) = else_b {
-                    self.eval(else_branch)
+                    self.exec(else_branch)
                 } else {
                     Ok(Value::Null)
                 }
             }
             Expr::While(cond, body) => {
                 let mut result = Value::Null;
-                loop {
-                    let cond_val = self.eval(cond)?;
-                    let is_true = match cond_val {
-                        Value::Number(n) => !n.is_zero(),
-                        Value::Null => false,
-                        _ => true,
-                    };
-                    if !is_true {
+                while self.truthy(cond)? {
+                    result = self.exec(body)?;
+                    if self.loop_exit() {
                         break;
                     }
-                    result = self.eval(body)?;
                 }
                 Ok(result)
             }
             Expr::For(var, start, end, body) => {
                 let start_val = self.eval(start)?;
                 let end_val = self.eval(end)?;
-                let start_num = start_val.as_number()?.clone();
+                let mut current = start_val.as_number()?.clone();
                 let end_num = end_val.as_number()?.clone();
 
                 let mut result = Value::Null;
-                let mut current = start_num.clone();
                 let one = Num::from_integer(num_bigint::BigInt::from(1));
 
                 while current <= end_num {
                     self.set_var(var.clone(), Value::Number(current.clone()));
-                    result = self.eval(body)?;
+                    result = self.exec(body)?;
+                    if self.loop_exit() {
+                        break;
+                    }
                     current = &current + &one;
                 }
                 Ok(result)
             }
+            Expr::CFor(init, cond, step, body) => {
+                self.eval(init)?;
+                while self.truthy(cond)? {
+                    self.exec(body)?;
+                    if self.loop_exit() {
+                        break;
+                    }
+                    self.eval(step)?;
+                }
+                Ok(Value::Null)
+            }
             Expr::Block(stmts) => {
                 let mut result = Value::Null;
                 for stmt in stmts {
-                    result = self.eval(stmt)?;
+                    result = self.exec(stmt)?;
+                    if self.flow.is_some() {
+                        break;
+                    }
                 }
                 Ok(result)
+            }
+            Expr::Local(names) | Expr::Global(names) => {
+                for (name, init) in names {
+                    let value = match init {
+                        Some(e) => Some(self.eval(e)?),
+                        None => None,
+                    };
+                    let zero = Value::Number(Num::zero());
+                    let scope = match self.scope_stack.last_mut() {
+                        Some(scope) if matches!(e, Expr::Local(_)) => scope,
+                        _ => &mut self.global_vars,
+                    };
+                    match value {
+                        Some(v) => {
+                            scope.insert(name.clone(), v);
+                        }
+                        // As in calc, an uninitialised variable is zero.
+                        None => {
+                            scope.entry(name.clone()).or_insert(zero);
+                        }
+                    }
+                }
+                Ok(Value::Null)
+            }
+            Expr::Return(value) => {
+                let value = match value {
+                    Some(e) => self.eval(e)?,
+                    None => Value::Null,
+                };
+                self.flow = Some(Flow::Return(value));
+                Ok(Value::Null)
+            }
+            Expr::Break => {
+                self.flow = Some(Flow::Break);
+                Ok(Value::Null)
+            }
+            Expr::Continue => {
+                self.flow = Some(Flow::Continue);
+                Ok(Value::Null)
+            }
+            Expr::Step(name, delta, prefix) => {
+                let old = self
+                    .get_var(name)
+                    .ok_or_else(|| format!("undefined variable: {name}"))?;
+                let step = Num::from_integer(num_bigint::BigInt::from(*delta));
+                let new = Value::Number(old.as_number()? + step);
+                self.set_var(name.clone(), new.clone());
+                Ok(if *prefix { new } else { old })
             }
             Expr::Print(args) => {
                 let values: Vec<Value> = args
@@ -300,6 +410,13 @@ impl Interp {
 
     fn eval_binary(&mut self, op: BinOp, l: &Expr, r: &Expr) -> Result<Value, String> {
         let lv = self.eval(l)?;
+        // As in calc, `||` and `&&` short-circuit and yield an operand.
+        match op {
+            BinOp::Or if is_true(&lv) => return Ok(lv),
+            BinOp::And if !is_true(&lv) => return Ok(lv),
+            BinOp::Or | BinOp::And => return self.eval(r),
+            _ => {}
+        }
         let rv = self.eval(r)?;
 
         // Extract real and imaginary parts
@@ -345,6 +462,7 @@ impl Interp {
                     return Err("complex base exponentiation not supported".to_string());
                 }
             }
+            BinOp::And | BinOp::Or => unreachable!("handled above"),
             BinOp::IntDiv | BinOp::Mod => {
                 return Err(format!("{:?} not supported for complex numbers", op));
             }
@@ -390,5 +508,13 @@ impl Interp {
 
     pub fn epsilon(&self) -> Num {
         self.cfg.epsilon.clone()
+    }
+}
+
+fn is_true(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => !n.is_zero(),
+        Value::Null => false,
+        _ => true,
     }
 }

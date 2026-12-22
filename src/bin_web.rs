@@ -7,6 +7,10 @@ use tiny_http::{Request, Response, Server};
 use torustcalcmcp::eval::Interp;
 
 fn main() {
+    torustcalcmcp::with_deep_stack(serve)
+}
+
+fn serve() {
     let port = 8888;
     let server = Server::http(format!("127.0.0.1:{}", port)).expect("Failed to bind to port");
 

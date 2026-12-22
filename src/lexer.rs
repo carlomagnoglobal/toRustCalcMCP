@@ -39,6 +39,13 @@ pub enum Tok {
     Comma,
     Semicolon,
     Equal,
+    // Logic, factorial and in-place updates
+    Bang,
+    AndAnd,
+    OrOr,
+    PlusPlus,
+    MinusMinus,
+    OpEqual(char), // += -= *= /=
 }
 
 impl fmt::Display for Tok {
@@ -74,6 +81,12 @@ impl fmt::Display for Tok {
             Tok::Comma => write!(f, ","),
             Tok::Semicolon => write!(f, ";"),
             Tok::Equal => write!(f, "="),
+            Tok::Bang => write!(f, "!"),
+            Tok::AndAnd => write!(f, "&&"),
+            Tok::OrOr => write!(f, "||"),
+            Tok::PlusPlus => write!(f, "++"),
+            Tok::MinusMinus => write!(f, "--"),
+            Tok::OpEqual(c) => write!(f, "{}=", c),
         }
     }
 }
@@ -96,19 +109,30 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             // Operators and delimiters
-            '+' => {
+            '+' | '-' => {
                 chars.next();
-                toks.push(Tok::Plus);
-            }
-            '-' => {
-                chars.next();
-                toks.push(Tok::Minus);
+                if chars.peek() == Some(&'=') {
+                    chars.next();
+                    toks.push(Tok::OpEqual(ch));
+                } else if chars.peek() == Some(&ch) && is_step(&toks, chars.clone()) {
+                    chars.next();
+                    toks.push(if ch == '+' {
+                        Tok::PlusPlus
+                    } else {
+                        Tok::MinusMinus
+                    });
+                } else {
+                    toks.push(if ch == '+' { Tok::Plus } else { Tok::Minus });
+                }
             }
             '*' => {
                 chars.next();
                 if chars.peek() == Some(&'*') {
                     chars.next();
                     toks.push(Tok::Caret); // ** -> ^
+                } else if chars.peek() == Some(&'=') {
+                    chars.next();
+                    toks.push(Tok::OpEqual('*'));
                 } else {
                     toks.push(Tok::Star);
                 }
@@ -118,6 +142,9 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 if chars.peek() == Some(&'/') {
                     chars.next();
                     toks.push(Tok::SlashSlash);
+                } else if chars.peek() == Some(&'=') {
+                    chars.next();
+                    toks.push(Tok::OpEqual('/'));
                 } else {
                     toks.push(Tok::Slash);
                 }
@@ -145,8 +172,15 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                     chars.next();
                     toks.push(Tok::BangEq);
                 } else {
-                    return Err("unexpected '!'".to_string());
+                    toks.push(Tok::Bang);
                 }
+            }
+            '&' | '|' => {
+                chars.next();
+                if chars.next_if_eq(&ch).is_none() {
+                    return Err(format!("unexpected character: {}", ch));
+                }
+                toks.push(if ch == '&' { Tok::AndAnd } else { Tok::OrOr });
             }
             '<' => {
                 chars.next();
@@ -198,15 +232,15 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 toks.push(Tok::Semicolon);
             }
-            '"' => {
+            '"' | '\'' => {
                 chars.next();
                 let mut s = String::new();
-                while chars.peek().is_some() && chars.peek() != Some(&'"') {
+                while chars.peek().is_some() && chars.peek() != Some(&ch) {
                     if let Some(c) = chars.next() {
                         s.push(c);
                     }
                 }
-                if chars.peek() == Some(&'"') {
+                if chars.peek() == Some(&ch) {
                     chars.next();
                 } else {
                     return Err("unterminated string".to_string());
@@ -229,6 +263,21 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
     }
 
     Ok(toks)
+}
+
+/// Whether a doubled `+`/`-` is an increment or decrement: it must be attached
+/// to a variable. Otherwise it is two ordinary signs, so `2--3` stays `5`.
+fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool {
+    rest.next(); // the second sign
+    let after = rest.find(|c| !c.is_whitespace());
+    let names = |c: char| c.is_ascii_alphabetic() || c == '_';
+    match toks.last() {
+        Some(Tok::Ident(_) | Tok::RBracket) => {
+            !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(')
+        }
+        Some(Tok::Number(_) | Tok::RParen) => false,
+        _ => after.is_some_and(names),
+    }
 }
 
 fn lex_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> Result<Tok, String> {

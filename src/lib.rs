@@ -10,3 +10,23 @@ pub mod mcp;
 pub mod number;
 pub mod parser;
 pub mod value;
+
+/// Run `f` on a thread whose stack is large enough for the evaluator's deepest
+/// allowed recursion, even in debug builds.
+pub fn with_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    // Unoptimized frames are several times larger. Pages are only committed if used.
+    let stack = if cfg!(debug_assertions) {
+        256 << 20
+    } else {
+        64 << 20
+    };
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn_scoped(scope, f)
+            .expect("spawn evaluator thread");
+        worker
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
