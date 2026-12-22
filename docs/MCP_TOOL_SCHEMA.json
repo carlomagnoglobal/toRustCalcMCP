@@ -3,7 +3,7 @@
   "serverInfo": {
     "name": "toRustCalcMCP",
     "title": "calc \u2014 arbitrary-precision calculator",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "capabilities": {
     "tools": {
