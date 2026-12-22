@@ -1424,26 +1424,26 @@ pub fn ptest(n: i64, k: i64) -> Result<Num, String> {
 /// Euler numbers: E_n (zigzag or up-down numbers)
 /// E_0 = 1, E_1 = 1, E_2 = 1, E_3 = 2, E_4 = 5, E_5 = 16, ...
 pub fn euler(n: i64) -> Result<BigInt, String> {
-    if n < 0 {
-        return Err("euler: negative index".to_string());
+    // calc returns zero for negative and odd indices.
+    if n < 0 || n % 2 != 0 {
+        return Ok(bi(0));
     }
-    // Compute Euler numbers via recurrence relation
-    // E_n = sum_{k=0}^{n-1} C(n,k) * E_k * E_{n-1-k}
-    let mut e = vec![bi(0); (n + 1) as usize];
-    e[0] = bi(1);
-    if n == 0 {
-        return Ok(bi(1));
+    if n > 2000 {
+        return Err("euler: index too large".to_string());
     }
-    e[1] = bi(1);
-    for i in 2..=n as usize {
+    // E_0 = 1, E_n = -sum over even k < n of C(n,k) * E_k
+    let mut even = vec![bi(1)];
+    for i in (2..=n).step_by(2) {
         let mut sum = bi(0);
-        for k in 0..i {
-            let binom = binomial(i as i64, k as i64);
-            sum = &sum + &(&binom * &e[k] * &e[i - 1 - k]);
+        let mut binom = bi(1); // C(i, k)
+        for (half, e) in even.iter().enumerate() {
+            let k = 2 * half as i64;
+            sum += &binom * e;
+            binom = binom * bi(i - k) * bi(i - k - 1) / (bi(k + 1) * bi(k + 2));
         }
-        e[i] = sum;
+        even.push(-sum);
     }
-    Ok(e[n as usize].clone())
+    Ok(even.pop().expect("starts with E_0"))
 }
 
 /// Bernoulli numbers: B_n (only even indices for n > 1 are non-zero)

@@ -385,7 +385,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
      (fixed: previously returned x unchanged or an integer numerator; now matches calc)
    - ✅ `cfappr(x, [maxd])` — continued fraction approximation with max denominator
    - ✅ `cfsim(x, [maxd])` — continued fraction simplification (same as cfappr)
-   - ✅ `scale(x, [places])` — scale/round to decimal places
+   - ✅ `scale(x, n)` — `x * 2^n`, as calc (see §17.3)
    - ✅ 9 integration tests added and passing (6 prior + 3 new appr edge cases)
    - Builtins: 165 → 169 (+4)
    - Total tests: 159 → 165 (+6)
@@ -729,7 +729,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.0 Upstream test suite — vendored, parity NOT reached
    - ✅ `regress.cal` + `test*.cal` from lcn2/calc in `tests/upstream/` (LGPL-2.1, do not edit)
    - ✅ `tests/upstream_regress.rs` runs each `vrfy` on its own; baseline in `tests/upstream/passing.txt`
-   - ⬜ 3,753 cases, 1,291 pass in release (1,289 in the debug baseline). Triage with
+   - ⬜ 3,753 cases, 1,487 pass in release (1,483 in the debug baseline). Triage with
      `target/upstream_failures.tsv`; after fixes, regenerate the baseline (see `tests/upstream/README.md`)
 
 ### 17.1 Language: braced functions and logic operators — DONE
@@ -744,6 +744,13 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `&`, `|` (bind tighter than `*`), `<<`, `>>` (same level as `^`)
    - ✅ `%` and `//` implemented (both previously failed on every input)
    - ✅ `appr(x, eps, mode)` with all 32 rounding modes; default 24, so `appr(2.5,1)` is `2`
+
+### 17.3 Fixes from the wrong-result triage — DONE
+   - ✅ Comma operator, imaginary literals (`4i`), `==`/`!=` on any value, string ordering
+   - ✅ Files are their own value type (`fopen` renders `file(3)`; type predicates match calc)
+   - ✅ `fclose` no longer renumbers other open files (writes could reach the wrong file)
+   - ✅ `euler(n)` corrected; `scale(x,n)` is `x * 2^n`; `sizeof` counts storage as calc
+   - ✅ `quomod(x, y, q, r[, rnd])` stores into `q` and `r`
 
 ## 100% Coverage Achieved
 

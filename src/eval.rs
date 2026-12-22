@@ -161,6 +161,42 @@ impl Interp {
         }
     }
 
+    /// `quomod(x, y, q, r[, rnd])`: store the quotient and remainder in the
+    /// variables `q` and `r`; 1 if the remainder is nonzero.
+    fn quomod_into(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let (x, y, q, r, rnd) = match args {
+            [x, y, Expr::Var(q), Expr::Var(r)] => (x, y, q, r, None),
+            [x, y, Expr::Var(q), Expr::Var(r), rnd] => (x, y, q, r, Some(rnd)),
+            _ => return Err("quomod: expected (x, y, q, r[, rnd])".to_string()),
+        };
+        let x = self.eval(x)?.as_number()?.clone();
+        let y = self.eval(y)?.as_number()?.clone();
+        let mode = match rnd {
+            Some(e) => {
+                let mode = self.eval(e)?.as_number()?.clone();
+                if !mode.is_integer() {
+                    return Err("quomod: rnd must be an integer".to_string());
+                }
+                (mode.to_integer() & num_bigint::BigInt::from(31))
+                    .to_u8()
+                    .ok_or("quomod: bad rnd")?
+            }
+            None => 0,
+        };
+        // calc rounds the quotient by the same rules as `appr`.
+        let (quotient, remainder) = if y.is_zero() {
+            (Num::zero(), x)
+        } else {
+            let quotient = number::appr(&x, &y, mode) / &y;
+            let remainder = x - &quotient * &y;
+            (quotient, remainder)
+        };
+        let inexact = !remainder.is_zero();
+        self.set_var(q.clone(), Value::Number(quotient));
+        self.set_var(r.clone(), Value::Number(remainder));
+        Ok(Value::boolean(inexact))
+    }
+
     /// Evaluate a statement inside a block or loop, keeping what it prints.
     fn exec(&mut self, stmt: &Expr) -> Result<Value, String> {
         let value = self.eval(stmt)?;
@@ -195,9 +231,19 @@ impl Interp {
 
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
         match e {
-            Expr::Number(s) => number::parse_number(s)
-                .map(Value::Number)
-                .ok_or_else(|| format!("invalid number literal: {s}")),
+            Expr::Number(s) => {
+                let (digits, imaginary) = match s.strip_suffix('i') {
+                    Some(digits) => (digits, true),
+                    None => (s.as_str(), false),
+                };
+                let n = number::parse_number(digits)
+                    .ok_or_else(|| format!("invalid number literal: {s}"))?;
+                Ok(if imaginary && !n.is_zero() {
+                    Value::Complex(Num::zero(), n)
+                } else {
+                    Value::Number(n)
+                })
+            }
             Expr::Str(s) => Ok(Value::Str(s.clone())),
             Expr::Var(name) => self
                 .get_var(name)
@@ -224,6 +270,11 @@ impl Interp {
                 })
             }
             Expr::Binary(op, l, r) => self.eval_binary(*op, l, r),
+            Expr::Call(name, args)
+                if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
+            {
+                self.quomod_into(args)
+            }
             Expr::Call(name, args) => {
                 let argv: Vec<Value> = args
                     .iter()
@@ -421,6 +472,24 @@ impl Interp {
 
         if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr) {
             return bit_op(op, &lv, &rv);
+        }
+
+        // Any two values can be tested for equality, and strings ordered.
+        let numeric = |v: &Value| matches!(v, Value::Number(_) | Value::Complex(..));
+        if !(numeric(&lv) && numeric(&rv)) {
+            let order = match (&lv, &rv) {
+                (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
+                _ => None,
+            };
+            match (op, order) {
+                (BinOp::Eq, _) => return Ok(Value::boolean(lv == rv)),
+                (BinOp::Ne, _) => return Ok(Value::boolean(lv != rv)),
+                (BinOp::Lt, Some(o)) => return Ok(Value::boolean(o.is_lt())),
+                (BinOp::Le, Some(o)) => return Ok(Value::boolean(o.is_le())),
+                (BinOp::Gt, Some(o)) => return Ok(Value::boolean(o.is_gt())),
+                (BinOp::Ge, Some(o)) => return Ok(Value::boolean(o.is_ge())),
+                _ => {}
+            }
         }
 
         // Extract real and imaginary parts

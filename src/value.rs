@@ -16,6 +16,7 @@ pub enum Value {
     Function(Vec<String>, Rc<Expr>), // params, body (as Expr)
     List(Vec<Value>),                // homogeneous list
     Hash(std::collections::HashMap<String, Value>), // associative array
+    File(i64),                       // descriptor of an open or closed file
 }
 
 impl PartialEq for Value {
@@ -25,6 +26,7 @@ impl PartialEq for Value {
             (Value::Complex(ar, ai), Value::Complex(br, bi)) => ar == br && ai == bi,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Null, Value::Null) => true,
+            (Value::File(a), Value::File(b)) => a == b,
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
             // Functions are not compared for equality
@@ -107,6 +109,7 @@ impl Value {
                 }
             }
             Value::Str(s) => s.clone(),
+            Value::File(fd) => format!("file({fd})"),
             Value::Null => String::new(),
             Value::Function(_, _) => String::new(), // Functions don't render
             Value::List(items) => {

@@ -1474,21 +1474,11 @@ fn test_cfsim() {
 
 #[test]
 fn test_scale() {
-    let mut it = Interp::new();
-    // scale to 2 decimal places
-    let result = it.eval_render("scale(3.14159, 2)").unwrap();
-    // Should round to 3.14
-    let val: f64 = result.parse().unwrap_or(0.0);
-    assert!((val - std::f64::consts::PI).abs() < 0.002);
-}
-
-#[test]
-fn test_scale_zero_places() {
-    let mut it = Interp::new();
-    // scale to 0 decimal places
-    let result = it.eval_render("scale(3.7, 0)").unwrap();
-    // Should round to 4
-    assert_eq!(result, "4");
+    // scale(x, n) is x * 2^n, as in calc
+    assert_eq!(
+        render("scale(3, 4); scale(3, -2); scale(3, 0)"),
+        "48\n0.75\n3"
+    );
 }
 
 // Phase 5.4: Matrix Operations
@@ -1659,9 +1649,8 @@ fn test_fopen_write() {
     let result = it
         .eval_render("fopen(\"/tmp/test_calc.txt\", \"w\")")
         .unwrap();
-    // Should return a file descriptor (3 or higher)
-    let fd: i64 = result.trim().parse().unwrap();
-    assert!(fd >= 3);
+    // The first file opened is descriptor 3
+    assert_eq!(result, "file(3)");
 }
 
 #[test]
@@ -2809,7 +2798,7 @@ fn test_sizeof_string() {
     let mut it = Interp::new();
     let result = it.eval_render("sizeof(\"hello\")").unwrap();
     let size: i64 = result.trim().parse().unwrap_or(0);
-    assert_eq!(size, 5); // "hello" is 5 bytes
+    assert_eq!(size, 6); // calc counts the trailing NUL
 }
 
 #[test]
@@ -4045,4 +4034,74 @@ fn test_mod_and_integer_division() {
     // Expected values are calc's output for the same expressions.
     let src = "7%3; 7%-3; (-7)%3; 5.5%2; 5%0; 7//-2; (-7)//2; 5//0; -6%4";
     assert_eq!(render(src), "1\n-2\n2\n1.5\n5\n-3\n-3\n0\n-2");
+}
+
+#[test]
+fn test_comma_operator() {
+    assert_eq!(render("for (s = 0, i = 0; i < 5; i++) s += i; s"), "10");
+    assert_eq!(render("a = 1, b = 2; (a, b)"), "2\n2");
+}
+
+#[test]
+fn test_euler_numbers() {
+    let src = "euler(0); euler(1); euler(2); euler(4); euler(10); euler(-2)";
+    assert_eq!(render(src), "1\n0\n-1\n5\n-50521\n0");
+}
+
+#[test]
+fn test_sizeof_matches_calc() {
+    let src = "sizeof(1); sizeof(2); sizeof(2^32); sizeof(1/3); sizeof(list(1, 2, 3))";
+    assert_eq!(render(src), "0\n4\n8\n4\n8");
+}
+
+#[test]
+fn test_equality_of_any_values() {
+    let src = "\"a\" == \"a\"; \"a\" != \"b\"; \"a\" < \"b\"; list(1) == list(1); \"1\" == 1";
+    assert_eq!(render(src), "1\n1\n1\n1\n0");
+}
+
+#[test]
+fn test_quomod_output_arguments() {
+    // Expected values are calc's output.
+    assert_eq!(render("quomod(-13, 5, a, b); a; b"), "1\n-3\n2");
+    assert_eq!(render("quomod(11, 4, a, b, 1); a; b"), "1\n3\n-1");
+    assert_eq!(render("quomod(8, 4, a, b); a; b"), "0\n2\n0");
+}
+
+/// A scratch path unique to this process and test.
+fn scratch(name: &str) -> String {
+    let file = format!("rcalc-{}-{name}", std::process::id());
+    std::env::temp_dir().join(file).display().to_string()
+}
+
+#[test]
+fn test_fclose_keeps_other_descriptors() {
+    let (a, b, c) = (scratch("fa"), scratch("fb"), scratch("fc"));
+    let mut it = Interp::new();
+    let src = format!(
+        "a = fopen(\"{a}\", \"w\"); b = fopen(\"{b}\", \"w\"); c = fopen(\"{c}\", \"w\"); \
+         fclose(a); fputs(b, \"for-b\")"
+    );
+    it.eval_str(&src).unwrap();
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "for-b");
+    assert_eq!(std::fs::read_to_string(&c).unwrap(), "");
+    assert!(it.eval_str("fputs(a, \"x\")").is_err());
+    for path in [a, b, c] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn test_file_is_not_a_number() {
+    let path = scratch("type");
+    let src = format!("f = fopen(\"{path}\", \"w\"); isint(f); isnum(f); isfile(f); isfile(3)");
+    assert_eq!(render(&src), "file(3)\n0\n0\n1\n0");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn test_imaginary_literals() {
+    let src = "3+4i; (1+1i)*(2-1i) == 3+1i; 0i; conj(2-3i) == 2+3i";
+    assert_eq!(render(src), "3+4i\n1\n0\n1");
+    assert_eq!(render("isatty(1i); isatty(\"x\")"), "0\n0");
 }

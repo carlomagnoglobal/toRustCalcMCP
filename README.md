@@ -1,6 +1,6 @@
 # toRustCalcMCP
 
-[![License](https://img.shields.io/badge/license-LGPL--2.1-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 [![Crates.io](https://img.shields.io/badge/crates.io-toRustCalcMCP-brightgreen)](https://crates.io/crates/toRustCalcMCP)
 
@@ -159,7 +159,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,291
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,487
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 
@@ -180,6 +180,10 @@ The architecture is stable; adding more functions is straightforward.
 
 ## License
 
-LGPL-2.1, matching calc upstream.
+This port is released under the [MIT License](LICENSE).
+
+The original [`calc`](https://github.com/lcn2/calc) is licensed under LGPL-2.1.
+Its test suite, included unmodified in [`tests/upstream/`](tests/upstream/),
+keeps that license (see `tests/upstream/COPYING-LGPL`) and is not covered by MIT.
 
 # Test CI workflow
