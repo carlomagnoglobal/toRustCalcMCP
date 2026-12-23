@@ -19,7 +19,7 @@ jobs:
       - run: cargo build --release --bin toRustCalcMCP --bin rcalc --bin rcalc-web
       - name: Package
         run: |
-          tar czf rcalc-linux-x86_64.tar.gz -C target/release toRustCalcMCP rcalc rcalc-web
+          tar czf rcalc-linux-x86_64.tar.gz -C target/release toRustCalcMCP rcalc rcalc-web -C ../.. LICENSE
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -45,6 +45,7 @@ jobs:
           cp target/${{ matrix.target }}/release/toRustCalcMCP rcalc-${{ matrix.target }}/bin/
           cp target/${{ matrix.target }}/release/rcalc rcalc-${{ matrix.target }}/bin/
           cp target/${{ matrix.target }}/release/rcalc-web rcalc-${{ matrix.target }}/bin/
+          cp LICENSE rcalc-${{ matrix.target }}/
           tar czf rcalc-${{ matrix.target }}.tar.gz rcalc-${{ matrix.target }}/
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -62,7 +63,7 @@ jobs:
       - run: cargo build --release --bin toRustCalcMCP --bin rcalc --bin rcalc-web
       - name: Package
         run: |
-          powershell -Command "Compress-Archive -Path target/release/toRustCalcMCP.exe, target/release/rcalc.exe, target/release/rcalc-web.exe -DestinationPath rcalc-windows-x86_64.zip"
+          powershell -Command "Compress-Archive -Path target/release/toRustCalcMCP.exe, target/release/rcalc.exe, target/release/rcalc-web.exe, LICENSE -DestinationPath rcalc-windows-x86_64.zip"
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:

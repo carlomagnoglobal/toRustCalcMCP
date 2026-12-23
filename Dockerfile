@@ -28,6 +28,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy binary from builder
 COPY --from=builder /app/target/release/toRustCalcMCP /app/toRustCalcMCP
 
+# The MIT license must accompany copies of the software
+COPY LICENSE /app/LICENSE
+
 # Set the entrypoint
 ENTRYPOINT ["/app/toRustCalcMCP", "--mcp"]
 
