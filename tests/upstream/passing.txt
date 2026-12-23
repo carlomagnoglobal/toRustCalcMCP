@@ -24,6 +24,8 @@ regress.cal:1037
 regress.cal:1040
 regress.cal:1041
 regress.cal:1042
+regress.cal:1056
+regress.cal:1057
 regress.cal:1076
 regress.cal:1077
 regress.cal:1078
@@ -597,6 +599,7 @@ regress.cal:4909
 regress.cal:4910
 regress.cal:4915
 regress.cal:5065
+regress.cal:5067
 regress.cal:509
 regress.cal:510
 regress.cal:511
@@ -1525,7 +1528,6 @@ regress.cal:L3052
 regress.cal:L3054
 regress.cal:L3062
 regress.cal:L3065
-regress.cal:L3068
 regress.cal:L3089
 regress.cal:L3091
 regress.cal:L3099

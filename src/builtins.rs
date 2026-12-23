@@ -1626,17 +1626,14 @@ fn f_cfappr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_cfsim(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() || a.len() > 2 {
-        return Err("cfsim: expects 1 or 2 arguments".to_string());
-    }
+    argc_range("cfsim", a, 1, 2)?;
     let x = n(a, 0)?;
-    let maxd = if a.len() == 2 {
-        int(a, 1)?.to_i64().ok_or("cfsim: maxd out of range")?
-    } else {
-        1000000
+    // 8 is calc's default rounding mode.
+    let rnd = match a.len() {
+        2 => int(a, 1)?.to_i64().ok_or("cfsim: rnd out of range")?,
+        _ => 8,
     };
-    let result = number::cfsim(x, maxd)?;
-    Ok(Value::Number(result))
+    Ok(Value::Number(number::cfsim(x, rnd)))
 }
 
 fn f_scale(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2780,38 +2777,33 @@ fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Write formatted string to file (simplified - just writes the value as string)
 fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if a.len() < 2 {
-        return Err("fprintf: expects at least 2 arguments (fd, value, ...)".to_string());
+        return Err("fprintf: expects at least 2 arguments (fd, format, ...)".to_string());
     }
 
     let fd = fd_arg("fprintf", a)?;
+    let output = format_args_of("fprintf", it, &a[1..])?;
 
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fprintf: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fprintf: file not open".to_string());
-    }
-
-    // Render all arguments as strings and concatenate
-    let mut output = String::new();
-    for item in a.iter().skip(1) {
-        match item {
-            Value::Str(s) => output.push_str(s),
-            Value::Number(n) => output.push_str(&number::to_decimal_string(n, 15)),
-            _ => output.push_str(&item.render(&it.cfg)),
+    // 1 and 2 are standard output and standard error.
+    match fd {
+        1 => print!("{output}"),
+        2 => eprint!("{output}"),
+        _ => {
+            if fd < 3 || fd >= it.next_fd {
+                return Err("fprintf: invalid file descriptor".to_string());
+            }
+            let path = it
+                .open_files
+                .get((fd - 3) as usize)
+                .ok_or("fprintf: file not open")?
+                .0
+                .clone();
+            OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .and_then(|mut file| file.write_all(output.as_bytes()))
+                .map_err(|e| format!("fprintf: cannot write to {path}: {e}"))?;
         }
     }
-
-    let path = it.open_files[idx].0.clone();
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("fprintf: cannot write to {}: {}", path, e))?;
-
-    file.write_all(output.as_bytes())
-        .map_err(|e| format!("fprintf: write error: {}", e))?;
 
     Ok(Value::Number(Num::from_integer(BigInt::from(
         output.len() as i64
@@ -3961,6 +3953,9 @@ fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     } else {
         int(a, 0)?.to_i64().ok_or("strerror: code out of range")?
     };
+    if code == 0 {
+        return Ok(Value::Str("No error".to_string()));
+    }
     f_errsym(it, &[Value::Number(Num::from_integer(BigInt::from(code)))])
 }
 
