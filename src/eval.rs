@@ -100,6 +100,13 @@ impl Interp {
         }
     }
 
+    /// Remove the named user functions, or all of them when `names` is empty.
+    fn undefine_functions(&mut self, names: &[String]) {
+        self.global_vars.retain(|name, value| {
+            !matches!(value, Value::Function(..)) || !(names.is_empty() || names.contains(name))
+        });
+    }
+
     pub fn eval_str(&mut self, src: &str) -> Result<Value, String> {
         Ok(self.eval_all(src)?.pop().unwrap_or(Value::Null))
     }
@@ -369,6 +376,11 @@ impl Interp {
                     }
                 }
                 Ok(result)
+            }
+            Expr::Undefine(names) => {
+                // As in calc, naming something that is not a function is harmless.
+                self.undefine_functions(names);
+                Ok(Value::Null)
             }
             Expr::Local(names) | Expr::Global(names) => {
                 for (name, init) in names {

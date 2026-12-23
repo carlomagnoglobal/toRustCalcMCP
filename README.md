@@ -159,7 +159,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,544
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,555
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 
