@@ -4168,3 +4168,42 @@ fn test_cfsim_rounding_modes_and_strerror() {
     );
     assert_eq!(text("strerror(0)"), "No error");
 }
+
+#[test]
+fn test_assign_to_expression() {
+    // Expected values are calc's output.
+    assert_eq!(
+        render("x=1; print (x = 3) = 4, x").lines().last(),
+        Some("4 4")
+    );
+    assert_eq!(render("a=5; print ++++a, a").lines().last(), Some("7 7"));
+    assert_eq!(
+        render("a=1; b=2; print ++(b = a), a, b").lines().last(),
+        Some("2 1 2")
+    );
+    assert_eq!(render("a=5; (a += 2) *= 3").lines().last(), Some("21"));
+    assert!(Interp::new().eval_str("a=1; a++ = 9").is_err());
+}
+
+#[test]
+fn test_bit_and_power_compound_assignment() {
+    let src = "a=12; a &= 10; a |= 1; a <<= 3; a >>= 2; a **= 2; a %= 7; a ^= 3; a //= 3";
+    assert_eq!(render(src).lines().last(), Some("2"));
+    // `+=` and friends group to the left, as in calc.
+    assert_eq!(
+        render("a=5; b=3; a <<= b <<= 1; b").lines().last(),
+        Some("3")
+    );
+}
+
+#[test]
+fn test_undefine_removes_user_functions() {
+    let mut it = Interp::new();
+    it.eval_str("define f(a) = a; define g(a) = a; x = 3")
+        .unwrap();
+    it.eval_str("undefine f, x").unwrap();
+    assert!(it.eval_str("f(1)").is_err());
+    assert_eq!(it.eval_render("g(x)").unwrap(), "3");
+    it.eval_str("undefine *").unwrap();
+    assert!(it.eval_str("g(1)").is_err());
+}

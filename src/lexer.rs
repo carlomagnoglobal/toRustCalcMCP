@@ -49,7 +49,7 @@ pub enum Tok {
     Pipe,
     Shl,
     Shr,
-    OpEqual(char), // += -= *= /=
+    OpEqual(&'static str), // += -= *= /= //= %= ^= &= |= <<= >>=
 }
 
 impl fmt::Display for Tok {
@@ -121,7 +121,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 if chars.peek() == Some(&'=') {
                     chars.next();
-                    toks.push(Tok::OpEqual(ch));
+                    toks.push(Tok::OpEqual(if ch == '+' { "+" } else { "-" }));
                 } else if chars.peek() == Some(&ch) && is_step(&toks, chars.clone()) {
                     chars.next();
                     toks.push(if ch == '+' {
@@ -137,10 +137,15 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 if chars.peek() == Some(&'*') {
                     chars.next();
-                    toks.push(Tok::Caret); // ** -> ^
+                    // ** -> ^
+                    if chars.next_if_eq(&'=').is_some() {
+                        toks.push(Tok::OpEqual("^"));
+                    } else {
+                        toks.push(Tok::Caret);
+                    }
                 } else if chars.peek() == Some(&'=') {
                     chars.next();
-                    toks.push(Tok::OpEqual('*'));
+                    toks.push(Tok::OpEqual("*"));
                 } else {
                     toks.push(Tok::Star);
                 }
@@ -149,21 +154,33 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 if chars.peek() == Some(&'/') {
                     chars.next();
-                    toks.push(Tok::SlashSlash);
+                    if chars.next_if_eq(&'=').is_some() {
+                        toks.push(Tok::OpEqual("//"));
+                    } else {
+                        toks.push(Tok::SlashSlash);
+                    }
                 } else if chars.peek() == Some(&'=') {
                     chars.next();
-                    toks.push(Tok::OpEqual('/'));
+                    toks.push(Tok::OpEqual("/"));
                 } else {
                     toks.push(Tok::Slash);
                 }
             }
             '%' => {
                 chars.next();
-                toks.push(Tok::Percent);
+                if chars.next_if_eq(&'=').is_some() {
+                    toks.push(Tok::OpEqual("%"));
+                } else {
+                    toks.push(Tok::Percent);
+                }
             }
             '^' => {
                 chars.next();
-                toks.push(Tok::Caret);
+                if chars.next_if_eq(&'=').is_some() {
+                    toks.push(Tok::OpEqual("^"));
+                } else {
+                    toks.push(Tok::Caret);
+                }
             }
             '=' => {
                 chars.next();
@@ -187,6 +204,8 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 let doubled = chars.next_if_eq(&ch).is_some();
                 toks.push(match (ch, doubled) {
+                    ('&', false) if chars.next_if_eq(&'=').is_some() => Tok::OpEqual("&"),
+                    ('|', false) if chars.next_if_eq(&'=').is_some() => Tok::OpEqual("|"),
                     ('&', false) => Tok::Amp,
                     ('&', true) => Tok::AndAnd,
                     (_, false) => Tok::Pipe,
@@ -199,7 +218,11 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                     chars.next();
                     toks.push(Tok::LtEq);
                 } else if chars.next_if_eq(&'<').is_some() {
-                    toks.push(Tok::Shl);
+                    if chars.next_if_eq(&'=').is_some() {
+                        toks.push(Tok::OpEqual("<<"));
+                    } else {
+                        toks.push(Tok::Shl);
+                    }
                 } else {
                     toks.push(Tok::Lt);
                 }
@@ -210,7 +233,11 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                     chars.next();
                     toks.push(Tok::GtEq);
                 } else if chars.next_if_eq(&'>').is_some() {
-                    toks.push(Tok::Shr);
+                    if chars.next_if_eq(&'=').is_some() {
+                        toks.push(Tok::OpEqual(">>"));
+                    } else {
+                        toks.push(Tok::Shr);
+                    }
                 } else {
                     toks.push(Tok::Gt);
                 }
@@ -306,7 +333,13 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
             !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(')
         }
         Some(Tok::Number(_) | Tok::RParen) => false,
-        _ => after.is_some_and(names),
+        // A prefix step applies to a name, a parenthesis or another step.
+        _ => {
+            let second = rest.next();
+            after.is_some_and(|c| {
+                names(c) || c == '(' || (matches!(c, '+' | '-') && second == Some(c))
+            })
+        }
     }
 }
 

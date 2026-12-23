@@ -26,6 +26,7 @@ pub enum Expr {
     Break,
     Continue,
     Step(String, i8, bool), // name, +1 or -1, prefix
+    Undefine(Vec<String>),  // user functions to remove; empty for all
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,8 +121,29 @@ impl Parser {
 
     /// A statement, allowing the comma operator: `a, b` yields `b`.
     fn parse_statement(&mut self) -> Result<Expr, String> {
+        let undefine = matches!(self.peek(), Some(Tok::Ident(s)) if s == "undefine");
+        // `undefine("x")` is still the builtin that deletes a variable.
+        if undefine && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_) | Tok::Star)) {
+            return self.parse_undefine();
+        }
         let first = self.parse_expr()?;
         self.parse_comma_tail(first)
+    }
+
+    fn parse_undefine(&mut self) -> Result<Expr, String> {
+        self.advance();
+        let mut names = Vec::new();
+        loop {
+            match self.advance() {
+                Some(Tok::Ident(name)) => names.push(name),
+                Some(Tok::Star) => return Ok(Expr::Undefine(Vec::new())),
+                _ => return Err("expected function name after undefine".to_string()),
+            }
+            if self.peek() != Some(&Tok::Comma) {
+                return Ok(Expr::Undefine(names));
+            }
+            self.advance();
+        }
     }
 
     /// An expression where the comma operator applies, as in `for (a, b; ...)`.
@@ -368,27 +390,39 @@ impl Parser {
     }
 
     fn parse_assignment(&mut self) -> Result<Expr, String> {
-        let expr = self.parse_logical_or()?;
-        if let Expr::Var(name) = &expr {
-            if self.peek() == Some(&Tok::Equal) {
-                self.advance();
-                let rhs = self.parse_assignment()?;
-                return Ok(Expr::Assign(name.clone(), Box::new(rhs)));
-            }
-            if let Some(&Tok::OpEqual(c)) = self.peek() {
-                self.advance();
-                let op = match c {
-                    '+' => BinOp::Add,
-                    '-' => BinOp::Sub,
-                    '*' => BinOp::Mul,
-                    _ => BinOp::Div,
-                };
-                let rhs = self.parse_assignment()?;
-                let value = Expr::Binary(op, Box::new(expr.clone()), Box::new(rhs));
-                return Ok(Expr::Assign(name.clone(), Box::new(value)));
-            }
+        let mut expr = self.parse_logical_or()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Equal) => None,
+                Some(&Tok::OpEqual(op)) => Some(match op {
+                    "+" => BinOp::Add,
+                    "-" => BinOp::Sub,
+                    "*" => BinOp::Mul,
+                    "/" => BinOp::Div,
+                    "//" => BinOp::IntDiv,
+                    "%" => BinOp::Mod,
+                    "^" => BinOp::Pow,
+                    "&" => BinOp::BitAnd,
+                    "|" => BinOp::BitOr,
+                    "<<" => BinOp::Shl,
+                    _ => BinOp::Shr,
+                }),
+                _ => return Ok(expr),
+            };
+            let Some(name) = assigned_name(&expr).map(str::to_string) else {
+                return Ok(expr);
+            };
+            self.advance();
+            // As in calc, `=` groups to the right and `+=` and friends to the left.
+            let value = match op {
+                None => self.parse_assignment()?,
+                Some(op) => {
+                    let rhs = self.parse_logical_or()?;
+                    Expr::Binary(op, Box::new(Expr::Var(name.clone())), Box::new(rhs))
+                }
+            };
+            expr = after_target(expr, Expr::Assign(name, Box::new(value)));
         }
-        Ok(expr)
     }
 
     fn parse_logical_or(&mut self) -> Result<Expr, String> {
@@ -541,10 +575,11 @@ impl Parser {
 
     fn parse_prefix_step(&mut self, delta: i8) -> Result<Expr, String> {
         self.advance();
-        match self.advance() {
-            Some(Tok::Ident(name)) => Ok(Expr::Step(name, delta, true)),
-            _ => Err("expected variable after ++ or --".to_string()),
-        }
+        let target = self.parse_unary()?;
+        let Some(name) = assigned_name(&target).map(str::to_string) else {
+            return Err("expected variable after ++ or --".to_string());
+        };
+        Ok(after_target(target, Expr::Step(name, delta, true)))
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
@@ -640,4 +675,21 @@ pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
     }
 
     Ok(exprs)
+}
+
+/// The variable that `expr` leaves assignable, as in `(a = 3) = 4` or `++++a`.
+fn assigned_name(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Var(name) | Expr::Assign(name, _) | Expr::Step(name, _, true) => Some(name),
+        Expr::Block(items) => items.last().and_then(assigned_name),
+        _ => None,
+    }
+}
+
+/// Evaluate `target` for its effect, if it has one, and then `then`.
+fn after_target(target: Expr, then: Expr) -> Expr {
+    match target {
+        Expr::Var(_) => then,
+        other => Expr::Block(vec![other, then]),
+    }
 }

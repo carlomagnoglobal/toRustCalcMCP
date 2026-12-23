@@ -729,7 +729,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.0 Upstream test suite — vendored, parity NOT reached
    - ✅ `regress.cal` + `test*.cal` from lcn2/calc in `tests/upstream/` (LGPL-2.1, do not edit)
    - ✅ `tests/upstream_regress.rs` runs each `vrfy` on its own; baseline in `tests/upstream/passing.txt`
-   - ⬜ 3,753 cases, 1,544 pass in release (1,540 in the debug baseline). Triage with
+   - ⬜ 3,753 cases, 1,555 pass in release (1,551 in the debug baseline). Triage with
      `target/upstream_failures.tsv`; after fixes, regenerate the baseline (see `tests/upstream/README.md`)
 
 ### 17.1 Language: braced functions and logic operators — DONE
@@ -737,7 +737,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `!x`, `x!`, `&&`, `||` (yield an operand, as calc), `++`/`--`, `+= -= *= /=`, `'...'` strings
    - ✅ Function locals are no longer visible to callees; recursion is capped at 512 calls
    - ✅ `isdefined` returns 1 builtin / 2 user function / 0, as calc
-   - ⬜ Not done: chained `++++a`, `undefine`, `mat`, `obj`, `read`
+   - ⬜ Not done: `mat`, `obj`, `read`
 
 ### 17.2 Arithmetic matching calc — DONE
    - ✅ `-7^2` is `-49`; a leading sign applies to the whole first term
@@ -760,6 +760,10 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.5 Small mismatches — DONE
    - ✅ `cfsim(x, rnd)` takes calc's rounding mode; `strerror()` says `No error`
    - ✅ `fprintf` formats like `printf`, including `files(1)` and `files(2)`
+
+### 17.6 Assignment to expressions — DONE
+   - ✅ `(v = 3) = 4`, `++(b = a)`, `++++a`; `%= //= ^= **= &= |= <<= >>=`
+   - ✅ Compound assignments group to the left, as calc; `undefine f, g` and `undefine *`
 
 ## 100% Coverage Achieved
 
