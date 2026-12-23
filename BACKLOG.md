@@ -7,7 +7,7 @@ Last updated: 2026-12-22. Goal: pass the upstream `calc` tests in `tests/upstrea
 - Upstream: **1,555 of 3,753** pass in release, 2,196 fail, 2 are skipped.
 - Debug baseline (`tests/upstream/passing.txt`): 1,551 cases (slow passes are left out).
 - `cargo test`, clippy and fmt were clean on 2026-12-23.
-- Latest release: `v0.7.0`.
+- Latest release: `v0.8.0`.
 
 ## Start here
 
@@ -59,7 +59,7 @@ the suite now takes about 110 s in debug, up from 60 s.
 - `scale(x,n)` is `x * 2^n` and needs both arguments; it used to round to `n` decimals.
 - `fopen` returns a file value shown as `file(3)`, no longer the number `3`.
 - `euler` and `sizeof` return different (now `calc`-matching) values.
-- Not yet released: `+=` and friends group to the left, `--(expr)` is a
+- 0.8.0: `+=` and friends group to the left, `--(expr)` is a
   decrement, and `cfsim`'s second argument is a rounding mode, and `fprintf`
   formats its second argument.
 - 0.7.0: `010` is octal (8), strings process `\\` escapes, `dm2d` and

@@ -6,7 +6,7 @@
     "homepage": "https://github.com/carlomagnoglobal/toRustCalcMCP",
     "documentation": "https://github.com/carlomagnoglobal/toRustCalcMCP#readme",
     "installation_guide": "https://github.com/carlomagnoglobal/toRustCalcMCP/blob/main/DEPLOYMENT.md",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "license": "MIT",
     "authors": ["Elis Javier Mendez Perez"],
     "categories": ["calculator", "math", "utility", "mcp"]
