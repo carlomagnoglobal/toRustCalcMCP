@@ -338,20 +338,24 @@ pub fn exp(x: &Num, epsilon: &Num) -> Result<Num, String> {
         reduction_count += 1;
     }
 
+    // Squaring magnifies the error by about e^x, so work that much finer.
+    let digits = x.to_f64().map_or(0.0, |v| (v * 0.45).clamp(0.0, 2000.0)) as u32;
+    let work = epsilon / Num::from_integer(BigInt::from(10).pow(digits + 2));
+
     // Compute exp(y) where |y| < 2 via Taylor series
     let mut result = Num::one();
     let mut term = Num::one();
-    for n in 1..500 {
-        term = &term * &y / Num::from_integer(bi(n as i64));
+    for n in 1..2000 {
+        term = round_to_epsilon(&(&term * &y / Num::from_integer(bi(n as i64))), &work);
         result += &term;
-        if &term.abs() < epsilon {
+        if term.abs() < work {
             break;
         }
     }
 
     // Square result `reduction_count` times to recover exp(x)
     for _ in 0..reduction_count {
-        result = &result * &result;
+        result = round_to_epsilon(&(&result * &result), &work);
     }
 
     Ok(round_to_epsilon(&result, epsilon))
@@ -635,23 +639,13 @@ pub fn asin(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.abs() > Num::one() {
         return Err("asin: domain error (|x| > 1)".to_string());
     }
-    if x.is_zero() {
-        return Ok(Num::zero());
+    if x.abs() == Num::one() {
+        let pi_half = pi() / Num::from_integer(bi(2));
+        return Ok(round_to_epsilon(&(x * pi_half), epsilon));
     }
-    // Use series: asin(x) = sum((-1)^n * (2n)! / (2^(2n) * (n!)^2 * (2n+1)) * x^(2n+1))
-    let mut result = x.clone();
-    let mut term = x.clone();
-    let x_sq = x * x;
-
-    for n in 1..500 {
-        let coeff = Num::from_integer(bi(2 * n as i64 - 1)) / Num::from_integer(bi(2 * n as i64));
-        term = &term * &(&x_sq * &coeff);
-        result = &result + &(&term / Num::from_integer(bi(2 * n as i64 + 1)));
-        if &term.abs() < epsilon {
-            break;
-        }
-    }
-    Ok(round_to_epsilon(&result, epsilon))
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
+    let root = sqrt(&(Num::one() - x * x), &work)?;
+    atan(&(x / root), epsilon)
 }
 
 /// Inverse cosine: acos(x) = pi/2 - asin(x), to within `epsilon`.
@@ -671,40 +665,29 @@ pub fn atan(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
         return Ok(Num::zero());
     }
-    // Use series: atan(x) = x - x^3/3 + x^5/5 - ... for |x| <= 1
-    // For |x| > 1, use: atan(x) = sign(x)*pi/2 - atan(1/x)
-    let use_reciprocal = x.abs() > Num::one();
-    let y = if use_reciprocal {
-        Num::one() / x
-    } else {
-        x.clone()
-    };
-
-    let mut result = y.clone();
-    let mut term = y.clone();
-    let y_sq = &y * &y;
-    let neg_y_sq = -&y_sq;
-
-    for n in 1..500 {
-        term = &term * &neg_y_sq;
-        result = &result + &(&term / Num::from_integer(bi(2 * n as i64 + 1)));
-        if &term.abs() < epsilon {
+    // Work finer than asked, and round as we go to keep the fractions small.
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
+    // atan(x) = 2 atan(x / (1 + sqrt(1 + x^2))): halve until the series is quick.
+    let limit = Num::new(bi(1), bi(4));
+    let mut y = x.clone();
+    let mut halvings = 0u32;
+    while y.abs() > limit {
+        let root = sqrt(&(Num::one() + &y * &y), &work)?;
+        y = round_to_epsilon(&(&y / (Num::one() + root)), &work);
+        halvings += 1;
+    }
+    let neg_y_sq = -(&y * &y);
+    let mut power = y.clone();
+    let mut result = y;
+    for n in 1u64.. {
+        power = round_to_epsilon(&(&power * &neg_y_sq), &work);
+        if power.is_zero() {
             break;
         }
+        result += &power / Num::from_integer(BigInt::from(2 * n + 1));
     }
-
-    let result = if use_reciprocal {
-        let pi_half = &pi() / Num::from_integer(bi(2));
-        if x.is_negative() {
-            -&pi_half - result
-        } else {
-            &pi_half - result
-        }
-    } else {
-        result
-    };
-
-    Ok(round_to_epsilon(&result, epsilon))
+    let doubled = result * Num::from_integer(BigInt::from(1) << halvings);
+    Ok(round_to_epsilon(&doubled, epsilon))
 }
 
 /// Two-argument arctangent: atan2(y, x), to within `epsilon`.
@@ -888,12 +871,7 @@ pub fn acsch(x: &Num, epsilon: &Num) -> Result<Num, String> {
     let x_inv = &one / x;
     let x_inv_sq = &x_inv * &x_inv;
     let sqrt_val = sqrt(&(&x_inv_sq + &one), epsilon)?;
-    let arg = if x.is_positive() {
-        &x_inv + &sqrt_val
-    } else {
-        &x_inv - &sqrt_val
-    };
-    ln(&arg, epsilon)
+    ln(&(&x_inv + &sqrt_val), epsilon)
 }
 
 /// Cosine + Sine: cas(x) = cos(x) + sin(x), to within `epsilon`.

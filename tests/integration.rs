@@ -4207,3 +4207,55 @@ fn test_undefine_removes_user_functions() {
     it.eval_str("undefine *").unwrap();
     assert!(it.eval_str("g(1)").is_err());
 }
+
+#[test]
+fn test_last_result_value() {
+    let mut it = Interp::new();
+    assert_eq!(it.eval_render("print .").unwrap(), "");
+    it.eval_str("2 + 3; 10").unwrap();
+    assert_eq!(it.eval_render(".").unwrap(), "10");
+    // Assignments leave `.` alone, and it changes once a line has run.
+    it.eval_str("x = 9").unwrap();
+    assert_eq!(it.eval_render(". + 1; .").unwrap(), "11\n10");
+    assert_eq!(it.eval_render(".").unwrap(), "10");
+    it.eval_str(". += 3").unwrap();
+    assert_eq!(it.eval_render(".5 + .").unwrap(), "13.5");
+}
+
+#[test]
+fn test_optional_eps_argument() {
+    // Expected values are calc's output.
+    let src = "sin(1,1e-5); exp(1,1e-3); pi(1e-5); sin(1,0.3); haversin(2,1e-4)";
+    assert_eq!(render(src), "0.84147\n2.718\n3.14159\n0.9\n0.70805");
+    assert!(Interp::new().eval_str("sin(1, 0)").is_err());
+    assert_eq!(
+        render("sin(1) == sin(1); epsilon()"),
+        "1\n0.00000000000000000001"
+    );
+}
+
+#[test]
+fn test_bit_of_fractions_and_strings_and_randbit_count() {
+    let src = "bit(1.25,-2); bit(1.25,-1); bit(-3,1); bit(\"A\",6); bit(\"AB\",8)";
+    assert_eq!(render(src), "1\n0\n1\n1\n0");
+    assert_eq!(
+        render("randbit(-5); randbit(64) < 2^64; randbit(1) < 2"),
+        "5\n1\n1"
+    );
+}
+
+#[test]
+fn test_inverse_functions_converge_at_their_limits() {
+    // Expected values are calc's output; these series used to stop too early.
+    let src = "atan(1); asin(1); atan2(1,1); acsch(-0.5,1e-10)";
+    assert_eq!(
+        render(src),
+        "0.78539816339744830962\n1.57079632679489661923\n0.78539816339744830962\n-1.4436354752"
+    );
+}
+
+#[test]
+fn test_eps_finer_than_supported_is_rejected() {
+    assert!(Interp::new().eval_str("atan(1, 1e-200)").is_err());
+    assert!(Interp::new().eval_str("exp(1, 1e-200)").is_ok());
+}

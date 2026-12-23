@@ -972,9 +972,25 @@ fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Random bit
 fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("randbit", a, 0)?;
-    let r = number::randbit(&mut it.rng_seed);
-    Ok(Value::Number(Num::from_integer(BigInt::from(r))))
+    argc_range("randbit", a, 0, 1)?;
+    // randbit(n) gives n random bits; n <= 0 skips that many and returns -n.
+    let count = match a.len() {
+        0 => 1,
+        _ => int(a, 0)?.to_i64().ok_or("randbit: count too large")?,
+    };
+    if count.unsigned_abs() > 1_000_000 {
+        return Err("randbit: count too large".to_string());
+    }
+    let mut bits = BigInt::from(0);
+    for _ in 0..count.unsigned_abs() {
+        bits = (bits << 1u32) | BigInt::from(number::randbit(&mut it.rng_seed));
+    }
+    let result = if count > 0 {
+        bits
+    } else {
+        BigInt::from(count.unsigned_abs())
+    };
+    Ok(Value::Number(Num::from_integer(result)))
 }
 
 // Set random seed
@@ -3128,8 +3144,10 @@ fn f_free(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Free all global variables
 fn f_freeglobals(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freeglobals", a, 0)?;
-    let count = it.global_vars.len();
-    it.global_vars.clear();
+    // `.` is not one of the user's globals.
+    let before = it.global_vars.len();
+    it.global_vars.retain(|name, _| name == ".");
+    let count = before - it.global_vars.len();
     Ok(Value::Number(Num::from_integer(BigInt::from(count as i64))))
 }
 
@@ -4862,15 +4880,33 @@ fn f_rshift(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Test if bit n is set
 fn f_bit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("bit", a, 2)?;
-    let x = int(a, 0)?;
-    let n = int(a, 1)?;
-    let n_u32 = n.to_u32().ok_or("bit position too large")?;
-    let is_set = (&x >> n_u32) & BigInt::from(1) != BigInt::from(0);
-    Ok(Value::Number(Num::from_integer(BigInt::from(if is_set {
-        1
-    } else {
-        0
-    }))))
+    let position = int(a, 1)?.to_i64().ok_or("bit position too large")?;
+    let is_set = match &a[0] {
+        // In a string, bit 0 is the low bit of the first byte.
+        Value::Str(s) => {
+            let byte = usize::try_from(position / 8)
+                .ok()
+                .filter(|_| position >= 0)
+                .and_then(|i| s.as_bytes().get(i));
+            match byte {
+                Some(byte) => byte >> (position % 8) & 1 == 1,
+                None => return Ok(Value::Null),
+            }
+        }
+        _ => {
+            if position.unsigned_abs() > 10_000_000 {
+                return Err("bit position too large".to_string());
+            }
+            // Test the integer part of x / 2^position.
+            let x = n(a, 0)?;
+            let scale = Num::from_integer(BigInt::from(1) << position.unsigned_abs());
+            let shifted = if position >= 0 { x / scale } else { x * scale };
+            shifted.to_integer().magnitude().bit(0)
+        }
+    };
+    Ok(Value::Number(Num::from_integer(BigInt::from(u8::from(
+        is_set,
+    )))))
 }
 
 // Position of highest set bit (most significant bit)
@@ -5798,7 +5834,7 @@ fn f_range(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_vars(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("vars", a, 0)?;
     let mut names = Vec::new();
-    for key in it.global_vars.keys() {
+    for key in it.global_vars.keys().filter(|key| *key != ".") {
         names.push(Value::Str(key.clone()));
     }
     names.sort_by(|a, b| match (a, b) {
@@ -7258,6 +7294,59 @@ fn f_log1p(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         let result = number::ln(&one_plus_x, &it.cfg.epsilon)?;
         Ok(Value::Number(result))
     }
+}
+
+/// How many arguments `name` takes before calc's optional `eps`, for the
+/// functions whose result is only approximate.
+fn arity_before_eps(name: &str) -> Option<usize> {
+    Some(match name {
+        "pi" => 0,
+        "atan2" | "hypot" => 2,
+        "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "asin" | "acos" | "atan" | "acot"
+        | "asec" | "acsc" | "sinh" | "cosh" | "tanh" | "coth" | "sech" | "csch" | "asinh"
+        | "acosh" | "atanh" | "acoth" | "asech" | "acsch" | "cas" | "cis" | "exp" | "ln"
+        | "log" | "gd" | "agd" | "versin" | "coversin" | "vercos" | "covercos" | "haversin"
+        | "hacoversin" | "havercos" | "hacovercos" | "exsec" | "excsc" | "chord" | "crd"
+        | "aversin" | "acoversin" | "avercos" | "acovercos" | "ahaversin" | "ahacoversin"
+        | "ahavercos" | "ahacovercos" | "aexsec" | "aexcsc" | "acrd" => 1,
+        _ => return None,
+    })
+}
+
+/// Call a builtin. With calc's trailing `eps` argument, the function runs at a
+/// finer precision and its result is rounded to a multiple of `eps`.
+pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if arity_before_eps(name).map(|arity| arity + 1) != Some(a.len()) {
+        return f(it, a);
+    }
+    let (eps, args) = a.split_last().ok_or("missing eps")?;
+    let eps = match eps {
+        Value::Number(e) if e.is_positive() => e.clone(),
+        _ => return Err(format!("{name}: eps must be a positive number")),
+    };
+    // pi is a 100-digit constant, which bounds what most of these can deliver.
+    let finest = match name {
+        "exp" | "ln" | "hypot" => 2000,
+        _ => 90,
+    };
+    if eps < Num::new(1.into(), BigInt::from(10).pow(finest)) {
+        return Err(format!("{name}: eps below 1e-{finest} is not supported"));
+    }
+    let guard = Num::from_integer(BigInt::from(10).pow(10));
+    let saved = std::mem::replace(&mut it.cfg.epsilon, &eps / guard);
+    let result = f(it, args);
+    it.cfg.epsilon = saved;
+    // calc halves an already rounded result for these.
+    let unit = match name {
+        "haversin" | "hacoversin" | "havercos" | "hacovercos" => &eps / Num::from_integer(2.into()),
+        _ => eps.clone(),
+    };
+    let round = |x: &Num| number::round_to_epsilon(x, &unit);
+    Ok(match result? {
+        Value::Number(x) => Value::Number(round(&x)),
+        Value::Complex(r, i) => Value::Complex(round(&r), round(&i)),
+        other => other,
+    })
 }
 
 pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::BuiltinFn>) {
