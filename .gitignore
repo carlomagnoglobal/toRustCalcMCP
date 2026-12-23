@@ -26,3 +26,7 @@ docs/.DS_Store
 
 # R history file
 .Rhistory
+
+# Editor/tool local state
+.antigravitycli/
+.obsidian/
