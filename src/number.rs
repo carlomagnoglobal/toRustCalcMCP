@@ -2014,8 +2014,65 @@ pub fn cfappr(x: &Num, maxd: i64) -> Result<Num, String> {
 
 /// Continued fraction simplification with max denominator
 /// Similar to cfappr but returns the simplified rational
-pub fn cfsim(x: &Num, maxd: i64) -> Result<Num, String> {
-    cfappr(x, maxd)
+/// calc's `cfsim(x, rnd)`: the neighbour of `x` with a smaller denominator.
+///
+/// Bit 4 of `rnd` picks the nearest one and bit 3 the last continued-fraction
+/// convergent. Otherwise bits 0 and 1 pick the side: below, above, toward
+/// zero or away from zero.
+pub fn cfsim(x: &Num, rnd: i64) -> Num {
+    let (near, far) = if x.is_integer() {
+        let toward_zero = x - x.signum();
+        match rnd {
+            r if r & 16 != 0 => return toward_zero,
+            r if r & 8 != 0 => return Num::zero(),
+            // Zero has no sign to round toward or away from.
+            r if r & 2 != 0 && x.is_zero() => return Num::zero(),
+            _ => (x - Num::one(), x + Num::one()),
+        }
+    } else {
+        // Run Euclid's algorithm on x, keeping the convergent before the last.
+        let (mut num, mut den) = (x.numer().clone(), x.denom().clone());
+        let (mut p0, mut q0, mut p1, mut q1) = (bi(0), bi(1), bi(1), bi(0));
+        while !den.is_zero() {
+            let term = Num::new(num.clone(), den.clone()).floor().to_integer();
+            (p0, p1) = (p1.clone(), &term * &p1 + &p0);
+            (q0, q1) = (q1.clone(), &term * &q1 + &q0);
+            (num, den) = (den.clone(), num - &term * &den);
+        }
+        let other = Num::new(x.numer() - &p0, x.denom() - &q0);
+        let convergent = Num::new(p0, q0);
+        // For a half-integer the convergent is the floor; calc rounds toward zero.
+        let convergent_is_near = *x.denom() != bi(2) || !x.is_negative();
+        let (near, far) = if convergent_is_near {
+            (convergent, other)
+        } else {
+            (other, convergent)
+        };
+        if rnd & 16 != 0 {
+            return far;
+        }
+        if rnd & 8 != 0 {
+            return near;
+        }
+        if near < far {
+            (near, far)
+        } else {
+            (far, near)
+        }
+    };
+    // `near` is now below x and `far` above it.
+    let negative = x.is_negative();
+    let above = match rnd & 3 {
+        0 => false,
+        1 => true,
+        2 => negative,
+        _ => !negative,
+    };
+    if above {
+        far
+    } else {
+        near
+    }
 }
 
 /// Scale a number to a given number of decimal places

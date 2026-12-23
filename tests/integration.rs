@@ -1464,12 +1464,8 @@ fn test_cfappr_with_maxd() {
 
 #[test]
 fn test_cfsim() {
-    let mut it = Interp::new();
-    // cfsim should simplify to continued fraction
-    let result = it.eval_render("cfsim(0.5)").unwrap();
-    let clean = result.trim_start_matches('~');
-    let val: f64 = clean.parse().unwrap_or(-1.0);
-    assert!((val - 0.5).abs() < 0.001);
+    // As in calc, a half-integer goes to the neighbour nearer zero.
+    assert_eq!(render("cfsim(0.5); cfsim(2.5)"), "0\n2");
 }
 
 #[test]
@@ -2285,7 +2281,7 @@ fn test_fprintf_output() {
         .ok();
     // Write formatted output
     let result = it
-        .eval_render("fprintf(3, \"hello\", \" \", \"world\")")
+        .eval_render("fprintf(3, \"%s %s\", \"hello\", \"world\")")
         .unwrap();
     // Should return number of bytes written (11 for "hello world")
     assert!(result.trim().parse::<i64>().unwrap_or(0) > 0);
@@ -4160,4 +4156,15 @@ fn test_strprintf_fractions_and_scientific() {
         text(src),
         "0x1b/0x1d 033/035 0b101|1.2345e4 1.2345e-4|385|27 "
     );
+}
+
+#[test]
+fn test_cfsim_rounding_modes_and_strerror() {
+    // Expected values are calc's output.
+    let src = "cfsim(13,8); cfsim(43/30,0); cfsim(43/30,1); cfsim(-5/2,8); cfsim(0,2)";
+    assert_eq!(
+        render(src),
+        "0\n~1.42857142857142857143\n~1.43478260869565217391\n-2\n0"
+    );
+    assert_eq!(text("strerror(0)"), "No error");
 }
