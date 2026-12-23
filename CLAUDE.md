@@ -729,7 +729,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.0 Upstream test suite — vendored, parity NOT reached
    - ✅ `regress.cal` + `test*.cal` from lcn2/calc in `tests/upstream/` (LGPL-2.1, do not edit)
    - ✅ `tests/upstream_regress.rs` runs each `vrfy` on its own; baseline in `tests/upstream/passing.txt`
-   - ⬜ 3,753 cases, 1,487 pass in release (1,483 in the debug baseline). Triage with
+   - ⬜ 3,753 cases, 1,542 pass in release (1,538 in the debug baseline). Triage with
      `target/upstream_failures.tsv`; after fixes, regenerate the baseline (see `tests/upstream/README.md`)
 
 ### 17.1 Language: braced functions and logic operators — DONE
@@ -751,6 +751,11 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `fclose` no longer renumbers other open files (writes could reach the wrong file)
    - ✅ `euler(n)` corrected; `scale(x,n)` is `x * 2^n`; `sizeof` counts storage as calc
    - ✅ `quomod(x, y, q, r[, rnd])` stores into `q` and `r`
+
+### 17.4 Second wrong-result triage — DONE
+   - ✅ String escapes; leading-zero integers are octal; `isprime` ignores the sign
+   - ✅ `printf`/`sprintf`/`strprintf` width, precision and `%d %f %s %r %x %o %b %c %e %g`
+   - ✅ Angle and hour conversions wrap; `str()` uses the display precision; `files(0..2)`
 
 ## 100% Coverage Achieved
 

@@ -236,8 +236,16 @@ impl Interp {
                     Some(digits) => (digits, true),
                     None => (s.as_str(), false),
                 };
-                let n = number::parse_number(digits)
-                    .ok_or_else(|| format!("invalid number literal: {s}"))?;
+                // As in calc, a leading zero marks an octal integer.
+                let octal = digits.len() > 1
+                    && digits.starts_with('0')
+                    && digits.bytes().all(|b| b.is_ascii_digit());
+                let value = if octal {
+                    num_bigint::BigInt::parse_bytes(digits.as_bytes(), 8).map(Num::from_integer)
+                } else {
+                    number::parse_number(digits)
+                };
+                let n = value.ok_or_else(|| format!("invalid number literal: {s}"))?;
                 Ok(if imaginary && !n.is_zero() {
                     Value::Complex(Num::zero(), n)
                 } else {
