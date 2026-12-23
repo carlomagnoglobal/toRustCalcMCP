@@ -4105,3 +4105,59 @@ fn test_imaginary_literals() {
     assert_eq!(render(src), "3+4i\n1\n0\n1");
     assert_eq!(render("isatty(1i); isatty(\"x\")"), "0\n0");
 }
+
+/// The string value of an expression, without rendering.
+fn text(src: &str) -> String {
+    match Interp::new().eval_str(src).unwrap() {
+        torustcalcmcp::value::Value::Str(s) => s,
+        other => panic!("not a string: {other:?}"),
+    }
+}
+
+#[test]
+fn test_string_escapes() {
+    assert_eq!(text(r#""a\tb\\c\"d""#), "a\tb\\c\"d");
+    assert_eq!(text(r#"'\101\x41\q'"#), "AAq");
+    assert_eq!(render(r#"strlen("a\tb\\c"); strlen("x\n")"#), "5\n2");
+}
+
+#[test]
+fn test_leading_zero_is_octal() {
+    assert_eq!(render("010; 07543; 00; 0.5; -010"), "8\n3939\n0\n0.5\n-8");
+    assert!(Interp::new().eval_str("09").is_err());
+}
+
+#[test]
+fn test_strprintf_width_and_precision() {
+    // Expected values are calc's output.
+    let src = r#"strprintf("[%5d|%-5d|%05d|%.3f|%10.4f|%-8s|%3s|%x|%o|%r|%%]",
+        27, 27, 27, 1/3, -2.5, "ab", "abcd", 255, 8, 1/3)"#;
+    assert_eq!(
+        text(src),
+        "[   27|27   |   27|~0.333|      -2.5|ab      |abcd|0xff|010|1/3|%]"
+    );
+}
+
+#[test]
+fn test_angle_and_hour_conversions_wrap() {
+    let src = "dm2d(-1, 0); hm2h(25, 0); gm2g(401, 0); dms2d(30, 45, 18)";
+    assert_eq!(render(src), "359\n1\n1\n30.755");
+}
+
+#[test]
+fn test_isprime_ignores_sign_and_files_has_standard_streams() {
+    assert_eq!(
+        render("isprime(-3); isprime(-4); isfile(files(0))"),
+        "1\n0\n1"
+    );
+}
+
+#[test]
+fn test_strprintf_fractions_and_scientific() {
+    let src =
+        r#"strprintf("%x %o %b|%e %e|%g|%d %d", 27/29, 27/29, 5, 12345, 0.00012345, 385, 27)"#;
+    assert_eq!(
+        text(src),
+        "0x1b/0x1d 033/035 0b101|1.2345e4 1.2345e-4|385|27 "
+    );
+}

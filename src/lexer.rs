@@ -250,8 +250,10 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             '"' | '\'' => {
                 chars.next();
                 let mut s = String::new();
-                while chars.peek().is_some() && chars.peek() != Some(&ch) {
-                    if let Some(c) = chars.next() {
+                while let Some(c) = chars.next_if(|&c| c != ch) {
+                    if c == '\\' {
+                        lex_escape(&mut chars, &mut s);
+                    } else {
                         s.push(c);
                     }
                 }
@@ -306,6 +308,38 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
         Some(Tok::Number(_) | Tok::RParen) => false,
         _ => after.is_some_and(names),
     }
+}
+
+/// Append the character named by the escape that follows a backslash.
+fn lex_escape(chars: &mut std::iter::Peekable<std::str::Chars>, out: &mut String) {
+    let Some(c) = chars.next() else { return };
+    let mut code = |radix: u32, first: Option<u32>, more: usize| {
+        let mut value = first.unwrap_or(0);
+        for _ in 0..more {
+            let Some(digit) = chars.peek().and_then(|c| c.to_digit(radix)) else {
+                break;
+            };
+            chars.next();
+            value = value * radix + digit;
+        }
+        char::from_u32(value)
+    };
+    let decoded = match c {
+        'n' => Some('\n'),
+        't' => Some('\t'),
+        'r' => Some('\r'),
+        'f' => Some('\x0c'),
+        'v' => Some('\x0b'),
+        'b' => Some('\x08'),
+        'a' => Some('\x07'),
+        'e' => Some('\x1b'),
+        '0'..='7' => code(8, c.to_digit(8), 2),
+        'x' => code(16, None, 2),
+        // A backslash at the end of a line joins the lines.
+        '\n' => None,
+        other => Some(other),
+    };
+    out.extend(decoded);
 }
 
 fn lex_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> Result<Tok, String> {

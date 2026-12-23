@@ -339,10 +339,8 @@ fn f_fib(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_isprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isprime", a, 1)?;
     let n = int(a, 0)?;
-    if n.is_negative() {
-        return Ok(Value::Number(Num::from_integer(BigInt::from(0))));
-    }
-    if let Some(n_u64) = n.to_u64() {
+    // As in calc, the sign is ignored.
+    if let Some(n_u64) = n.magnitude().to_u64() {
         let is_p = is_prime(n_u64);
         Ok(Value::Number(Num::from_integer(BigInt::from(if is_p {
             1
@@ -2295,6 +2293,10 @@ fn f_files(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Ok(Value::List(fds));
     }
     let fd = fd_arg("files", a)?;
+    // 0, 1 and 2 are the standard streams.
+    if (0..3).contains(&fd) {
+        return Ok(Value::File(fd));
+    }
     match fd_index("files", it, fd) {
         Ok(idx) => Ok(Value::Str(it.open_files[idx].0.clone())),
         Err(_) => Ok(Value::Null),
@@ -4485,8 +4487,15 @@ fn recombine(a: &[Value], name: &str) -> Result<Num, String> {
     if a.len() == 3 {
         total += &(n(a, 2)? / &(&sixty * &sixty));
     }
-    let _ = name;
-    Ok(total)
+    // Degrees, gradians and hours wrap to one full turn.
+    let turn = match name {
+        "hm2h" | "hms2h" => 24,
+        "gm2g" | "gms2g" => 400,
+        _ => 360,
+    };
+    let turn = Num::from_integer(BigInt::from(turn));
+    let turns = (&total / &turn).floor();
+    Ok(total - turns * turn)
 }
 
 fn f_dm2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -5061,15 +5070,15 @@ fn f_substr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Convert value to string
-fn f_str(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_str(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("str", a, 1)?;
     let s = match &a[0] {
         Value::Str(s) => s.clone(),
-        Value::Number(n) => number::to_decimal_string(n, 15),
+        Value::Number(n) => number::to_decimal_string(n, it.cfg.display),
         Value::Complex(r, i) => format!(
             "{}+{}i",
-            number::to_decimal_string(r, 15),
-            number::to_decimal_string(i, 15)
+            number::to_decimal_string(r, it.cfg.display),
+            number::to_decimal_string(i, it.cfg.display)
         ),
         Value::List(_) => format!("{:?}", a[0]),
         Value::Null => "null".to_string(),
@@ -6019,67 +6028,151 @@ fn f_input(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
 }
 
-// Formatted print (basic version without format parsing)
-fn f_printf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Err("printf: expects at least 1 argument".to_string());
-    }
-
-    let format_str = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("printf: format must be string".to_string()),
-    };
-
-    // Simple implementation: just concatenate all arguments
-    let mut output = format_str.clone();
-    for item in a.iter().skip(1) {
-        let replacement = match item {
-            Value::Str(s) => s.clone(),
-            Value::Number(n) => number::to_decimal_string(n, it.cfg.display),
-            _ => format!("{:?}", item),
+/// calc's formatted output: `%[-][width][.precision]` followed by a
+/// conversion. `d`, `f`, `s` and `e` all print the value itself.
+fn format_printf(cfg: &crate::config::Config, format: &str, args: &[Value]) -> String {
+    let mut out = String::new();
+    let mut args = args.iter();
+    let mut chars = format.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let mut spec = String::from("%");
+        let mut left = false;
+        while let Some(flag) = chars.next_if(|c| "-+ #0".contains(*c)) {
+            left |= flag == '-';
+            spec.push(flag);
+        }
+        let width = format_count(&mut chars, &mut spec).unwrap_or(0);
+        let precision = chars.next_if_eq(&'.').map(|dot| {
+            spec.push(dot);
+            format_count(&mut chars, &mut spec).unwrap_or(0)
+        });
+        let Some(conversion) = chars.next() else {
+            out.push_str(&spec);
+            break;
         };
-        // Replace first %s or %d with the argument
-        if let Some(pos) = output.find("%s").or_else(|| output.find("%d")) {
-            output.replace_range(pos..pos + 2, &replacement);
+        if conversion == '%' {
+            out.push('%');
+            continue;
+        }
+        if !"dfsgercxob".contains(conversion) {
+            // Unknown conversion: keep the text.
+            spec.push(conversion);
+            out.push_str(&spec);
+            continue;
+        }
+        // As in calc, a conversion with no argument left prints nothing.
+        let Some(value) = args.next() else { continue };
+        let text = format_value(cfg, conversion, precision, value);
+        let pad = " ".repeat(width.saturating_sub(text.chars().count()));
+        if left {
+            out.push_str(&text);
+            out.push_str(&pad);
+        } else {
+            out.push_str(&pad);
+            out.push_str(&text);
         }
     }
+    out
+}
 
-    print!("{}", output);
+/// Read a width or precision, capped so that it cannot exhaust memory.
+fn format_count(
+    chars: &mut std::iter::Peekable<std::str::Chars>,
+    spec: &mut String,
+) -> Option<usize> {
+    let mut value = None;
+    while let Some(d) = chars.next_if(char::is_ascii_digit) {
+        spec.push(d);
+        let d = d as usize - '0' as usize;
+        value = Some((value.unwrap_or(0) * 10 + d).min(10_000));
+    }
+    value
+}
+
+fn format_value(
+    cfg: &crate::config::Config,
+    conversion: char,
+    precision: Option<usize>,
+    value: &Value,
+) -> String {
+    let mut cfg = cfg.clone();
+    cfg.display = precision.unwrap_or(cfg.display);
+    // `%x`, `%o` and `%b` write a fraction as two prefixed integers.
+    let radix = |n: &BigInt| {
+        let (radix, prefix) = match conversion {
+            'x' => (16, "0x"),
+            'o' => (8, "0"),
+            _ => (2, "0b"),
+        };
+        if n.is_zero() {
+            return "0".to_string();
+        }
+        let sign = if n.is_negative() { "-" } else { "" };
+        format!("{sign}{prefix}{}", n.magnitude().to_str_radix(radix))
+    };
+    match value {
+        Value::Number(x) if "xob".contains(conversion) => {
+            if x.is_integer() {
+                radix(x.numer())
+            } else {
+                format!("{}/{}", radix(x.numer()), radix(x.denom()))
+            }
+        }
+        Value::Number(x) if conversion == 'r' && !x.is_integer() => {
+            format!("{}/{}", x.numer(), x.denom())
+        }
+        Value::Number(x) if conversion == 'e' && !x.is_zero() => scientific(x, cfg.display),
+        Value::Number(x) if conversion == 'c' && x.is_integer() => x
+            .numer()
+            .to_u32()
+            .and_then(char::from_u32)
+            .map_or_else(String::new, String::from),
+        _ => value.render(&cfg),
+    }
+}
+
+/// `x` as a mantissa in [1, 10) and a decimal exponent, like `1.5e-3`.
+fn scientific(x: &Num, digits: usize) -> String {
+    let ten = Num::from_integer(BigInt::from(10));
+    // Estimate the exponent from the digit counts, then correct it.
+    let length = |n: &BigInt| n.magnitude().to_str_radix(10).len() as i32;
+    let mut exponent = length(x.numer()) - length(x.denom());
+    let mut mantissa = x / ten.pow(exponent);
+    if mantissa.abs() < Num::one() {
+        exponent -= 1;
+        mantissa *= ten;
+    }
+    let text = number::to_decimal_string(&mantissa, digits);
+    format!("{text}e{exponent}")
+}
+
+/// The format string and the arguments of a printf-style call.
+fn format_args_of(name: &str, it: &Interp, a: &[Value]) -> Result<String, String> {
+    match a.first() {
+        Some(Value::Str(format)) => Ok(format_printf(&it.cfg, format, &a[1..])),
+        Some(_) => Err(format!("{name}: format must be string")),
+        None => Err(format!("{name}: expects at least 1 argument")),
+    }
+}
+
+fn f_printf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     use std::io::Write;
+    let output = format_args_of("printf", it, a)?;
+    print!("{output}");
     std::io::stdout().flush().ok();
     Ok(Value::Number(Num::from_integer(BigInt::from(
         output.len() as i64
     ))))
 }
 
-// Formatted string (basic version)
 fn f_sprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Err("sprintf: expects at least 1 argument".to_string());
-    }
-
-    let format_str = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("sprintf: format must be string".to_string()),
-    };
-
-    let mut output = format_str.clone();
-    for item in a.iter().skip(1) {
-        let replacement = match item {
-            Value::Str(s) => s.clone(),
-            Value::Number(n) => number::to_decimal_string(n, it.cfg.display),
-            _ => format!("{:?}", item),
-        };
-        // Replace first %s or %d with the argument
-        if let Some(pos) = output.find("%s").or_else(|| output.find("%d")) {
-            output.replace_range(pos..pos + 2, &replacement);
-        }
-    }
-
-    Ok(Value::Str(output))
+    Ok(Value::Str(format_args_of("sprintf", it, a)?))
 }
 
-// Generic formatting function
 fn f_format(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if a.is_empty() {
         return Err("format: expects at least 1 argument".to_string());
