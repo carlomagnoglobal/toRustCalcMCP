@@ -132,7 +132,7 @@ fn f_ceil(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Round to nearest integer
-fn f_round(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_round(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("round", a, 1, 3)?;
     let places = match a.len() {
         1 => 0,
@@ -141,7 +141,7 @@ fn f_round(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if places.unsigned_abs() > 100_000 {
         return Err("round: places out of range".to_string());
     }
-    let mode = mode_arg("round", a, 2, DEFAULT_APPR_MODE)?;
+    let mode = mode_arg("round", a, 2, config_mode(it, "round"))?;
     let scale = Num::from_integer(BigInt::from(10).pow(places.unsigned_abs() as u32));
     let unit = if places < 0 {
         scale
@@ -206,12 +206,12 @@ fn f_lcm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Modulo
-fn f_mod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_mod(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("mod", a, 2, 3)?;
     let x = n(a, 0)?;
     let y = n(a, 1)?;
     // calc: x - appr(x, y, rnd), so by default the result has the sign of y.
-    let mode = mode_arg("mod", a, 2, 0)?;
+    let mode = mode_arg("mod", a, 2, config_mode(it, "mod"))?;
     Ok(Value::Number(if y.is_zero() {
         x.clone()
     } else {
@@ -1472,7 +1472,7 @@ fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // config(name [, value]): read or set a named config item; returns the old value
 /// The settings `config("all")` saves and restores.
-const CONFIG_ITEMS: [&str; 12] = [
+const CONFIG_ITEMS: [&str; 52] = [
     "mode",
     "mode2",
     "display",
@@ -1485,7 +1485,107 @@ const CONFIG_ITEMS: [&str; 12] = [
     "fullzero",
     "outround",
     "fraction_space",
+    "mod",
+    "quo",
+    "quomod",
+    "round",
+    "appr",
+    "cfappr",
+    "cfsim",
+    "sqrt",
+    "triground",
+    "maxprint",
+    "maxscan",
+    "mul2",
+    "sq2",
+    "pow2",
+    "redc2",
+    "tab",
+    "trace",
+    "baseb",
+    "blkmaxprint",
+    "blkverbose",
+    "allow_custom",
+    "compile_custom",
+    "hz",
+    "windows",
+    "cygwin",
+    "verbose_quit",
+    "redecl_warn",
+    "dupvar_warn",
+    "resource_debug",
+    "lib_debug",
+    "calc_debug",
+    "user_debug",
+    "basename",
+    "blkbase",
+    "blkfmt",
+    "ctrl_d",
+    "more",
+    "prompt",
+    "program",
+    "version",
 ];
+
+/// calc's settings kept as plain numbers, with their defaults. `mod`, `quo`,
+/// `quomod`, `round`, `appr` and `cfsim` choose how those operations round;
+/// the rest are remembered for scripts and otherwise ignored.
+const CONFIG_NUMBERS: [(&str, i64); 32] = [
+    ("mod", 0),
+    ("quo", 2),
+    ("quomod", 0),
+    ("round", 24),
+    ("appr", 24),
+    ("cfappr", 0),
+    ("cfsim", 8),
+    ("sqrt", 24),
+    ("triground", 24),
+    ("maxprint", 16),
+    ("maxscan", 20),
+    ("mul2", 28),
+    ("sq2", 28),
+    ("pow2", 20),
+    ("redc2", 25),
+    ("tab", 0),
+    ("trace", 0),
+    ("baseb", 32),
+    ("blkmaxprint", 256),
+    ("blkverbose", 0),
+    ("allow_custom", 0),
+    ("compile_custom", 1),
+    ("hz", 0),
+    ("windows", 0),
+    ("cygwin", 0),
+    ("verbose_quit", 0),
+    ("redecl_warn", 1),
+    ("dupvar_warn", 1),
+    ("resource_debug", 3),
+    ("lib_debug", 3),
+    ("calc_debug", 0),
+    ("user_debug", 0),
+];
+const CONFIG_STRINGS: [(&str, &str); 8] = [
+    ("basename", "calc"),
+    ("blkbase", "hexadecimal"),
+    ("blkfmt", "hd_style"),
+    ("ctrl_d", "virgin_eof"),
+    ("more", ";; "),
+    ("prompt", "; "),
+    ("program", "calc"),
+    ("version", "2.15.1.0"),
+];
+
+/// The value of a numeric setting.
+pub fn config_number(it: &Interp, name: &str) -> i64 {
+    let preset = CONFIG_NUMBERS.iter().find(|(item, _)| *item == name);
+    let preset = preset.map_or(0, |(_, value)| *value);
+    *it.debug_levels.get(name).unwrap_or(&preset)
+}
+
+/// The rounding mode a setting holds, of which five bits matter.
+pub fn config_mode(it: &Interp, name: &str) -> u8 {
+    (config_number(it, name) & 31) as u8
+}
 
 fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
@@ -1500,39 +1600,34 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "leadzero" => flag(it.cfg.leadzero),
         "fullzero" => flag(it.cfg.fullzero),
         "fraction_space" => flag(it.cfg.fraction_space),
-        // Warnings calc gives and the port does not; kept for scripts.
-        "redecl_warn" | "dupvar_warn" => {
-            let old = *it.debug_levels.get(&name).unwrap_or(&1);
-            if a.len() == 2 {
-                let on = !n(a, 1)?.is_zero();
-                it.debug_levels.insert(name, i64::from(on));
-            }
-            return Ok(Value::boolean(old != 0));
-        }
-        // calc's default is 24, to the nearest even.
-        "outround" | "appr" => {
-            let preset = if name == "appr" { 24 } else { it.cfg.outround };
-            Value::Number(Num::from_integer(BigInt::from(preset)))
-        }
+        "outround" => Value::Number(Num::from_integer(BigInt::from(it.cfg.outround))),
         "mode" => Value::Str(it.cfg.mode.calc_name().to_string()),
         "mode2" => Value::Str(it.cfg.mode2.map_or("off", |m| m.calc_name()).to_string()),
         "display" => Value::Number(Num::from_integer(BigInt::from(it.cfg.display as i64))),
         "epsilon" => Value::Number(it.cfg.epsilon.clone()),
         "ibase" => Value::Number(Num::from_integer(BigInt::from(it.cfg.ibase as i64))),
         "obase" => Value::Number(Num::from_integer(BigInt::from(it.cfg.obase as i64))),
-        // Debug levels for scripts to test; the port itself ignores them.
-        "resource_debug" | "lib_debug" | "calc_debug" | "user_debug" => {
-            let preset = if matches!(name.as_str(), "resource_debug" | "lib_debug") {
-                3
-            } else {
-                0
-            };
-            let old = *it.debug_levels.get(&name).unwrap_or(&preset);
-            if a.len() == 2 {
-                let level = int(a, 1)?.to_i64().ok_or("config: level out of range")?;
-                it.debug_levels.insert(name, level);
+        _ if CONFIG_NUMBERS.iter().any(|(item, _)| *item == name) => {
+            let old = config_number(it, &name);
+            if let Some(value) = a.get(1) {
+                let value = match value {
+                    Value::Str(s) => i64::from(matches!(s.as_str(), "on" | "yes" | "true")),
+                    _ => int(a, 1)?.to_i64().ok_or("config: value out of range")?,
+                };
+                it.debug_levels.insert(name, value);
             }
             return Ok(Value::Number(Num::from_integer(BigInt::from(old))));
+        }
+        _ if CONFIG_STRINGS.iter().any(|(item, _)| *item == name) => {
+            let preset = CONFIG_STRINGS.iter().find(|(item, _)| *item == name);
+            let preset = preset.map_or("", |(_, value)| *value);
+            let old = it.config_strings.get(&name).map_or(preset, String::as_str);
+            let old = Value::Str(old.to_string());
+            if a.len() == 2 {
+                let value = str_arg("config", a, 1)?.to_string();
+                it.config_strings.insert(name, value);
+            }
+            return Ok(old);
         }
         _ => return Err(format!("config: unknown item {}", name)),
     };
@@ -1594,8 +1689,6 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 let mode = int(a, 1)?.to_u32().ok_or("config: outround out of range")?;
                 it.cfg.outround = mode;
             }
-            // `appr` takes its mode as an argument; setting it here does nothing.
-            "appr" => {}
             _ => unreachable!(),
         }
     }
@@ -2037,12 +2130,12 @@ fn f_quomod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     ]))
 }
 
-fn f_quo(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_quo(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("quo", a, 2, 3)?;
     let x = n(a, 0)?;
     let y = n(a, 1)?;
     // By default the quotient is rounded toward zero; x / 0 gives 0, as calc.
-    let mode = mode_arg("quo", a, 2, 2)?;
+    let mode = mode_arg("quo", a, 2, config_mode(it, "quo"))?;
     Ok(Value::Number(if y.is_zero() {
         Num::zero()
     } else {
@@ -2089,9 +2182,6 @@ fn f_hnrmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Phase 5.3: Rational Approximations
 
-/// calc's default rounding mode: nearest, ties to an even multiple.
-const DEFAULT_APPR_MODE: u8 = 24;
-
 /// The optional rounding mode at position `i`; only its five low bits matter.
 fn mode_arg(name: &str, a: &[Value], i: usize, default: u8) -> Result<u8, String> {
     if a.len() <= i {
@@ -2117,7 +2207,7 @@ fn f_appr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         let z = int(a, 2)?;
         u8::try_from(z.mod_floor(&BigInt::from(32))).map_err(|_| "appr: bad mode")?
     } else {
-        DEFAULT_APPR_MODE
+        config_mode(it, "appr")
     };
     appr_value(&a[0], &epsilon, mode)
 }
@@ -2159,13 +2249,12 @@ fn f_cfappr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(result))
 }
 
-fn f_cfsim(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_cfsim(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("cfsim", a, 1, 2)?;
     let x = n(a, 0)?;
-    // 8 is calc's default rounding mode.
     let rnd = match a.len() {
         2 => int(a, 1)?.to_i64().ok_or("cfsim: rnd out of range")?,
-        _ => 8,
+        _ => config_number(it, "cfsim"),
     };
     Ok(Value::Number(number::cfsim(x, rnd)))
 }
@@ -4985,37 +5074,56 @@ fn f_isoctet(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::boolean(false))
 }
 
-// Degrees to radians
+// Angle conversions. As in calc they are exact multiples by a constant, with
+// pi taken to `eps`, so that a round trip gives the value back.
+
+/// `x * numerator / denominator`, times `pi^power`.
+fn convert_angle(
+    it: &mut Interp,
+    name: &str,
+    a: &[Value],
+    numerator: i64,
+    denominator: i64,
+    power: i32,
+) -> Result<Value, String> {
+    argc_range(name, a, 1, 2)?;
+    let eps = match a.get(1) {
+        None => it.epsilon(),
+        Some(Value::Number(e)) if e.is_positive() => e.clone(),
+        Some(_) => return Err(format!("{name}: eps must be a positive number")),
+    };
+    if eps < Num::new(1.into(), BigInt::from(10).pow(2000)) {
+        return Err(format!("{name}: eps below 1e-2000 is not supported"));
+    }
+    let mut scale = Num::new(BigInt::from(numerator), BigInt::from(denominator));
+    if power != 0 {
+        let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
+        scale = if power > 0 { scale * pi } else { scale / pi };
+    }
+    match &a[0] {
+        Value::Complex(re, im) => Ok(Value::Complex(re * &scale, im * &scale)),
+        _ => Ok(Value::Number(n(a, 0)? * &scale)),
+    }
+}
+
 fn f_d2r(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("d2r", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::d2r(n(a, 0)?, &eps)?))
+    convert_angle(it, "d2r", a, 1, 180, 1)
 }
 
-// Radians to degrees
 fn f_r2d(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("r2d", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::r2d(n(a, 0)?, &eps)?))
+    convert_angle(it, "r2d", a, 180, 1, -1)
 }
 
-// Degrees to gradians
-fn f_d2g(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("d2g", a, 1)?;
-    Ok(Value::Number(number::d2g(n(a, 0)?)))
+fn f_d2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    convert_angle(it, "d2g", a, 10, 9, 0)
 }
 
-// Gradians to radians
 fn f_g2r(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("g2r", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::g2r(n(a, 0)?, &eps)?))
+    convert_angle(it, "g2r", a, 1, 200, 1)
 }
 
-// Gradians to degrees
-fn f_g2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("g2d", a, 1)?;
-    Ok(Value::Number(number::g2d(n(a, 0)?)))
+fn f_g2d(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    convert_angle(it, "g2d", a, 9, 10, 0)
 }
 
 // ---- Sexagesimal & angle conversions (upstream-parity batch B4) ----
@@ -5037,6 +5145,40 @@ fn split_units(x: &Num, modulus: i64, parts: usize) -> Vec<Value> {
     }
     out.push(Value::Number(rest)); // final unit keeps any fraction, exact
     out
+}
+
+/// The turn and the number of parts written by `d2dm` and its relatives.
+pub fn split_shape(name: &str) -> Option<(i64, usize)> {
+    Some(match name {
+        "d2dm" => (360, 2),
+        "d2dms" => (360, 3),
+        "g2gm" => (400, 2),
+        "g2gms" => (400, 3),
+        "h2hm" => (24, 2),
+        "h2hms" => (24, 3),
+        _ => return None,
+    })
+}
+
+/// `d2dm(x, d, m[, rnd])`: `mod(x, turn, rnd)`, and its whole units and 60ths.
+/// Each part but the last is cut towards zero.
+pub fn split_angle(it: &Interp, name: &str, a: &[Value]) -> Result<(Num, Vec<Num>), String> {
+    let (turn, parts) = split_shape(name).ok_or("not an angle split")?;
+    argc_range(name, a, 1, 2)?;
+    let x = n(a, 0)?;
+    let turn = Num::from_integer(BigInt::from(turn));
+    let mode = mode_arg(name, a, 1, config_mode(it, "mod"))?;
+    let reduced = x - number::appr(x, &turn, mode);
+    let sixty = Num::from_integer(BigInt::from(60));
+    let mut rest = reduced.clone();
+    let mut out = Vec::with_capacity(parts);
+    for _ in 1..parts {
+        let whole = rest.trunc();
+        rest = (rest - &whole) * &sixty;
+        out.push(whole);
+    }
+    out.push(rest);
+    Ok((reduced, out))
 }
 
 fn f_d2dm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -5069,65 +5211,53 @@ fn f_h2hms(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::List(split_units(n(a, 0)?, 24, 2)))
 }
 
-// x + m/60 (+ s/3600): recombine split units
-fn recombine(a: &[Value], name: &str) -> Result<Num, String> {
+// x + m/60 (+ s/3600): recombine split units, as `mod(total, turn, rnd)`.
+// Degrees, gradians and hours wrap to one full turn.
+fn recombine(
+    it: &Interp,
+    a: &[Value],
+    name: &str,
+    units: usize,
+    turn: i64,
+) -> Result<Value, String> {
+    argc_range(name, a, units, units + 1)?;
     let sixty = Num::from_integer(BigInt::from(60));
     let mut total = n(a, 0)?.clone();
     total += &(n(a, 1)? / &sixty);
-    if a.len() == 3 {
+    if units == 3 {
         total += &(n(a, 2)? / &(&sixty * &sixty));
     }
-    // Degrees, gradians and hours wrap to one full turn.
-    let turn = match name {
-        "hm2h" | "hms2h" => 24,
-        "gm2g" | "gms2g" => 400,
-        _ => 360,
-    };
     let turn = Num::from_integer(BigInt::from(turn));
-    let turns = (&total / &turn).floor();
-    Ok(total - turns * turn)
+    let mode = mode_arg(name, a, units, config_mode(it, "mod"))?;
+    Ok(Value::Number(&total - number::appr(&total, &turn, mode)))
 }
 
-fn f_dm2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("dm2d", a, 2)?;
-    Ok(Value::Number(recombine(a, "dm2d")?))
+fn f_dm2d(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    recombine(it, a, "dm2d", 2, 360)
 }
 
-fn f_dms2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("dms2d", a, 3)?;
-    Ok(Value::Number(recombine(a, "dms2d")?))
+fn f_dms2d(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    recombine(it, a, "dms2d", 3, 360)
 }
 
-fn f_gm2g(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("gm2g", a, 2)?;
-    Ok(Value::Number(recombine(a, "gm2g")?))
+fn f_gm2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    recombine(it, a, "gm2g", 2, 400)
 }
 
-fn f_gms2g(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("gms2g", a, 3)?;
-    Ok(Value::Number(recombine(a, "gms2g")?))
+fn f_gms2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    recombine(it, a, "gms2g", 3, 400)
 }
 
-fn f_hm2h(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("hm2h", a, 2)?;
-    Ok(Value::Number(recombine(a, "hm2h")?))
+fn f_hm2h(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    recombine(it, a, "hm2h", 2, 24)
 }
 
-fn f_hms2h(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("hms2h", a, 3)?;
-    Ok(Value::Number(recombine(a, "hms2h")?))
+fn f_hms2h(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    recombine(it, a, "hms2h", 3, 24)
 }
 
-// Radians to gradians: x * 200 / pi
 fn f_r2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("r2g", a, 1)?;
-    let x = n(a, 0)?;
-    let two_hundred = Num::from_integer(BigInt::from(200));
-    // As in calc, divide by pi as rounded to eps, so r2g(pi()) is 200.
-    let eps = it.epsilon();
-    let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
-    let result = x * &two_hundred / pi;
-    Ok(Value::Number(number::round_to_epsilon(&result, &eps)))
+    convert_angle(it, "r2g", a, 200, 1, -1)
 }
 
 // near(x, y [, eps]): -1 if |x-y| < eps, 0 if == eps, 1 if > eps

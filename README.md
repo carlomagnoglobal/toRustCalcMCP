@@ -92,7 +92,8 @@ Functions may have braced bodies with `return`, `local`, `global`, `if`/`else`,
 `while`, `for (;;)`, `break` and `continue`. `!`, `&&`, `||`, `++`, `--` and
 `+= -= *= /=` behave as in calc, as do `&`, `|`, `<<`, `>>`, `%`, `//` and
 operator precedence (`-7^2` is `-49`), and `c ? a : b`. `^` with a fractional or
-complex exponent gives the principal value to within epsilon.
+complex exponent gives the principal value to within epsilon. As in calc, a
+braced function returns nothing unless it says `return`.
 
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
@@ -196,9 +197,7 @@ Without either, `rand()` is the port's own 32-bit generator.
   the input base. `sha1` hashes strings only.
 - The matrix builtins also accept lists of lists, and lists and matrices keep
   negative indices for lists only.
-- An octet read from a block is a plain number, so `isoctet(B[0])` is 0 and
-  `strprintf("%s", B[2])` prints the number. `#` starts a comment unless it
-  stands mid-line directly before a value.
+- `#` starts a comment unless it stands mid-line directly before a value.
 - Associative arrays list their keys in sorted order.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
@@ -218,7 +217,7 @@ Without either, `rand()` is the port's own 32-bit generator.
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,814
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,010
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

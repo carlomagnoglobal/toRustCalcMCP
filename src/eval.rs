@@ -135,6 +135,19 @@ fn writable(e: &Expr) -> bool {
     matches!(e, Expr::Var(_) | Expr::Assign(..)) || is_place(e)
 }
 
+/// The conversion letter of each argument a `printf` format takes.
+fn conversions(format: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let letter = chars.find(|c| c.is_ascii_alphabetic() || *c == '%');
+            out.extend(letter.filter(|c| *c != '%'));
+        }
+    }
+    out
+}
+
 fn octet_index(step: &Access) -> Result<usize, String> {
     let at = match step {
         Access::Flat(i) => *i,
@@ -252,6 +265,8 @@ pub struct Interp {
     pub obj_types: HashMap<String, Rc<ObjType>>,
     /// Levels set by `config("resource_debug", n)` and the like.
     pub debug_levels: HashMap<String, i64>,
+    /// Text settings changed with `config()`.
+    pub config_strings: HashMap<String, String>,
     catching: u32,   // Depth of places where a failure becomes an error value
     line_open: bool, // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
@@ -286,6 +301,7 @@ impl Default for Interp {
             output: Vec::new(),
             obj_types: HashMap::new(),
             debug_levels: HashMap::new(),
+            config_strings: HashMap::new(),
             catching: 0,
             line_open: false,
             read_done: HashSet::new(),
@@ -629,7 +645,7 @@ impl Interp {
                     .to_u8()
                     .ok_or("quomod: bad rnd")?
             }
-            None => 0,
+            None => builtins::config_mode(self, "quomod"),
         };
         // calc rounds the quotient by the same rules as `appr`.
         let (quotient, remainder) = if y.is_zero() {
@@ -1134,6 +1150,14 @@ impl Interp {
             {
                 self.quomod_into(args)
             }
+            // `d2dms(x, d, m, s[, rnd])` and relatives store the parts.
+            Expr::Call(name, args)
+                if builtins::split_shape(name).is_some_and(|(_, parts)| {
+                    args.len() > parts && self.get_var(name).is_none()
+                }) =>
+            {
+                self.split_into(name, args)
+            }
             // `copy(src, dst, ...)` changes a `dst` that is a variable.
             Expr::Call(name, args)
                 if name == "copy" && matches!(args.len(), 2..=5) && writable(&args[1]) =>
@@ -1179,6 +1203,7 @@ impl Interp {
                     true => self.catching(eval_args)?,
                     false => eval_args(self)?,
                 };
+                let mut argv = argv;
                 // Check if it's a user-defined function first
                 if let Some(Value::Function(params, body)) = self.get_var(name) {
                     return self.apply_with_references(&params, &body, args, &argv);
@@ -1187,6 +1212,9 @@ impl Interp {
                 let Some(f) = self.builtins.get(name).copied() else {
                     return Err(format!("undefined function: {name}()"));
                 };
+                if let Some(value) = self.octet_call(name, args, &mut argv) {
+                    return Ok(value);
+                }
                 builtins::call(self, name, f, &argv).or_else(|message| {
                     // An error value passed in comes back out.
                     match argv.iter().find(|v| matches!(v, Value::Error(_))) {
@@ -1384,6 +1412,26 @@ impl Interp {
         self.binary_values(BinOp::Add, old, step)
     }
 
+    fn split_into(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
+        let parts = builtins::split_shape(name).map_or(0, |(_, parts)| parts);
+        if args.len() > parts + 2 || !args[1..=parts].iter().all(writable) {
+            return Err(format!("{name}: expected variables for the parts"));
+        }
+        let mut argv = vec![self.eval(&args[0])?];
+        if let Some(rnd) = args.get(parts + 1) {
+            argv.push(self.eval(rnd)?);
+        }
+        let mut places = Vec::with_capacity(parts);
+        for a in &args[1..=parts] {
+            places.push(self.resolve(a)?);
+        }
+        let (reduced, values) = builtins::split_angle(self, name, &argv)?;
+        for (place, value) in places.iter().zip(values) {
+            self.store(place, Value::Number(value))?;
+        }
+        Ok(Value::Number(reduced))
+    }
+
     /// `copy`, `blkcpy` and `poke` change the variable they write to.
     fn change_in_place(&mut self, name: &str, args: &[Expr], at: usize) -> Result<Value, String> {
         // `blkcpy(c = blk(), ...)` writes to `c`.
@@ -1441,6 +1489,62 @@ impl Interp {
             *slot = fill[usize::from(diagonal)].clone();
         }
         Ok(Value::Null)
+    }
+
+    /// Where `B[i]` reads from, when `B` is a block: calc's octet, which some
+    /// builtins treat differently from the number it holds. The index must be
+    /// a constant or a variable, so that reading it twice does nothing.
+    fn octet_at(&mut self, e: &Expr) -> Option<(crate::block::Block, usize)> {
+        let (base, index) = match e {
+            Expr::Index(base, index) if index.len() == 1 => (base, &index[0]),
+            _ => return None,
+        };
+        let (Expr::Var(name), Expr::Number(_) | Expr::Var(_)) = (&**base, index) else {
+            return None;
+        };
+        let Some(Value::Block(block)) = self.get_var(name) else {
+            return None;
+        };
+        let at = self.eval(index).ok()?.as_number().ok()?.to_integer();
+        Some((*block, at.try_into().ok()?))
+    }
+
+    /// Answer a type test of an octet, or give `printf` the text that starts
+    /// there, as calc does.
+    fn octet_call(&mut self, name: &str, args: &[Expr], argv: &mut [Value]) -> Option<Value> {
+        let answer = match name {
+            "isoctet" => true,
+            "isint" | "isnum" | "isreal" | "iseven" | "isodd" | "size" => false,
+            "printf" | "strprintf" | "fprintf" => {
+                let format = usize::from(name == "fprintf");
+                let conversions = match argv.get(format) {
+                    Some(Value::Str(text)) => conversions(text),
+                    _ => return None,
+                };
+                let values = args.iter().zip(argv).skip(format + 1);
+                for ((arg, value), conversion) in values.zip(conversions) {
+                    // `%c` takes the one octet.
+                    if conversion == 'c' {
+                        continue;
+                    }
+                    if let Some((block, at)) = self.octet_at(arg) {
+                        *value = Value::Str(block.text_from(at));
+                    }
+                }
+                return None;
+            }
+            _ => return None,
+        };
+        match args {
+            [arg] if self.octet_at(arg).is_some() => Some(Value::boolean(answer)),
+            _ => None,
+        }
+    }
+
+    /// calc's `config("quo")` or `config("mod")`, for `//` and `%`.
+    fn divide_mode(&self, op: BinOp) -> u8 {
+        let item = if op == BinOp::IntDiv { "quo" } else { "mod" };
+        builtins::config_mode(self, item)
     }
 
     pub fn unary_value(&mut self, op: UnOp, v: Value) -> Result<Value, String> {
@@ -1646,7 +1750,7 @@ impl Interp {
                 if !li.is_zero() || !ri.is_zero() {
                     return Err("// and % are not supported for complex numbers".to_string());
                 }
-                Value::Number(divide(op, &lr, &rr))
+                Value::Number(divide(op, &lr, &rr, self.divide_mode(op)))
             }
             BinOp::Eq => Value::boolean(lr == rr && li == ri),
             BinOp::Ne => Value::boolean(lr != rr || li != ri),
@@ -1738,10 +1842,8 @@ fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
     Ok(result)
 }
 
-/// `//` and `%` with calc's default rounding: the quotient truncates toward
-/// zero, the remainder takes the sign of the divisor, and dividing by zero
-/// gives a zero quotient.
-fn divide(op: BinOp, x: &Num, y: &Num) -> Num {
+/// `x // y` or `x % y`, rounding the quotient by the given `appr` mode.
+fn divide(op: BinOp, x: &Num, y: &Num, mode: u8) -> Num {
     if y.is_zero() {
         return if op == BinOp::Mod {
             x.clone()
@@ -1749,11 +1851,10 @@ fn divide(op: BinOp, x: &Num, y: &Num) -> Num {
             Num::zero()
         };
     }
-    let q = x / y;
     if op == BinOp::IntDiv {
-        q.trunc()
+        number::appr(&(x / y), &Num::from_integer(1.into()), mode)
     } else {
-        x - y * q.floor()
+        x - number::appr(x, y, mode)
     }
 }
 
