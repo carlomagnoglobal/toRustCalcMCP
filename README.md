@@ -102,6 +102,8 @@ complex exponent gives the principal value to within epsilon.
 - Variables and assignment: `x = 7; x^2` (an assignment prints nothing, as in calc).
 - User-defined functions: `define f(x) = x^2; f(5)` → `25`.
 - Control flow: `if`/`else`, `while`, `for` loops, blocks with `{}`.
+- Also `do`/`while`, `switch`, `quit "message"`, default parameter values,
+  `/* */` comments and backslash line continuation.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -177,7 +179,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,364
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,429
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

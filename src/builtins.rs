@@ -1388,6 +1388,20 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "epsilon" => Value::Number(it.cfg.epsilon.clone()),
         "ibase" => Value::Number(Num::from_integer(BigInt::from(it.cfg.ibase as i64))),
         "obase" => Value::Number(Num::from_integer(BigInt::from(it.cfg.obase as i64))),
+        // Debug levels for scripts to test; the port itself ignores them.
+        "resource_debug" | "lib_debug" | "calc_debug" | "user_debug" => {
+            let preset = if matches!(name.as_str(), "resource_debug" | "lib_debug") {
+                3
+            } else {
+                0
+            };
+            let old = *it.debug_levels.get(&name).unwrap_or(&preset);
+            if a.len() == 2 {
+                let level = int(a, 1)?.to_i64().ok_or("config: level out of range")?;
+                it.debug_levels.insert(name, level);
+            }
+            return Ok(Value::Number(Num::from_integer(BigInt::from(old))));
+        }
         _ => return Err(format!("config: unknown item {}", name)),
     };
     if a.len() == 2 {
@@ -2460,9 +2474,23 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Register a new error type
 fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("newerror", a, 2)?;
-    let code = int(a, 0)?.to_i64().ok_or("newerror: code out of range")?;
-    let msg = match &a[1] {
+    argc_range("newerror", a, 1, 2)?;
+    // calc's form takes only the message and picks the next free code.
+    let code = match a.len() {
+        // The same message keeps the code it was first given.
+        1 => {
+            let known = |(c, m): (&i64, &String)| {
+                (*c >= 20000 && matches!(&a[0], Value::Str(s) if s == m)).then_some(*c)
+            };
+            let next = it.error_messages.keys().max().map_or(20000, |c| c + 1);
+            it.error_messages
+                .iter()
+                .find_map(known)
+                .unwrap_or(next.max(20000))
+        }
+        _ => int(a, 0)?.to_i64().ok_or("newerror: code out of range")?,
+    };
+    let msg = match &a[a.len() - 1] {
         Value::Str(s) => s.clone(),
         _ => return Err("newerror: message must be a string".to_string()),
     };
@@ -4633,10 +4661,12 @@ fn f_ismult(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ismult", a, 2)?;
     let x = n(a, 0)?;
     let y = n(a, 1)?;
-    if y.is_zero() {
-        return Err("ismult: division by zero".to_string());
-    }
-    Ok(Value::boolean((x / y).is_integer()))
+    // Only zero is a multiple of zero.
+    let multiple = match y.is_zero() {
+        true => x.is_zero(),
+        false => (x / y).is_integer(),
+    };
+    Ok(Value::boolean(multiple))
 }
 
 // Relatively-prime test: gcd(x, y) == 1 for integers

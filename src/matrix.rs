@@ -524,6 +524,37 @@ fn determinant(it: &mut Interp, m: &Matrix) -> Result<Value, String> {
         return Ok(product);
     }
     let side = m.square_side().ok_or("det: matrix is not square")?;
+    // As calc, the small cases are written out, so that elements which are
+    // objects are only combined with each other.
+    let term = |it: &mut Interp, factors: &[usize]| {
+        let mut product = m.data[factors[0]].clone();
+        for &at in &factors[1..] {
+            product = it.binary_values(BinOp::Mul, product, m.data[at].clone())?;
+        }
+        Ok::<_, String>(product)
+    };
+    let (plus, minus): (&[&[usize]], &[&[usize]]) = match side {
+        2 => (&[&[0, 3]], &[&[1, 2]]),
+        3 => (
+            &[&[0, 4, 8], &[1, 5, 6], &[2, 3, 7]],
+            &[&[2, 4, 6], &[0, 5, 7], &[1, 3, 8]],
+        ),
+        _ => (&[], &[]),
+    };
+    if !plus.is_empty() {
+        let mut total = term(it, plus[0])?;
+        for factors in &plus[1..] {
+            let next = term(it, factors)?;
+            total = it.binary_values(BinOp::Add, total, next)?;
+        }
+        for factors in minus {
+            let next = term(it, factors)?;
+            total = it.binary_values(BinOp::Sub, total, next)?;
+        }
+        // A result that tests false is the number zero, as in calc.
+        let zero = !it.test_value(&total)?;
+        return Ok(if zero { number(0) } else { total });
+    }
     if side > 200 {
         return Err("det: matrix too large".to_string());
     }

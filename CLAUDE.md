@@ -798,6 +798,12 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `search rsearch size cmp poly hnrmod isprime nextprime prevprime error(0)` follow calc
    - ⬜ Persistent `static`, `read $var`, `blk()` objects, pointers, error values
 
+### 17.13 Printing and script statements — DONE
+   - ✅ Strings quoted, lists and associations listed as calc; `printf println puts` add to the result
+   - ✅ `/* */`, line continuation, `do`, `switch`, `quit`, default parameters, `local a b`
+   - ✅ calc's library files vendored in `tests/upstream/lib` (do not edit); 51 of 61 load
+   - ⬜ Pointers, `` `x `` arguments, `~` and `\` operators, member matrices
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

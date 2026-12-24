@@ -4557,3 +4557,30 @@ fn test_values_print_as_calc() {
         "1\nab\nc 2\nd\n3"
     );
 }
+
+#[test]
+fn test_script_statements() {
+    // Block comments, line continuation, do-while and switch.
+    assert_eq!(render("/* a\n * b */ 1 + \\\n 2"), "3");
+    assert_eq!(render("i = 0; do { i++; } while (i < 3); i"), "3");
+    let switch = "define f(x) { local a b; switch (x) { case 1: a += 1; case 2: a += 2; break; default: a = 9; } return a; }";
+    assert_eq!(render(&format!("{switch} f(1); f(2); f(5)")), "3\n2\n9");
+    // Default parameters, and quit as an error.
+    assert_eq!(
+        render("define g(a, b = 5) = a + b; g(1, null()); g(1, 2)"),
+        "6\n3"
+    );
+    let mut it = Interp::new();
+    assert_eq!(
+        it.eval_str("define h() { quit \"stop\"; } h()")
+            .unwrap_err(),
+        "stop"
+    );
+    // Script conveniences.
+    assert_eq!(render("v = 4; print \"v =\" v,, 1"), "v =4  1");
+    assert_eq!(render("{ 1;; 2; }"), "2");
+    assert_eq!(
+        render("a = newerror(\"x\"); newerror(\"x\") == a; ismult(0, 0)"),
+        "1\n1"
+    );
+}

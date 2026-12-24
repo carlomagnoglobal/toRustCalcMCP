@@ -4,9 +4,10 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,364 of 3,753** pass in release, 1,387 fail, 2 are skipped.
-- `calc-compat-7` is merged (PR #10). Branch `calc-compat-8` adds `mat`, `obj`,
-  `read` and `calc`'s `factor`.
+- Upstream: **2,429 of 3,753** pass in release, 1,322 fail, 2 are skipped.
+- `calc-compat-8` is merged (PR #11): `mat`, `obj`, `read` and `calc`'s `factor`.
+  Branch `calc-compat-9` adds `calc`'s printing and the script statements.
+- 51 of the 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
 ## Start here
@@ -22,11 +23,13 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 | # | Task | Notes |
 |---|------|-------|
-| 1 | Finish `mat`/`obj` | `static` kept between calls, `copy`/`swap` into matrices, `read $var` |
-| 2 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
-| 3 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
-| 5 | Pointers (`&x`, `*p`) and `error()` values | many of the remaining failures |
-| 4 | Compare more functions with `calc` | numbers and output modes are done; lists, strings and files are partly done |
+| 1 | What stops the other 10 library files | pointers and `*x`, by-reference `` `x `` arguments, the `~` and `\` operators, member matrices (`mat x.v[3]`) |
+| 2 | `error()` values | many of the remaining failures |
+| 3 | `static` at file and function level | `global`/`static` shadowing as calc |
+| 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
+| 5 | Calls with fewer arguments than parameters | calc passes null; the port errors |
+| 6 | Finish `mat`/`obj` | `copy`/`swap` into matrices, `read $var`, `a["key"] =` on associations |
+| 7 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
 
 ## Needs your decision
 
@@ -37,8 +40,6 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
   so it cannot be reproduced under the port's MIT license.
 - **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
   which is not documented. Only strings are hashed.
-- **Vendoring `calc`'s library files** (`surd.cal` and the like, LGPL, beside the
-  vendored tests): several upstream cases `read` them.
 
 ## Behaviour changes since `v0.8.0`
 
@@ -65,6 +66,9 @@ For the release notes:
 - A string result is quoted, and lists, matrices and associations print as
   `calc`'s listing, over MCP too. `printf`, `println` and `puts` return null and
   their text is part of the result instead of going to standard output.
+- `newerror` also takes a message alone; `ismult(x, 0)` answers instead of
+  failing; `det` of an object matrix that tests false is `0`.
+- `quit`, `abort`, `do`, `switch`: now statements.
 - `mat`, `obj`, `static`, `read`: `mat`, `obj` and `read` followed by a name are
   now statements.
 

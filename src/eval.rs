@@ -132,6 +132,8 @@ pub struct Interp {
     pub flow: Option<Flow>,                   // Pending return/break/continue
     pub output: Vec<String>,                  // Text printed inside blocks
     pub obj_types: HashMap<String, Rc<ObjType>>,
+    /// Levels set by `config("resource_debug", n)` and the like.
+    pub debug_levels: HashMap<String, i64>,
     line_open: bool,             // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
     read_stack: Vec<PathBuf>,    // Directories of the files being read
@@ -160,6 +162,7 @@ impl Default for Interp {
             flow: None,
             output: Vec::new(),
             obj_types: HashMap::new(),
+            debug_levels: HashMap::new(),
             line_open: false,
             read_done: HashSet::new(),
             read_stack: Vec::new(),
@@ -444,13 +447,43 @@ impl Interp {
         }
     }
 
+    /// Run from the matching `case`, falling through until a `break`.
+    fn switch(&mut self, value: &Expr, cases: &[(Option<Expr>, Vec<Expr>)]) -> Result<(), String> {
+        let value = self.eval(value)?;
+        let mut start = None;
+        for (at, (label, _)) in cases.iter().enumerate() {
+            let Some(label) = label else { continue };
+            let label = self.eval(label)?;
+            let equal = self.binary_values(BinOp::Eq, value.clone(), label)?;
+            if is_true(&equal) {
+                start = Some(at);
+                break;
+            }
+        }
+        let start = start.or_else(|| cases.iter().position(|(label, _)| label.is_none()));
+        let Some(start) = start else { return Ok(()) };
+        for (_, body) in &cases[start..] {
+            for stmt in body {
+                self.exec(stmt)?;
+                if matches!(self.flow, Some(Flow::Break)) {
+                    self.flow = None;
+                    return Ok(());
+                }
+                if self.flow.is_some() {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn truthy(&mut self, cond: &Expr) -> Result<bool, String> {
         let value = self.eval(cond)?;
         self.test_value(&value)
     }
 
     /// Truth of a value, asking `type_test` about an object.
-    fn test_value(&mut self, value: &Value) -> Result<bool, String> {
+    pub(crate) fn test_value(&mut self, value: &Value) -> Result<bool, String> {
         match value {
             Value::Object(_) => match matrix::user_op(self, "test", std::slice::from_ref(value)) {
                 Some(result) => Ok(is_true(&result?)),
@@ -850,6 +883,26 @@ impl Interp {
                 }
                 Ok(result)
             }
+            Expr::DoWhile(body, cond) => {
+                loop {
+                    self.exec(body)?;
+                    if self.loop_exit() || !self.truthy(cond)? {
+                        break;
+                    }
+                }
+                Ok(Value::Null)
+            }
+            Expr::Switch(value, cases) => {
+                self.switch(value, cases)?;
+                Ok(Value::Null)
+            }
+            Expr::Quit(message) => Err(match message {
+                Some(e) => match self.eval(e)? {
+                    Value::Str(text) => text,
+                    other => self.show(&other)?,
+                },
+                None => "quit".to_string(),
+            }),
             Expr::For(var, start, end, body) => {
                 let start_val = self.eval(start)?;
                 let end_val = self.eval(end)?;

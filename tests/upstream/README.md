@@ -6,6 +6,12 @@
 Copyright David I. Bell, Landon Curt Noll, Ernest Bowen and others; licensed
 under LGPL-2.1 (see `COPYING-LGPL`). Do not edit these files.
 
+`lib/` holds, from the same commit and also unmodified, the library files that
+`regress.cal` reads. They are LGPL-2.1 too, except `dotest.cal` and
+`screen.cal` (The Unlicense) and `fnv_tool.cal` (its own permissive notice);
+each file says which. `gvec.cal` is left out because it carries no notice.
+Neither directory is part of the published crate.
+
 ## How they run
 
 `rcalc` does not implement enough of the calc language to execute `regress.cal`
@@ -17,8 +23,8 @@ assertion on its own:
   Statements the port cannot parse are ignored, so loops and branches are not
   reproduced faithfully. A pass or fail can therefore differ from a real run.
 - Cases that would run a shell or read stdin are skipped.
-- The `test*.cal` files are used by `regress.cal` through `read`, which the
-  port does not implement. Only the `vrfy` lines written in them are run.
+- `read` finds files in `lib/` and `cal/` only. A `read` just before a function
+  is replayed as part of that function's setup.
 
 `passing.txt` is the baseline (slow passes, over 1 s, are left out so that load
 cannot make it flaky). `cargo test` fails if a listed case stops

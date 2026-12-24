@@ -43,8 +43,12 @@ pub enum Expr {
     Return(Option<Box<Expr>>),
     Break,
     Continue,
-    Step(String, i8, bool), // name, +1 or -1, prefix
-    Undefine(Vec<String>),  // user functions to remove; empty for all
+    Step(String, i8, bool),        // name, +1 or -1, prefix
+    Undefine(Vec<String>),         // user functions to remove; empty for all
+    DoWhile(Box<Expr>, Box<Expr>), // body, cond
+    /// The value and each `case` (`None` for `default`) with its statements.
+    Switch(Box<Expr>, Vec<(Option<Expr>, Vec<Expr>)>),
+    Quit(Option<Box<Expr>>), // `quit "message"` and `abort`
 }
 
 /// Where a declared variable lives.
@@ -141,6 +145,11 @@ impl Parser {
                     Ok(decl)
                 }
                 "read" if self.reads_file() => self.parse_read(),
+                "do" if self.toks.get(self.pos + 1) == Some(&Tok::LBrace) => self.parse_do(),
+                "switch" if self.toks.get(self.pos + 1) == Some(&Tok::LParen) => {
+                    self.parse_switch()
+                }
+                "quit" | "abort" if self.quits() => self.parse_quit(),
                 "break" => {
                     self.advance();
                     Ok(Expr::Break)
@@ -153,6 +162,62 @@ impl Parser {
             },
             _ => self.parse_assignment(),
         }
+    }
+
+    fn parse_do(&mut self) -> Result<Expr, String> {
+        self.pos += 1;
+        let body = self.parse_block()?;
+        self.expect(Tok::While)?;
+        let cond = self.parse_condition()?;
+        Ok(Expr::DoWhile(Box::new(body), Box::new(cond)))
+    }
+
+    fn parse_switch(&mut self) -> Result<Expr, String> {
+        self.pos += 1;
+        self.expect(Tok::LParen)?;
+        let value = self.parse_comma()?;
+        self.expect(Tok::RParen)?;
+        self.expect(Tok::LBrace)?;
+        let mut cases = Vec::new();
+        while self.peek() != Some(&Tok::RBrace) {
+            let label = match self.advance() {
+                Some(Tok::Ident(w)) if w == "case" => Some(self.parse_assignment()?),
+                Some(Tok::Ident(w)) if w == "default" => None,
+                _ => return Err("expected case or default".to_string()),
+            };
+            self.expect(Tok::Colon)?;
+            let mut body = Vec::new();
+            while !matches!(self.peek(), None | Some(Tok::RBrace))
+                && !matches!(self.peek(), Some(Tok::Ident(w)) if w == "case" || w == "default")
+            {
+                body.push(self.parse_statement()?);
+                if self.peek() == Some(&Tok::Semicolon) {
+                    self.pos += 1;
+                } else if !self.after_block() {
+                    break;
+                }
+            }
+            cases.push((label, body));
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(Expr::Switch(Box::new(value), cases))
+    }
+
+    /// Whether `quit` here is the command and not a variable of that name.
+    fn quits(&self) -> bool {
+        matches!(
+            self.toks.get(self.pos + 1),
+            None | Some(Tok::Semicolon | Tok::RBrace | Tok::String(_))
+        )
+    }
+
+    fn parse_quit(&mut self) -> Result<Expr, String> {
+        self.pos += 1;
+        let message = match self.peek() {
+            Some(Tok::String(_)) => Some(Box::new(self.parse_assignment()?)),
+            _ => None,
+        };
+        Ok(Expr::Quit(message))
     }
 
     /// `local`, `global` or `static`, possibly followed by `mat` or `obj`.
@@ -345,20 +410,36 @@ impl Parser {
             return Ok(Expr::Read(Box::new(Expr::Str(name)), once));
         }
         let mut name = String::new();
+        let mut parted = true; // whether an identifier may come next
         loop {
             match self.peek() {
-                Some(Tok::Ident(part)) => name.push_str(part),
+                Some(Tok::Ident(part)) if parted => name.push_str(part),
                 Some(Tok::Number(part)) => name.push_str(part),
                 Some(Tok::Dot) => name.push('.'),
                 Some(Tok::Slash) => name.push('/'),
                 _ => break,
             }
+            parted = matches!(self.peek(), Some(Tok::Dot | Tok::Slash | Tok::Minus));
             self.pos += 1;
         }
         if name.is_empty() {
             return Err("expected a file name after read".to_string());
         }
-        Ok(Expr::Read(Box::new(Expr::Str(name)), once))
+        let first = Expr::Read(Box::new(Expr::Str(name)), once);
+        // `read a b` reads both.
+        match self.peek() {
+            Some(Tok::Ident(next))
+                if matches!(
+                    self.toks.get(self.pos + 1),
+                    None | Some(Tok::Semicolon | Tok::Define)
+                ) =>
+            {
+                let next = Expr::Read(Box::new(Expr::Str(next.clone())), once);
+                self.pos += 1;
+                Ok(Expr::Block(vec![first, next]))
+            }
+            _ => Ok(first),
+        }
     }
 
     /// A statement, allowing the comma operator: `a, b` yields `b`.
@@ -442,10 +523,12 @@ impl Parser {
                 None
             };
             names.push((name, init));
-            if self.peek() != Some(&Tok::Comma) {
-                return Ok(names);
+            // calc allows the commas to be left out, as in `local a b c`.
+            match self.peek() {
+                Some(Tok::Comma) => self.pos += 1,
+                Some(Tok::Ident(_)) => {}
+                _ => return Ok(names),
             }
-            self.advance();
         }
     }
 
@@ -503,11 +586,17 @@ impl Parser {
         };
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
+        let mut defaults = Vec::new();
         if self.peek() != Some(&Tok::RParen) {
             loop {
                 match self.advance() {
                     Some(Tok::Ident(p)) => params.push(p),
                     _ => return Err("expected parameter name".to_string()),
+                }
+                if self.peek() == Some(&Tok::Equal) {
+                    self.pos += 1;
+                    let name = params[params.len() - 1].clone();
+                    defaults.push((name, self.parse_assignment()?));
                 }
                 if self.peek() == Some(&Tok::Comma) {
                     self.advance();
@@ -522,6 +611,21 @@ impl Parser {
         } else {
             self.expect(Tok::Equal)?;
             self.parse_assignment()?
+        };
+        // A default applies when the argument is left out or null.
+        let body = if defaults.is_empty() {
+            body
+        } else {
+            let mut stmts: Vec<Expr> = defaults
+                .into_iter()
+                .map(|(name, value)| {
+                    let missing = Expr::Call("isnull".to_string(), vec![Expr::Var(name.clone())]);
+                    let set = Expr::Assign(name, Box::new(value));
+                    Expr::If(Box::new(missing), Box::new(set), None)
+                })
+                .collect();
+            stmts.push(body);
+            Expr::Block(stmts)
         };
         Ok(Expr::Define(name, params, Box::new(body)))
     }
@@ -607,10 +711,20 @@ impl Parser {
             self.peek(),
             None | Some(Tok::Semicolon | Tok::RParen | Tok::RBrace)
         ) {
-            args.push((self.parse_assignment()?, spaced));
+            let item = match self.peek() {
+                Some(Tok::Comma) => Expr::Str(String::new()),
+                _ => self.parse_assignment()?,
+            };
+            let text = matches!(item, Expr::Str(_));
+            args.push((item, spaced));
             match self.peek() {
                 Some(Tok::Comma) => spaced = true,
                 Some(Tok::Colon) => spaced = false,
+                // As in calc, `print "x = " x` needs no separator.
+                Some(Tok::Ident(_)) if text => {
+                    spaced = false;
+                    continue;
+                }
                 _ => break,
             }
             self.pos += 1;
@@ -622,6 +736,10 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut stmts = Vec::new();
         while self.peek() != Some(&Tok::RBrace) && self.peek().is_some() {
+            if self.peek() == Some(&Tok::Semicolon) {
+                self.pos += 1;
+                continue;
+            }
             stmts.push(self.parse_statement()?);
             if self.peek() == Some(&Tok::Semicolon) {
                 self.advance();
@@ -980,10 +1098,17 @@ pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
             parser.advance();
             continue;
         }
+        let first = parser.peek().cloned();
         exprs.push(parser.parse_statement()?);
+        // The port does not see newlines, so it lets `read`, and whatever
+        // precedes a `define`, go without the `;`.
+        let command = matches!(first, Some(Tok::Ident(w)) if w == "read");
         if parser.peek() == Some(&Tok::Semicolon) {
             parser.advance();
-        } else if parser.peek().is_some() && !parser.after_block() {
+        } else if !matches!(parser.peek(), None | Some(Tok::Define))
+            && !command
+            && !parser.after_block()
+        {
             return Err("expected ; or end of input".to_string());
         }
     }
