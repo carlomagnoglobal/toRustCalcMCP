@@ -542,7 +542,6 @@ regress.cal:4238
 regress.cal:4239
 regress.cal:424
 regress.cal:4240
-regress.cal:4242
 regress.cal:4243
 regress.cal:4247
 regress.cal:4248
