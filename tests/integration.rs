@@ -1602,17 +1602,17 @@ fn test_errmax_set_and_get() {
 #[test]
 fn test_errsym_known_error() {
     let mut it = Interp::new();
-    // get error message for known error code
-    let result = it.eval_render("errsym(1)").unwrap();
-    assert_eq!(result.trim(), "\"syntax error\"");
+    // as calc, errsym names a code
+    let result = it.eval_render("errsym(10001)").unwrap();
+    assert_eq!(result.trim(), "\"E_DIVBYZERO\"");
 }
 
 #[test]
 fn test_errsym_unknown_error() {
     let mut it = Interp::new();
-    // get error message for unknown error code
+    // a code without a name keeps its number
     let result = it.eval_render("errsym(999)").unwrap();
-    assert_eq!(result.trim(), "\"unknown error\"");
+    assert_eq!(result.trim(), "\"E_999\"");
 }
 
 #[test]
@@ -4583,4 +4583,27 @@ fn test_script_statements() {
         render("a = newerror(\"x\"); newerror(\"x\") == a; ismult(0, 0)"),
         "1\n1"
     );
+}
+
+#[test]
+fn test_error_values() {
+    // A failure that is stored or compared becomes a value, as in calc.
+    assert_eq!(
+        render("x = 1/0; x; x + 1; errcount(); iserror(x); errsym(x); !x"),
+        "Error E_DIVBYZERO\nError E_DIVBYZERO\n1\n10001\n\"E_DIVBYZERO\"\n0"
+    );
+    assert_eq!(
+        render("2 + \"x\" == error(\"E_ADD\"); root(3, -2) == error(\"E_ROOT_2\")"),
+        "1\n1"
+    );
+    assert_eq!(
+        render("s = \"a\"; ++s == error(\"E_INCV\"); s; error(5)"),
+        "1\nError E_INCV\nSystem error E_5"
+    );
+    // On its own the failure is still reported, also from inside a function.
+    let mut it = Interp::new();
+    assert!(it.eval_str("1/0").is_err());
+    assert!(it
+        .eval_str("define f() { 1/0; return 1; } y = f()")
+        .is_err());
 }

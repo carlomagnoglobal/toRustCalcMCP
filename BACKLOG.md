@@ -24,7 +24,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 | # | Task | Notes |
 |---|------|-------|
 | 1 | What stops the other 10 library files | pointers and `*x`, by-reference `` `x `` arguments, the `~` and `\` operators, member matrices (`mat x.v[3]`) |
-| 2 | `error()` values | many of the remaining failures |
+| 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
 | 3 | `static` at file and function level | `global`/`static` shadowing as calc |
 | 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
 | 5 | Calls with fewer arguments than parameters | calc passes null; the port errors |
@@ -66,7 +66,10 @@ For the release notes:
 - A string result is quoted, and lists, matrices and associations print as
   `calc`'s listing, over MCP too. `printf`, `println` and `puts` return null and
   their text is part of the result instead of going to standard output.
-- `newerror` also takes a message alone; `ismult(x, 0)` answers instead of
+- A failure that a script assigns or compares becomes an error value
+  (`x = 1/0` no longer fails). `error(n)` and `error("E_..")` give such a
+  value; `errsym` names codes; `iserror` returns the code.
+- `newerror` also takes a message alone, and then returns an error value; `ismult(x, 0)` answers instead of
   failing; `det` of an object matrix that tests false is `0`.
 - `quit`, `abort`, `do`, `switch`: now statements.
 - `mat`, `obj`, `static`, `read`: `mat`, `obj` and `read` followed by a name are

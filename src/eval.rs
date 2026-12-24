@@ -3,6 +3,7 @@
 use crate::builtins;
 use crate::complex;
 use crate::config::Config;
+use crate::errors;
 use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
@@ -134,9 +135,10 @@ pub struct Interp {
     pub obj_types: HashMap<String, Rc<ObjType>>,
     /// Levels set by `config("resource_debug", n)` and the like.
     pub debug_levels: HashMap<String, i64>,
-    line_open: bool,             // Whether the last output line is unfinished
+    catching: u32,   // Depth of places where a failure becomes an error value
+    line_open: bool, // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
-    read_stack: Vec<PathBuf>,    // Directories of the files being read
+    read_stack: Vec<PathBuf>, // Directories of the files being read
 }
 
 impl Default for Interp {
@@ -163,6 +165,7 @@ impl Default for Interp {
             output: Vec::new(),
             obj_types: HashMap::new(),
             debug_levels: HashMap::new(),
+            catching: 0,
             line_open: false,
             read_done: HashSet::new(),
             read_stack: Vec::new(),
@@ -376,7 +379,10 @@ impl Interp {
         }
         let local_scope = params.iter().cloned().zip(args.iter().cloned()).collect();
         self.scope_stack.push(local_scope);
+        // A failure inside the function is reported, not captured.
+        let catching = std::mem::take(&mut self.catching);
         let result = self.eval(body);
+        self.catching = catching;
         self.scope_stack.pop();
         match self.flow.take() {
             Some(Flow::Return(v)) => result.map(|_| v),
@@ -736,7 +742,7 @@ impl Interp {
                 .get_var(name)
                 .ok_or_else(|| format!("undefined variable: {name}")),
             Expr::Assign(name, rhs) => {
-                let v = self.eval(rhs)?;
+                let v = self.catching(|it| it.eval(rhs))?;
                 self.set_var(name.clone(), v.clone());
                 Ok(v)
             }
@@ -821,6 +827,9 @@ impl Interp {
                 self.read_file(&name, *once)?;
                 Ok(Value::Null)
             }
+            Expr::Binary(op, l, r) if matches!(op, BinOp::Eq | BinOp::Ne) => {
+                self.catching(|it| it.eval_binary(*op, l, r))
+            }
             Expr::Binary(op, l, r) => self.eval_binary(*op, l, r),
             Expr::Call(name, args)
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
@@ -837,10 +846,17 @@ impl Interp {
                 self.matfill_into(args)
             }
             Expr::Call(name, args) => {
-                let argv: Vec<Value> = args
-                    .iter()
-                    .map(|a| self.eval(a))
-                    .collect::<Result<_, _>>()?;
+                // These look at error values, so they capture them.
+                let inspects = matches!(name.as_str(), "iserror" | "errsym" | "strerror");
+                let eval_args = |it: &mut Self| {
+                    args.iter()
+                        .map(|a| it.eval(a))
+                        .collect::<Result<Vec<Value>, String>>()
+                };
+                let argv = match inspects {
+                    true => self.catching(eval_args)?,
+                    false => eval_args(self)?,
+                };
                 // Check if it's a user-defined function first
                 if let Some(Value::Function(params, body)) = self.get_var(name) {
                     if params.len() != argv.len() {
@@ -857,7 +873,13 @@ impl Interp {
                 let Some(f) = self.builtins.get(name).copied() else {
                     return Err(format!("undefined function: {name}()"));
                 };
-                builtins::call(self, name, f, &argv)
+                builtins::call(self, name, f, &argv).or_else(|message| {
+                    // An error value passed in comes back out.
+                    match argv.iter().find(|v| matches!(v, Value::Error(_))) {
+                        Some(error) => Ok(error.clone()),
+                        None => self.failure(&name.to_uppercase(), &argv, message),
+                    }
+                })
             }
             Expr::Define(name, params, body) => {
                 let func = Value::Function(params.clone(), std::rc::Rc::new((**body).clone()));
@@ -991,7 +1013,13 @@ impl Interp {
                 let old = self
                     .get_var(name)
                     .ok_or_else(|| format!("undefined variable: {name}"))?;
-                let new = self.step_value(old.clone(), *delta)?;
+                let new = match self.step_value(old.clone(), *delta) {
+                    Ok(new) => new,
+                    Err(message) => {
+                        let site = if *delta > 0 { "INCV" } else { "DECV" };
+                        self.failure(site, std::slice::from_ref(&old), message)?
+                    }
+                };
                 self.set_var(name.clone(), new.clone());
                 Ok(if *prefix { new } else { old })
             }
@@ -1046,6 +1074,7 @@ impl Interp {
 
     pub fn unary_value(&mut self, op: UnOp, v: Value) -> Result<Value, String> {
         Ok(match (op, v) {
+            (UnOp::Neg | UnOp::Pos, v @ Value::Error(_)) => v,
             (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
             (UnOp::Neg, Value::Number(n)) => Value::Number(-n),
             (UnOp::Neg, Value::Complex(r, i)) => Value::Complex(-r, -i),
@@ -1065,7 +1094,7 @@ impl Interp {
                 }
             }
             (UnOp::Pos, v @ (Value::Number(_) | Value::Complex(..) | Value::Matrix(_))) => v,
-            _ => return Err("not a number".to_string()),
+            (_, v) => return self.failure("NEG", &[v], "not a number".to_string()),
         })
     }
 
@@ -1079,11 +1108,61 @@ impl Interp {
             };
         }
         let rv = self.eval(r)?;
-        self.binary_values(op, lv, rv)
+        if self.catching == 0 {
+            return self.binary_values(op, lv, rv);
+        }
+        let args = [lv, rv];
+        self.binary_values(op, args[0].clone(), args[1].clone())
+            .or_else(|message| {
+                let square =
+                    matches!(&args[1], Value::Number(n) if *n == Num::from_integer(2.into()));
+                let site = match op {
+                    BinOp::Add => "ADD",
+                    BinOp::Sub => "SUB",
+                    BinOp::Mul => "MUL",
+                    BinOp::Div => "DIV",
+                    BinOp::Shl | BinOp::Shr => "SHIFT",
+                    BinOp::Pow if square => "SQUARE",
+                    _ => "",
+                };
+                self.failure(site, &args, message)
+            })
+    }
+
+    /// Run `f` so that a failure calc has an error value for yields one.
+    fn catching<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.catching += 1;
+        let result = f(self);
+        self.catching -= 1;
+        result
+    }
+
+    /// Turn a failure into its error value where one is wanted.
+    fn failure(&mut self, site: &str, args: &[Value], message: String) -> Result<Value, String> {
+        match errors::classify(site, args, &message) {
+            Some(code) if self.catching > 0 => self.raise(code),
+            _ => Err(message),
+        }
+    }
+
+    /// Count an error and make its value.
+    pub fn raise(&mut self, code: i64) -> Result<Value, String> {
+        self.error_count += 1;
+        self.last_errno = code;
+        if self.error_max > 0 && self.error_count > self.error_max {
+            return Err(format!("error limit exceeded: {}", errors::name(code)));
+        }
+        Ok(Value::Error(code))
     }
 
     /// Apply an operator other than `&&` and `||` to two values.
     pub fn binary_values(&mut self, op: BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        // An error value propagates through every operator but `==` and `!=`.
+        if !matches!(op, BinOp::Eq | BinOp::Ne) {
+            if let Some(error) = [&lv, &rv].iter().find(|v| matches!(v, Value::Error(_))) {
+                return Ok((*error).clone());
+            }
+        }
         if matches!(lv, Value::Object(_)) || matches!(rv, Value::Object(_)) {
             // A matrix combined with an object works on each element.
             if !matches!(lv, Value::Matrix(_)) && !matches!(rv, Value::Matrix(_)) {

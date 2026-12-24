@@ -104,6 +104,9 @@ complex exponent gives the principal value to within epsilon.
 - Control flow: `if`/`else`, `while`, `for` loops, blocks with `{}`.
 - Also `do`/`while`, `switch`, `quit "message"`, default parameter values,
   `/* */` comments and backslash line continuation.
+- Error values as in `calc`: `x = 1/0` stores `Error E_DIVBYZERO`, which
+  `iserror`, `errsym`, `==` and the operators understand. A failure that is not
+  stored or compared is still reported as an error.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.

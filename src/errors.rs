@@ -1,0 +1,84 @@
+//! calc's error values: their names, and which one a failure stands for.
+//!
+//! The names and codes are those `calc`'s `errsym` reports.
+
+use crate::value::Value;
+use num_traits::Zero;
+
+const NAMES: &str = include_str!("errnames.txt");
+
+fn table() -> impl Iterator<Item = (i64, &'static str)> {
+    NAMES.lines().filter_map(|line| {
+        let (code, name) = line.split_once(' ')?;
+        Some((code.parse().ok()?, name))
+    })
+}
+
+/// `E_DIVBYZERO` for 10001; `E_<code>` for a code without a name.
+pub fn name(code: i64) -> String {
+    table()
+        .find(|&(c, _)| c == code)
+        .map_or_else(|| format!("E_{code}"), |(_, name)| name.to_string())
+}
+
+/// The code of an `E_...` name.
+pub fn code(name: &str) -> Option<i64> {
+    let number = || name.strip_prefix("E_")?.parse().ok();
+    table()
+        .find(|&(_, n)| n == name)
+        .map(|(c, _)| c)
+        .or_else(number)
+}
+
+/// How an error value prints.
+pub fn text(code: i64) -> String {
+    match code {
+        1..=9999 => format!("System error {}", name(code)),
+        _ => format!("Error {}", name(code)),
+    }
+}
+
+/// The error code for `message`, a failure of the operator or builtin `site`
+/// on `args`. `None` if calc has no error value for it.
+pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
+    let first = message.split_whitespace().next().unwrap_or_default();
+    if first.starts_with("E_") {
+        return code(first);
+    }
+    let is_zero = |v: Option<&Value>| matches!(v, Some(Value::Number(n)) if n.is_zero());
+    if message.contains("division by zero") {
+        let both = site == "DIV" && is_zero(args.first());
+        return code(if both { "E_ZERODIVZERO" } else { "E_DIVBYZERO" });
+    }
+    // A file that cannot be opened gives the system's error number.
+    if let Some((_, rest)) = message.split_once("(os error ") {
+        return rest.trim_end_matches(')').parse().ok();
+    }
+    let number = |v: &Value| matches!(v, Value::Number(_));
+    let integer = |v: &Value| matches!(v, Value::Number(n) if n.is_integer());
+    // Which argument is at fault, counting from one.
+    let position = match site {
+        "SEARCH" | "RSEARCH" => {
+            let text = |v: &Value| matches!(v, Value::Str(_));
+            let wrong = |(at, v): &(usize, &Value)| match at {
+                1 => !text(v),
+                _ => !integer(v),
+            };
+            args.iter().enumerate().skip(1).find(wrong).map(|w| w.0 + 1)
+        }
+        "SHIFT" => Some(if args.first().is_some_and(integer) {
+            2
+        } else {
+            1
+        }),
+        "ADD" | "SUB" | "MUL" | "DIV" | "NEG" | "SQUARE" | "INCV" | "DECV" => None,
+        _ => args
+            .iter()
+            .position(|v| !number(v))
+            .map(|at| at + 1)
+            .or(Some(args.len())),
+    };
+    position
+        .and_then(|at| code(&format!("E_{site}_{at}")))
+        .or_else(|| code(&format!("E_{site}")))
+}
