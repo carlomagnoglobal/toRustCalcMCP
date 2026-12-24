@@ -42,6 +42,9 @@ pub enum Tok {
     Colon,
     Tilde,
     Backtick,
+    Backslash,
+    Dollar,
+    Hash,
     Question,
     Dot, // member access, as in `p.x`
     // Logic, factorial and in-place updates
@@ -94,6 +97,9 @@ impl fmt::Display for Tok {
             Tok::Question => write!(f, "?"),
             Tok::Tilde => write!(f, "~"),
             Tok::Backtick => write!(f, "`"),
+            Tok::Backslash => write!(f, "\\"),
+            Tok::Dollar => write!(f, "$"),
+            Tok::Hash => write!(f, "#"),
             Tok::Dot => write!(f, "."),
             Tok::Bang => write!(f, "!"),
             Tok::AndAnd => write!(f, "&&"),
@@ -115,13 +121,28 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
     // Whether the last token touches the next character, for `p.x`.
     let mut spaced = false;
 
+    // Whether nothing but blanks has been seen on this line.
+    let mut line_start = true;
     while let Some(&ch) = chars.peek() {
         let attached = !spaced;
+        let first = line_start;
+        line_start = ch == '\n' || (line_start && matches!(ch, ' ' | '\t' | '\r'));
         spaced = matches!(ch, ' ' | '\t' | '\n' | '\r' | '#');
         match ch {
             // Whitespace
             ' ' | '\t' | '\n' | '\r' => {
                 chars.next();
+            }
+            // `#x` and `a # b` are operators when a value follows at once and
+            // something precedes on the line; otherwise `#` starts a comment.
+            '#' if chars
+                .clone()
+                .nth(1)
+                .is_some_and(|c| c.is_alphanumeric() || "_(\"'".contains(c))
+                && !first =>
+            {
+                chars.next();
+                toks.push(Tok::Hash);
             }
             // Comments
             '#' => {
@@ -310,6 +331,14 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             '~' => {
                 chars.next();
                 toks.push(Tok::Tilde);
+            }
+            '\\' if !matches!(chars.clone().nth(1), Some('\n' | '\r')) => {
+                chars.next();
+                toks.push(Tok::Backslash);
+            }
+            '$' => {
+                chars.next();
+                toks.push(Tok::Dollar);
             }
             '`' => {
                 chars.next();

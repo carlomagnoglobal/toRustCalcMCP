@@ -1,5 +1,6 @@
 //! Tree-walking evaluator.
 
+use crate::block;
 use crate::builtins;
 use crate::complex;
 use crate::config::Config;
@@ -7,6 +8,7 @@ use crate::errors;
 use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
+use crate::place::{Access, Place, Root};
 use crate::value::Atom;
 use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
@@ -22,13 +24,6 @@ const DEFAULT_CALCPATH: &str = "/usr/local/lib/calc:/usr/share/calc";
 
 /// What reading an association gives for indices it does not have.
 const NO_ELEMENT: &str = "no such element";
-
-/// One step from a variable to an element or member inside it.
-enum Access {
-    Index(Vec<Atom>),
-    Flat(i64),
-    Member(String),
-}
 
 /// Reading an association element that is not there gives null.
 fn absent_is_null(found: Result<Value, String>) -> Result<Value, String> {
@@ -123,6 +118,77 @@ fn walk<'a>(
     Ok(value)
 }
 
+/// `#x`: the bits set in an integer, a string or a block.
+fn content(value: &Value) -> Result<Value, String> {
+    let octets = |bytes: &[u8]| bytes.iter().map(|b| u64::from(b.count_ones())).sum();
+    let count: u64 = match value {
+        Value::Number(n) if n.is_integer() => n.numer().magnitude().count_ones(),
+        Value::Str(s) => octets(s.as_bytes()),
+        Value::Block(b) => octets(&b.bytes()),
+        _ => return Err("# cannot count that".to_string()),
+    };
+    Ok(Value::Number(Num::from_integer(count.into())))
+}
+
+/// Whether an argument names something a builtin can store into.
+fn writable(e: &Expr) -> bool {
+    matches!(e, Expr::Var(_) | Expr::Assign(..)) || is_place(e)
+}
+
+fn octet_index(step: &Access) -> Result<usize, String> {
+    let at = match step {
+        Access::Flat(i) => *i,
+        Access::Index(all) if all.len() == 1 => all[0].position()?,
+        _ => return Err("a block takes one index".to_string()),
+    };
+    usize::try_from(at).map_err(|_| "index out of bounds for block".to_string())
+}
+
+/// A copy of what `path` leads to from `value`, which may be an octet.
+fn load(value: &mut Value, path: &[Access], create: bool) -> Result<Value, String> {
+    let Some((last, rest)) = path.split_last() else {
+        return Ok(value.clone());
+    };
+    let container = walk(value, rest, create)?;
+    if let Value::Block(b) = container {
+        let octet = b.get(octet_index(last)?)?;
+        return Ok(Value::Number(Num::from_integer(octet.into())));
+    }
+    walk(container, std::slice::from_ref(last), create).map(|v| v.clone())
+}
+
+/// Arithmetic and comparison with pointers, which count elements.
+fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
+    let number = |n: i64| Value::Number(Num::from_integer(n.into()));
+    let whole = |n: &Num| {
+        let n = n.is_integer().then(|| n.numer().to_i64()).flatten();
+        n.ok_or("a pointer moves by whole elements".to_string())
+    };
+    match (op, lv, rv) {
+        (BinOp::Eq, a, b) => Ok(Value::boolean(a == b)),
+        (BinOp::Ne, a, b) => Ok(Value::boolean(a != b)),
+        (BinOp::Add, Value::Pointer(p), Value::Number(n))
+        | (BinOp::Add, Value::Number(n), Value::Pointer(p)) => {
+            Ok(Value::Pointer(Box::new(p.offset(whole(n)?)?)))
+        }
+        (BinOp::Sub, Value::Pointer(p), Value::Number(n)) => {
+            Ok(Value::Pointer(Box::new(p.offset(-whole(n)?)?)))
+        }
+        (_, Value::Pointer(a), Value::Pointer(b)) if a.same_base(b) => {
+            let by = a.position().unwrap_or_default() - b.position().unwrap_or_default();
+            match op {
+                BinOp::Sub => Ok(number(by)),
+                BinOp::Lt => Ok(Value::boolean(by < 0)),
+                BinOp::Le => Ok(Value::boolean(by <= 0)),
+                BinOp::Gt => Ok(Value::boolean(by > 0)),
+                BinOp::Ge => Ok(Value::boolean(by >= 0)),
+                _ => Err("not an operation on pointers".to_string()),
+            }
+        }
+        _ => Err("not an operation on pointers".to_string()),
+    }
+}
+
 /// What an `fopen` mode allows.
 #[derive(Clone, Copy, Debug)]
 pub struct FileMode {
@@ -173,8 +239,7 @@ pub struct Interp {
     pub open_files: Vec<(String, u64)>,       // File path and current position for each fd
     pub file_modes: Vec<FileMode>,            // How each of `open_files` was opened
     pub next_fd: i64,                         // Next available file descriptor
-    pub memory_blocks: HashMap<i64, Vec<u8>>, // Allocated memory blocks (id -> data)
-    pub next_block_id: i64,                   // Next block ID to allocate
+    pub named_blocks: Vec<block::Block>,      // calc's named blocks, by number
     pub eval_stack: Vec<Value>,               // Evaluation stack for push/pop
     pub argv_vec: Vec<String>,                // Command-line arguments
     pub current_cmd: String,                  // Current command buffer
@@ -207,8 +272,7 @@ impl Default for Interp {
             open_files: Vec::new(),
             file_modes: Vec::new(),
             next_fd: 3, // 0=stdin, 1=stdout, 2=stderr
-            memory_blocks: HashMap::new(),
-            next_block_id: 1, // Block IDs start at 1
+            named_blocks: Vec::new(),
             eval_stack: Vec::new(),
             argv_vec: Vec::new(),
             current_cmd: String::new(),
@@ -677,9 +741,21 @@ impl Interp {
 
     /// Split a place into its variable and the steps from there, evaluating the
     /// indices once.
-    fn resolve(&mut self, e: &Expr) -> Result<(String, Vec<Access>), String> {
+    pub(crate) fn resolve(&mut self, e: &Expr) -> Result<Place, String> {
         let (base, step) = match e {
-            Expr::Var(name) => return Ok((name.clone(), Vec::new())),
+            Expr::Var(name) => {
+                return Ok(Place {
+                    root: Root::Current,
+                    name: name.clone(),
+                    path: Vec::new(),
+                })
+            }
+            Expr::Deref(inner) => {
+                return match self.eval(inner)? {
+                    Value::Pointer(place) => Ok(*place),
+                    _ => Err("not a pointer".to_string()),
+                }
+            }
             Expr::Index(base, indices) => {
                 let mut values = Vec::new();
                 for i in indices {
@@ -697,24 +773,74 @@ impl Interp {
             Expr::Member(base, name) => (base, Access::Member(name.clone())),
             _ => return Err("not something that can be assigned to".to_string()),
         };
-        let (name, mut path) = self.resolve(base)?;
-        path.push(step);
-        Ok((name, path))
+        let mut place = self.resolve(base)?;
+        place.path.push(step);
+        Ok(place)
     }
 
-    /// The element or member at a resolved place, for reading or writing.
-    fn at(&mut self, name: &str, path: &[Access], create: bool) -> Result<&mut Value, String> {
-        let value = self
-            .var_mut(name)
-            .ok_or_else(|| format!("undefined variable: {name}"))?;
-        walk(value, path, create)
+    /// `&x`: the place of `x`, fixed to the variable it names now.
+    fn address(&mut self, e: &Expr) -> Result<Value, String> {
+        let mut place = self.resolve(e)?;
+        if place.root == Root::Current {
+            let depth = self.scope_stack.len().checked_sub(1);
+            let local = depth.filter(|&d| self.scope_stack[d].contains_key(&place.name));
+            place.root = match local {
+                Some(d) => Root::Frame(d),
+                None => Root::Global,
+            };
+        }
+        Ok(Value::Pointer(Box::new(place)))
+    }
+
+    /// The variable at the start of a place.
+    fn root_mut(&mut self, place: &Place) -> Result<&mut Value, String> {
+        let name = &place.name;
+        let found = match place.root {
+            Root::Current => self.var_mut(name),
+            Root::Global => match self.file_statics.contains_key(name) {
+                true => self.file_statics.get_mut(name),
+                false => self.global_vars.get_mut(name),
+            },
+            Root::Frame(d) => self.scope_stack.get_mut(d).and_then(|s| s.get_mut(name)),
+        };
+        found.ok_or_else(|| format!("undefined variable: {name}"))
+    }
+
+    /// The element or member at a place, for changing it in place. An octet
+    /// of a block is not a value; `load` and `store` handle those.
+    pub(crate) fn at(&mut self, place: &Place, create: bool) -> Result<&mut Value, String> {
+        walk(self.root_mut(place)?, &place.path, create)
+    }
+
+    /// The value at a place.
+    pub(crate) fn load(&mut self, place: &Place, create: bool) -> Result<Value, String> {
+        load(self.root_mut(place)?, &place.path, create)
+    }
+
+    /// Store a value at a place.
+    pub(crate) fn store(&mut self, place: &Place, value: Value) -> Result<(), String> {
+        if let Some((last, path)) = place.path.split_last() {
+            let container = walk(self.root_mut(place)?, path, true)?;
+            if let Value::Block(b) = container {
+                return b
+                    .write(octet_index(last)?, &[block::octet(&value)?])
+                    .map_err(|_| "index out of bounds for block".to_string());
+            }
+            *walk(container, std::slice::from_ref(last), true)? = value;
+        } else {
+            match place.root {
+                Root::Current => self.set_var(place.name.clone(), value),
+                _ => *self.root_mut(place)? = value,
+            }
+        }
+        Ok(())
     }
 
     /// Read `a[i]`, `a[[n]]` or `p.x`.
     fn element(&mut self, e: &Expr) -> Result<Value, String> {
         if is_place(e) {
-            let (name, path) = self.resolve(e)?;
-            return absent_is_null(self.at(&name, &path, false).map(|v| v.clone()));
+            let place = self.resolve(e)?;
+            return absent_is_null(self.load(&place, false));
         }
         // An element of a temporary value, as in `f()[0]`.
         let (base, rest): (&Expr, Expr) = match e {
@@ -733,12 +859,22 @@ impl Interp {
             _ => return Err("not an element".to_string()),
         };
         let mut value = self.eval(base)?;
-        let (_, path) = self.resolve(&rest)?;
-        absent_is_null(walk(&mut value, &path, false).map(|v| v.clone()))
+        let path = self.resolve(&rest)?.path;
+        absent_is_null(load(&mut value, &path, false))
     }
 
     /// `value` with successive elements replaced by the initialiser's items.
     fn initialise(&mut self, mut value: Value, items: &[Option<Expr>]) -> Result<Value, String> {
+        if let Value::Block(b) = &value {
+            for (at, item) in items.iter().enumerate() {
+                if let Some(e) = item {
+                    let octet = block::octet(&self.eval(e)?)?;
+                    b.write(at, &[octet])
+                        .map_err(|_| "too many initialiser values".to_string())?;
+                }
+            }
+            return Ok(value);
+        }
         let slots = match &mut value {
             Value::Matrix(m) => &mut m.data,
             Value::Object(o) => &mut o.values,
@@ -908,8 +1044,8 @@ impl Interp {
             }
             Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
             Expr::Store(place, op, rhs) => {
-                let (name, path) = self.resolve(place)?;
-                let old = self.at(&name, &path, true)?.clone();
+                let place = self.resolve(place)?;
+                let old = self.load(&place, true)?;
                 let mut new = match &**rhs {
                     Expr::InitList(items) => self.initialise(old.clone(), items)?,
                     other => self.eval(other)?,
@@ -917,14 +1053,14 @@ impl Interp {
                 if let Some(op) = op {
                     new = self.binary_values(*op, old, new)?;
                 }
-                *self.at(&name, &path, true)? = new.clone();
+                self.store(&place, new.clone())?;
                 Ok(new)
             }
             Expr::PlaceStep(place, delta, prefix) => {
-                let (name, path) = self.resolve(place)?;
-                let old = self.at(&name, &path, true)?.clone();
+                let place = self.resolve(place)?;
+                let old = self.load(&place, true)?;
                 let new = self.step_value(old.clone(), *delta)?;
-                *self.at(&name, &path, true)? = new.clone();
+                self.store(&place, new.clone())?;
                 Ok(if *prefix { new } else { old })
             }
             Expr::InitList(_) => Err("{..} is only allowed after =".to_string()),
@@ -994,12 +1130,28 @@ impl Interp {
             }
             // `copy(src, dst, ...)` changes a `dst` that is a variable.
             Expr::Call(name, args)
-                if name == "copy"
-                    && matches!(args.len(), 2..=5)
-                    && (matches!(args[1], Expr::Var(_)) || is_place(&args[1])) =>
+                if name == "copy" && matches!(args.len(), 2..=5) && writable(&args[1]) =>
             {
-                self.copy_into_place(args)
+                self.change_in_place(name, args, 1)
             }
+            // So do `blkcpy(dst, src, ...)` and `poke(dst, ...)`.
+            Expr::Call(name, args)
+                if matches!(name.as_str(), "blkcpy" | "poke")
+                    && args.len() >= 2
+                    && writable(&args[0]) =>
+            {
+                self.change_in_place(name, args, 0)
+            }
+            Expr::Call(name, args)
+                if name == "swap" && args.len() == 2 && args.iter().all(writable) =>
+            {
+                self.swap_places(args)
+            }
+            Expr::AddrOf(target) => self.address(target),
+            Expr::Deref(inner) => match self.eval(inner)? {
+                Value::Pointer(place) => self.load(&place, false),
+                other => Ok(other),
+            },
             // `matfill(m, x[, diagonal])` changes the matrix it is given.
             Expr::Call(name, args)
                 if name == "matfill"
@@ -1226,18 +1378,43 @@ impl Interp {
         self.binary_values(BinOp::Add, old, step)
     }
 
-    fn copy_into_place(&mut self, args: &[Expr]) -> Result<Value, String> {
-        let src = self.eval(&args[0])?;
-        let mut rest = Vec::new();
-        for a in &args[2..] {
-            rest.push(self.eval(a)?);
+    /// `copy`, `blkcpy` and `poke` change the variable they write to.
+    fn change_in_place(&mut self, name: &str, args: &[Expr], at: usize) -> Result<Value, String> {
+        // `blkcpy(c = blk(), ...)` writes to `c`.
+        let target = match &args[at] {
+            Expr::Assign(var, _) => {
+                self.eval(&args[at])?;
+                Expr::Var(var.clone())
+            }
+            other => other.clone(),
+        };
+        let mut argv = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            argv.push(match i == at {
+                true => Value::Null,
+                false => self.eval(a)?,
+            });
         }
-        let (name, path) = self.resolve(&args[1])?;
-        let target = self.at(&name, &path, false)?;
-        match builtins::copy_into(&src, target, &rest) {
-            Ok(()) => Ok(Value::Null),
-            Err(message) => self.failure("COPY", &[src], message),
+        let place = self.resolve(&target)?;
+        argv[at] = self.load(&place, false)?;
+        match builtins::write_into(self, name, &argv) {
+            Ok(changed) => {
+                self.store(&place, changed)?;
+                Ok(Value::Null)
+            }
+            Err(message) => self.failure("COPY", &argv, message),
         }
+    }
+
+    /// `swap(a, b)` exchanges two places.
+    fn swap_places(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let a = self.resolve(&args[0])?;
+        let b = self.resolve(&args[1])?;
+        let first = self.load(&a, false)?;
+        let second = self.load(&b, false)?;
+        self.store(&a, second)?;
+        self.store(&b, first)?;
+        Ok(Value::Null)
     }
 
     fn matfill_into(&mut self, args: &[Expr]) -> Result<Value, String> {
@@ -1245,8 +1422,8 @@ impl Interp {
         for a in &args[1..] {
             fill.push(self.eval(a)?);
         }
-        let (name, path) = self.resolve(&args[0])?;
-        let Value::Matrix(m) = self.at(&name, &path, false)? else {
+        let place = self.resolve(&args[0])?;
+        let Value::Matrix(m) = self.at(&place, false)? else {
             return Err("matfill: not a matrix".to_string());
         };
         let side = match m.dims[..] {
@@ -1267,6 +1444,7 @@ impl Interp {
                 Value::Number(Num::from_integer(-n.to_integer() - 1))
             }
             (UnOp::BitNot, _) => return Err("~ needs an integer".to_string()),
+            (UnOp::Count, v) => content(&v)?,
             (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
             (UnOp::Neg, Value::Number(n)) => Value::Number(-n),
             (UnOp::Neg, Value::Complex(r, i)) => Value::Complex(-r, -i),
@@ -1355,6 +1533,22 @@ impl Interp {
                 return Ok((*error).clone());
             }
         }
+        if matches!(lv, Value::Pointer(_)) || matches!(rv, Value::Pointer(_)) {
+            return pointer_op(op, &lv, &rv);
+        }
+        if let (BinOp::AndNot, Value::Str(a), Value::Str(b)) = (op, &lv, &rv) {
+            // Octet by octet, as sets of bits.
+            let mask = b.bytes().chain(std::iter::repeat(0));
+            let out: Vec<u8> = a.bytes().zip(mask).map(|(x, y)| x & !y).collect();
+            return Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()));
+        }
+        if op == BinOp::AbsDiff {
+            let difference = self.binary_values(BinOp::Sub, lv, rv)?;
+            let Value::Number(n) = difference else {
+                return Err("# needs real numbers".to_string());
+            };
+            return Ok(Value::Number(num_traits::Signed::abs(&n)));
+        }
         // `list % n` and `list // n` work on each element.
         if let (BinOp::Mod | BinOp::IntDiv, Value::List(items)) = (op, &lv) {
             let each = items
@@ -1374,7 +1568,7 @@ impl Interp {
 
         if matches!(
             op,
-            BinOp::BitAnd | BinOp::BitXor | BinOp::BitOr | BinOp::Shl | BinOp::Shr
+            BinOp::BitAnd | BinOp::BitXor | BinOp::AndNot | BinOp::BitOr | BinOp::Shl | BinOp::Shr
         ) {
             return bit_op(op, &lv, &rv);
         }
@@ -1434,6 +1628,8 @@ impl Interp {
             | BinOp::Or
             | BinOp::BitAnd
             | BinOp::BitXor
+            | BinOp::AndNot
+            | BinOp::AbsDiff
             | BinOp::BitOr
             | BinOp::Shl
             | BinOp::Shr => {
@@ -1569,6 +1765,7 @@ fn bit_op(op: BinOp, l: &Value, r: &Value) -> Result<Value, String> {
         BinOp::BitAnd => a & b,
         BinOp::BitOr => a | b,
         BinOp::BitXor => a ^ b,
+        BinOp::AndNot => a & !b,
         _ => {
             let count = b.to_i64().ok_or("shift count out of range")?;
             let left = if op == BinOp::Shl {
