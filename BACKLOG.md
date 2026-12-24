@@ -4,7 +4,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,792 of 3,753** pass in release, 959 fail, 2 are skipped.
+- Upstream: **2,814 of 3,753** pass in release, 937 fail, 2 are skipped.
 - `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
   operators the library files needed. It was merged without a macOS test
   result (GitHub had no runner); check CI on `main`.

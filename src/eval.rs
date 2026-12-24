@@ -182,10 +182,10 @@ fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
                 BinOp::Le => Ok(Value::boolean(by <= 0)),
                 BinOp::Gt => Ok(Value::boolean(by > 0)),
                 BinOp::Ge => Ok(Value::boolean(by >= 0)),
-                _ => Err("not an operation on pointers".to_string()),
+                _ => Err("E_INVALID_ADDR_OP".to_string()),
             }
         }
-        _ => Err("not an operation on pointers".to_string()),
+        _ => Err("E_INVALID_ADDR_OP".to_string()),
     }
 }
 
@@ -1493,6 +1493,7 @@ impl Interp {
                     BinOp::Div => "DIV",
                     BinOp::Shl | BinOp::Shr => "SHIFT",
                     BinOp::Pow if square => "SQUARE",
+                    BinOp::Pow => "POWI",
                     _ => "",
                 };
                 self.failure(site, &args, message)

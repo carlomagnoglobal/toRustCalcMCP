@@ -4666,3 +4666,16 @@ fn test_blocks_and_pointers() {
     );
     assert_eq!(render("12 \\ 10"), "4");
 }
+
+#[test]
+fn test_more_calc_error_values() {
+    let symbol = |expr: &str| render(&format!("x = {expr}; errsym(x)"));
+    assert_eq!(symbol("2 ^ \"2\""), "\"E_POWI_2\"");
+    assert_eq!(symbol("inverse(\"x\")"), "\"E_INV\"");
+    assert_eq!(symbol("abs(2+3i, 0)"), "\"E_ABS_2\"");
+    assert_eq!(symbol("tan(2e9i)"), "\"E_TAN_5\"");
+    assert_eq!(
+        render("x = error(10001); y = errno(7); y; errno(); strerror(newerror())"),
+        "10001\n7\n\"???\""
+    );
+}

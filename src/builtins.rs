@@ -1413,6 +1413,15 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "leadzero" => flag(it.cfg.leadzero),
         "fullzero" => flag(it.cfg.fullzero),
         "fraction_space" => flag(it.cfg.fraction_space),
+        // Warnings calc gives and the port does not; kept for scripts.
+        "redecl_warn" | "dupvar_warn" => {
+            let old = *it.debug_levels.get(&name).unwrap_or(&1);
+            if a.len() == 2 {
+                let on = !n(a, 1)?.is_zero();
+                it.debug_levels.insert(name, i64::from(on));
+            }
+            return Ok(Value::boolean(old != 0));
+        }
         // calc's default is 24, to the nearest even.
         "outround" | "appr" => {
             let preset = if name == "appr" { 24 } else { it.cfg.outround };
@@ -2480,10 +2489,17 @@ fn f_errmax(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Get last error code
 fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("errno", a, 0)?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        it.last_errno,
-    ))))
+    argc_range("errno", a, 0, 1)?;
+    // `errno(n)` sets the number and gives the one before.
+    let old = it.last_errno;
+    match a.first() {
+        None => {}
+        Some(Value::Str(name)) => {
+            it.last_errno = errors::code(name).ok_or("errno: unknown error name")?;
+        }
+        Some(_) => it.last_errno = int(a, 0)?.to_i64().ok_or("errno: out of range")?,
+    }
+    Ok(integer(BigInt::from(old)))
 }
 
 // Get error message for error code
@@ -2532,7 +2548,14 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Register a new error type
 fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("newerror", a, 1, 2)?;
+    argc_range("newerror", a, 0, 2)?;
+    // calc's message for a missing or empty one.
+    let unnamed = [Value::Str("???".to_string())];
+    let a = match a {
+        [] => &unnamed[..],
+        [Value::Str(s)] if s.is_empty() => &unnamed[..],
+        _ => a,
+    };
     // calc's form takes only the message and picks the next free code.
     let code = match a.len() {
         // The same message keeps the code it was first given.
@@ -4404,6 +4427,7 @@ fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let text = match it.error_messages.get(&code) {
         Some(message) => message.clone(),
         None if code == 0 => "No error".to_string(),
+        None if code == 10001 => "Division by zero".to_string(),
         None => errors::name(code),
     };
     Ok(Value::Str(text))
@@ -7928,6 +7952,13 @@ fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    // calc gives up on these for a huge imaginary part.
+    if let ("tan" | "cot" | "sec" | "csc", Some(Value::Complex(_, im))) = (name, a.first()) {
+        if im.abs() > Num::from_integer(BigInt::from(1_000_000_000)) {
+            let number = if matches!(name, "tan" | "sec") { 5 } else { 6 };
+            return Err(format!("E_{}_{number}", name.to_uppercase()));
+        }
+    }
     // As in calc, these work on each element of a list.
     if matches!(
         name,
