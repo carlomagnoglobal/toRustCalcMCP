@@ -132,6 +132,7 @@ pub struct Interp {
     pub flow: Option<Flow>,                   // Pending return/break/continue
     pub output: Vec<String>,                  // Text printed inside blocks
     pub obj_types: HashMap<String, Rc<ObjType>>,
+    line_open: bool,             // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
     read_stack: Vec<PathBuf>,    // Directories of the files being read
 }
@@ -159,6 +160,7 @@ impl Default for Interp {
             flow: None,
             output: Vec::new(),
             obj_types: HashMap::new(),
+            line_open: false,
             read_done: HashSet::new(),
             read_stack: Vec::new(),
         };
@@ -231,12 +233,12 @@ impl Interp {
 
     pub fn eval_all(&mut self, src: &str) -> Result<Vec<Value>, String> {
         let mut out = Vec::new();
-        self.run(src, |_, value, _| out.push(value))?;
+        self.run(src, |_, _, value| out.push(value))?;
         Ok(out)
     }
 
     /// Evaluate each statement, noting whether its value is to be shown.
-    fn run(&mut self, src: &str, each: impl FnMut(&mut Self, Value, bool)) -> Result<(), String> {
+    fn run(&mut self, src: &str, each: impl FnMut(&mut Self, &Expr, Value)) -> Result<(), String> {
         let stmts = crate::parser::parse(src)?;
         let last = self.run_statements(&stmts, each)?;
         // As in calc, `.` changes once the whole line has run.
@@ -250,7 +252,7 @@ impl Interp {
     fn run_statements(
         &mut self,
         stmts: &[Expr],
-        mut each: impl FnMut(&mut Self, Value, bool),
+        mut each: impl FnMut(&mut Self, &Expr, Value),
     ) -> Result<Option<Value>, String> {
         let mut last = None;
         for s in stmts {
@@ -264,31 +266,61 @@ impl Interp {
             if shown && !matches!(value, Value::Null) {
                 last = Some(value.clone());
             }
-            each(self, value, shown);
+            each(self, s, value);
         }
         Ok(last)
     }
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
         self.output.clear();
-        // Each value is written in the mode in force when it was computed.
-        let mut values = Vec::new();
+        self.line_open = false;
         let mut failed = None;
-        self.run(src, |it, value, shown| {
-            if shown {
-                match it.show(&value) {
-                    Ok(text) => values.push(text),
-                    Err(e) => failed = failed.take().or(Some(e)),
-                }
+        self.run(src, |it, stmt, value| {
+            if let Err(e) = it.echo(stmt, &value) {
+                failed = failed.take().or(Some(e));
             }
         })?;
         if let Some(e) = failed {
             return Err(e);
         }
-        let mut lines = std::mem::take(&mut self.output);
-        lines.extend(values);
-        let lines: Vec<String> = lines.into_iter().filter(|s| !s.is_empty()).collect();
+        let lines: Vec<String> = std::mem::take(&mut self.output)
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
         Ok(lines.join("\n"))
+    }
+
+    /// Add text to the output; a line stays open until a newline.
+    pub fn emit(&mut self, text: &str) {
+        for piece in text.split_inclusive('\n') {
+            let room = self.output.len() < MAX_OUTPUT_LINES;
+            let (body, ends) = match piece.strip_suffix('\n') {
+                Some(body) => (body, true),
+                None => (piece, false),
+            };
+            match self.output.last_mut() {
+                Some(line) if self.line_open => line.push_str(body),
+                _ if room => self.output.push(body.to_string()),
+                _ => {}
+            }
+            self.line_open = !ends;
+        }
+    }
+
+    /// Write the value of a top-level statement, as calc shows it: a `print`
+    /// as its text, a string in quotes, and nothing for an assignment or null.
+    fn echo(&mut self, stmt: &Expr, value: &Value) -> Result<(), String> {
+        if is_assignment(stmt) || matches!(value, Value::Null) {
+            return Ok(());
+        }
+        let text = match (stmt, value) {
+            (Expr::Print(_), Value::Str(text)) => text.clone(),
+            (_, Value::Str(text)) => format!("\"{text}\""),
+            _ => self.show(value)?,
+        };
+        self.line_open = false;
+        self.emit(&(text + "\n"));
+        Ok(())
     }
 
     /// The user function of this name, if one is defined.
@@ -301,8 +333,10 @@ impl Interp {
     pub fn show(&mut self, value: &Value) -> Result<String, String> {
         if matches!(value, Value::Object(_)) {
             let before = std::mem::take(&mut self.output);
+            let open = std::mem::take(&mut self.line_open);
             let result = matrix::user_op(self, "print", std::slice::from_ref(value));
             let printed = std::mem::replace(&mut self.output, before);
+            self.line_open = open;
             if let Some(result) = result {
                 let result = result?;
                 return Ok(match result {
@@ -387,9 +421,8 @@ impl Interp {
     fn exec(&mut self, stmt: &Expr) -> Result<Value, String> {
         let value = self.eval(stmt)?;
         if let (Expr::Print(_), Value::Str(text)) = (stmt, &value) {
-            if self.output.len() < MAX_OUTPUT_LINES {
-                self.output.push(text.clone());
-            }
+            self.line_open = false;
+            self.emit(&format!("{text}\n"));
             return Ok(Value::Null);
         }
         Ok(value)
@@ -628,12 +661,16 @@ impl Interp {
         let stmts = crate::parser::parse(&source).map_err(fail)?;
         self.read_stack
             .push(path.parent().map(PathBuf::from).unwrap_or_default());
-        let result = self.run_statements(&stmts, |it, value, shown| {
-            if shown && !matches!(value, Value::Null) && it.output.len() < MAX_OUTPUT_LINES {
-                let text = value.render(&it.cfg);
-                it.output.push(text);
+        let mut failed = None;
+        let result = self.run_statements(&stmts, |it, stmt, value| {
+            if let Err(e) = it.echo(stmt, &value) {
+                failed = failed.take().or(Some(e));
             }
         });
+        if let Some(e) = failed {
+            self.read_stack.pop();
+            return Err(e);
+        }
         self.read_stack.pop();
         result.map(|_| ())
     }

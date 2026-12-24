@@ -37,15 +37,8 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
   so it cannot be reproduced under the port's MIT license.
 - **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
   which is not documented. Only strings are hashed.
-- **String results:** `calc` shows `"abc"` for a bare string value; the port
-  shows `abc`. Changing it changes every string result over MCP.
 - **Vendoring `calc`'s library files** (`surd.cal` and the like, LGPL, beside the
   vendored tests): several upstream cases `read` them.
-- **List printing:** `calc` prints `list (3 elements, 3 nonzero):` and one line
-  per item; the port prints `[1, 2, 3]`. Changing it breaks MCP clients that
-  read the current form.
-- **"Full parity" wording** in `README.md` and `CLAUDE.md` holds for builtin names,
-  not behaviour. Reword or keep.
 
 ## Behaviour changes since `v0.8.0`
 
@@ -69,6 +62,9 @@ For the release notes:
   `rsearch(list, x, c)` and `size()` of non-lists follow `calc`.
 - `cmp` of complex numbers returns a complex sign, and of unordered values null.
 - `print` keeps the space for a null value.
+- A string result is quoted, and lists, matrices and associations print as
+  `calc`'s listing, over MCP too. `printf`, `println` and `puts` return null and
+  their text is part of the result instead of going to standard output.
 - `mat`, `obj`, `static`, `read`: `mat`, `obj` and `read` followed by a name are
   now statements.
 

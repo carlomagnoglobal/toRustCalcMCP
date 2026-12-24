@@ -103,18 +103,8 @@ impl Value {
             Value::Object(o) => matrix::object_text(o, cfg),
             Value::Null => String::new(),
             Value::Function(_, _) => String::new(), // Functions don't render
-            Value::List(items) => {
-                let rendered: Vec<String> = items.iter().map(|v| v.render(cfg)).collect();
-                format!("[{}]", rendered.join(", "))
-            }
-            Value::Hash(map) => {
-                let mut items = vec![];
-                for (k, v) in map.iter() {
-                    items.push(format!("{}:{}", k, v.render(cfg)));
-                }
-                items.sort();
-                format!("{{{}}}", items.join(", "))
-            }
+            Value::List(items) => matrix::list_text(items, cfg),
+            Value::Hash(map) => matrix::assoc_text(map, cfg),
         }
     }
 }

@@ -3114,7 +3114,7 @@ fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     // 1 and 2 are standard output and standard error.
     match fd {
-        1 => print!("{output}"),
+        1 => it.emit(&output),
         2 => eprint!("{output}"),
         _ => write_file("fprintf", it, fd, output.as_bytes())?,
     }
@@ -6409,33 +6409,23 @@ fn f_dump(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Print with newline
 fn f_println(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let mut output = Vec::new();
-    for arg in a {
-        match arg {
-            Value::Str(s) => output.push(s.clone()),
-            Value::Number(n) => output.push(number::to_decimal_string(n, it.cfg.display)),
-            Value::Null => {}
-            _ => output.push(format!("{:?}", arg)),
-        }
+    for arg in a.iter().filter(|v| !matches!(v, Value::Null)) {
+        output.push(it.show(arg)?);
     }
-    let result = output.join(" ");
-    println!("{}", result);
-    Ok(Value::Str(result))
+    it.emit(&(output.join(" ") + "\n"));
+    Ok(Value::Null)
 }
 
 // Put string with newline
-fn f_puts(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_puts(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("puts", a, 1)?;
-    let s = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("puts: argument must be string".to_string()),
+    let Value::Str(s) = &a[0] else {
+        return Err("puts: argument must be string".to_string());
     };
-    println!("{}", s);
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        s.len() as i64
-    ))))
+    it.emit(&format!("{s}\n"));
+    Ok(Value::Null)
 }
 
-// Read line from stdin
 fn f_getline(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("getline", a, 0)?;
     let mut line = String::new();
@@ -6614,13 +6604,9 @@ fn format_args_of(name: &str, it: &Interp, a: &[Value]) -> Result<String, String
 }
 
 fn f_printf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    use std::io::Write;
     let output = format_args_of("printf", it, a)?;
-    print!("{output}");
-    std::io::stdout().flush().ok();
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        output.len() as i64
-    ))))
+    it.emit(&output);
+    Ok(Value::Null)
 }
 
 fn f_sprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
