@@ -4014,12 +4014,11 @@ fn test_print_inside_function_is_kept() {
 
 #[test]
 fn test_runaway_recursion_is_an_error() {
-    // Same order of stack as a main thread; test threads get only 2 MB.
-    let worker = std::thread::Builder::new().stack_size(16 << 20).spawn(|| {
+    // Test threads get only 2 MB; run on the stack the binaries use.
+    torustcalcmcp::with_deep_stack(|| {
         let err = Interp::new().eval_str("define r(n) = r(n + 1); r(1)");
         assert_eq!(err.unwrap_err(), "recursion too deep");
     });
-    worker.unwrap().join().unwrap();
 }
 
 #[test]
@@ -4620,4 +4619,20 @@ fn test_static_and_param() {
     );
     // A file static hides the global until `global` names it again.
     assert_eq!(render("global s = 1; static s = 3; s; global s; s"), "3\n1");
+}
+
+#[test]
+fn test_xor_references_and_member_matrices() {
+    // `~` is exclusive or between values and complement in front of one.
+    assert_eq!(render("6 ~ 3; ~5; 6 ~ 3 & 2"), "5\n-6\n0");
+    // Only a backtick argument sees the function's changes.
+    assert_eq!(
+        render("define f(a) { a += 1; return 0; } x = 5; f(x); x; f(`x); x"),
+        "0\n5\n0\n6"
+    );
+    assert_eq!(
+        render("obj p {v}; obj p x; mat x.v[2]; x.v[1] = 7; x.v[1]"),
+        "7"
+    );
+    assert_eq!(render("print \"a\" \"b\"; print 1,:\"c\""), "ab\n1 c");
 }

@@ -435,13 +435,49 @@ impl Interp {
         }
     }
 
-    /// Run a function body in a new scope. As in calc, parameters without an
-    /// argument are null, and further arguments are left to `param`.
+    /// Call a function, copying back the parameters passed as `` `name ``.
+    fn apply_with_references(
+        &mut self,
+        params: &[String],
+        body: &Rc<Expr>,
+        given: &[Expr],
+        args: &[Value],
+    ) -> Result<Value, String> {
+        let mut references = Vec::new();
+        for (param, arg) in params.iter().zip(given) {
+            if let Expr::Ref(target) = arg {
+                let Expr::Var(name) = &**target else {
+                    return Err("` needs a variable".to_string());
+                };
+                references.push((param.as_str(), name.clone(), None));
+            }
+        }
+        let result = self.apply_keeping(params, body, args, &mut references)?;
+        for (_, name, value) in references {
+            if let Some(value) = value {
+                self.set_var(name, value);
+            }
+        }
+        Ok(result)
+    }
+
     fn apply(
         &mut self,
         params: &[String],
         body: &Rc<Expr>,
         args: &[Value],
+    ) -> Result<Value, String> {
+        self.apply_keeping(params, body, args, &mut [])
+    }
+
+    /// Run a function body in a new scope. As in calc, parameters without an
+    /// argument are null, and further arguments are left to `param`.
+    fn apply_keeping(
+        &mut self,
+        params: &[String],
+        body: &Rc<Expr>,
+        args: &[Value],
+        references: &mut [(&str, String, Option<Value>)],
     ) -> Result<Value, String> {
         if self.scope_stack.len() >= MAX_CALL_DEPTH {
             return Err("recursion too deep".to_string());
@@ -458,7 +494,11 @@ impl Interp {
         let catching = std::mem::take(&mut self.catching);
         let result = self.eval(body);
         self.catching = catching;
-        self.scope_stack.pop();
+        if let Some(mut locals) = self.scope_stack.pop() {
+            for (param, _, value) in references {
+                *value = locals.remove(*param);
+            }
+        }
         self.frames.pop();
         match self.flow.take() {
             Some(Flow::Return(v)) => result.map(|_| v),
@@ -941,7 +981,7 @@ impl Interp {
                 };
                 // Check if it's a user-defined function first
                 if let Some(Value::Function(params, body)) = self.get_var(name) {
-                    return self.apply(&params, &body, &argv);
+                    return self.apply_with_references(&params, &body, args, &argv);
                 }
                 // Otherwise look for builtin
                 let Some(f) = self.builtins.get(name).copied() else {
@@ -1044,6 +1084,7 @@ impl Interp {
                 self.undefine_functions(names);
                 Ok(Value::Null)
             }
+            Expr::Ref(target) => self.eval(target),
             Expr::Statics(names) => {
                 if let Some(frame) = self.frames.last_mut() {
                     frame.statics.extend(names.iter().cloned());
@@ -1166,6 +1207,10 @@ impl Interp {
     pub fn unary_value(&mut self, op: UnOp, v: Value) -> Result<Value, String> {
         Ok(match (op, v) {
             (UnOp::Neg | UnOp::Pos, v @ Value::Error(_)) => v,
+            (UnOp::BitNot, Value::Number(n)) if n.is_integer() => {
+                Value::Number(Num::from_integer(-n.to_integer() - 1))
+            }
+            (UnOp::BitNot, _) => return Err("~ needs an integer".to_string()),
             (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
             (UnOp::Neg, Value::Number(n)) => Value::Number(-n),
             (UnOp::Neg, Value::Complex(r, i)) => Value::Complex(-r, -i),
@@ -1264,7 +1309,10 @@ impl Interp {
             return matrix::matrix_binary(self, op, lv, rv);
         }
 
-        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr) {
+        if matches!(
+            op,
+            BinOp::BitAnd | BinOp::BitXor | BinOp::BitOr | BinOp::Shl | BinOp::Shr
+        ) {
             return bit_op(op, &lv, &rv);
         }
 
@@ -1319,7 +1367,13 @@ impl Interp {
                 Value::Complex(real, imag)
             }
             BinOp::Pow => return self.power_of((lr, li), (rr, ri)),
-            BinOp::And | BinOp::Or | BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => {
+            BinOp::And
+            | BinOp::Or
+            | BinOp::BitAnd
+            | BinOp::BitXor
+            | BinOp::BitOr
+            | BinOp::Shl
+            | BinOp::Shr => {
                 unreachable!("handled above")
             }
             BinOp::IntDiv | BinOp::Mod => {
@@ -1451,6 +1505,7 @@ fn bit_op(op: BinOp, l: &Value, r: &Value) -> Result<Value, String> {
     let result = match op {
         BinOp::BitAnd => a & b,
         BinOp::BitOr => a | b,
+        BinOp::BitXor => a ^ b,
         _ => {
             let count = b.to_i64().ok_or("shift count out of range")?;
             let left = if op == BinOp::Shl {

@@ -244,6 +244,7 @@ pub fn object_binary(it: &mut Interp, op: BinOp, l: Value, r: Value) -> Result<V
         BinOp::IntDiv => "quo",
         BinOp::Mod => "mod",
         BinOp::BitAnd => "and",
+        BinOp::BitXor => "xor",
         BinOp::BitOr => "or",
         BinOp::Shl | BinOp::Shr => "shift",
         BinOp::Eq | BinOp::Ne => {
@@ -426,6 +427,7 @@ pub fn matrix_binary(it: &mut Interp, op: BinOp, l: Value, r: Value) -> Result<V
             | BinOp::Shl
             | BinOp::Shr
             | BinOp::BitAnd
+            | BinOp::BitXor
             | BinOp::BitOr,
             Value::Matrix(a),
             r,

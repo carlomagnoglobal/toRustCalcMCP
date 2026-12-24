@@ -103,7 +103,8 @@ complex exponent gives the principal value to within epsilon.
 - User-defined functions: `define f(x) = x^2; f(5)` → `25`.
 - Control flow: `if`/`else`, `while`, `for` loops, blocks with `{}`.
 - Also `do`/`while`, `switch`, `quit "message"`, default parameter values,
-  `/* */` comments and backslash line continuation.
+  `/* */` comments, backslash line continuation, `~` (xor and complement),
+  `` `x `` to pass a variable by reference, and `mat p.v[3]`.
 - Error values as in `calc`: `x = 1/0` stores `Error E_DIVBYZERO`, which
   `iserror`, `errsym`, `==` and the operators understand. A failure that is not
   stored or compared is still reported as an error.
@@ -184,7 +185,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,429
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,561
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 
