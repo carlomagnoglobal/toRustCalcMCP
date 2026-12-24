@@ -1372,7 +1372,7 @@ fn test_quo() {
     assert_eq!(result, "3"); // floor(17/5) = 3
 
     let result = it.eval_render("quo(-17, 5)").unwrap();
-    assert_eq!(result, "-4"); // floor(-17/5) = -4
+    assert_eq!(result, "-3"); // rounds toward zero by default, as calc
 }
 
 #[test]
@@ -4301,4 +4301,41 @@ fn test_complex_transcendentals_and_fine_pi() {
     assert!(pi.ends_with("725359408128"), "{pi}");
     // A huge angle is reduced at once, not turn by turn.
     assert_eq!(render("sin(1e30, 1e-10)"), "-0.0901169019");
+}
+
+#[test]
+fn test_number_functions_match_calc() {
+    // Expected values are calc's output.
+    for (expr, expected) in [
+        ("mod(-17,5); mod(5,0); quo(7,0); quo(-17,5)", "3\n5\n0\n-3"),
+        ("round(2.5); round(-2.5); round(-7,-1)", "2\n-2\n-10"),
+        (
+            "gcd(1/2,1/3,5/6); lcm(4,-6,3); lcm(-17,5); lcm(17,-1)",
+            "~0.16666666666666666667\n-12\n85\n17",
+        ),
+        (
+            "highbit(-1); digit(-17,5); digits(-12.5); popcnt(-7,0)",
+            "0\n9\n2\n0",
+        ),
+        (
+            "fib(-7); catalan(-1); nextprime(-7); prevprime(2)",
+            "13\n0\n11\n0",
+        ),
+        ("comb(-3,2); perm(3,-2); norm(2+3i)", "6\n0.05\n13"),
+        ("ilog(1/8,2); ilog2(-7); ilog10(0.001)", "-3\n2\n-3"),
+        (
+            "max(list(1,5,2),7); min(3,list(-1,9)); sum(list(1,2),3)",
+            "7\n-1\n6",
+        ),
+        (
+            "pmod(2,10,1000); fcnt(48,2); lfactor(35,10); lfactor(5,10)",
+            "24\n4\n5\n1",
+        ),
+        (
+            "root(-8,3); logn(8,2); log2(-1,1e-10)",
+            "1+1.73205080756887729353i\n3\n4.5323601418i",
+        ),
+    ] {
+        assert_eq!(render(expr), expected, "{expr}");
+    }
 }

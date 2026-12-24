@@ -778,6 +778,11 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ Complex arguments and complex results (`ln(-1)`, `asin(2)`) via `complex.rs`
    - ✅ `pi(eps)` to any precision; large angles reduce at once; `arg` at full precision
 
+### 17.10 Number functions matching calc — DONE
+   - ✅ `mod quo round` use calc's rounding modes; `gcd lcm` of rationals; `max min sum` of any arguments
+   - ✅ `pmod(x,n,m) fcnt(x,f) lfactor(x,count)`; `comb perm fib norm inverse ilog root logn` as calc
+   - ⬜ `factor(n)` still returns all factors (calc returns the smallest)
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

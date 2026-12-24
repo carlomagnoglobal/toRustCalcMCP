@@ -108,45 +108,27 @@ fn f_ceil(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Round to nearest integer
 fn f_round(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("round", a, 1, 2)?;
-    let x = n(a, 0)?;
-    let places = if a.len() == 2 {
-        int(a, 1)?.to_i64().ok_or("round: places out of range")?
-    } else {
-        0
+    argc_range("round", a, 1, 3)?;
+    let places = match a.len() {
+        1 => 0,
+        _ => int(a, 1)?.to_i64().ok_or("round: places out of range")?,
     };
-    if places == 0 {
-        Ok(Value::Number(x.round()))
-    } else {
-        Ok(Value::Number(number::round_decimal(x, places)))
+    if places.unsigned_abs() > 100_000 {
+        return Err("round: places out of range".to_string());
     }
+    let mode = mode_arg("round", a, 2, DEFAULT_APPR_MODE)?;
+    let scale = Num::from_integer(BigInt::from(10).pow(places.unsigned_abs() as u32));
+    let unit = if places < 0 {
+        scale
+    } else {
+        Num::one() / scale
+    };
+    appr_value(&a[0], &unit, mode)
 }
 
 // Minimum
-fn f_min(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("min", a, 1, 100)?;
-    let mut result = n(a, 0)?.clone();
-    for v in &a[1..] {
-        let x = v.as_number()?;
-        if x < &result {
-            result = x.clone();
-        }
-    }
-    Ok(Value::Number(result))
-}
 
 // Maximum
-fn f_max(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("max", a, 1, 100)?;
-    let mut result = n(a, 0)?.clone();
-    for v in &a[1..] {
-        let x = v.as_number()?;
-        if x > &result {
-            result = x.clone();
-        }
-    }
-    Ok(Value::Number(result))
-}
 
 // Average
 fn f_avg(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -161,33 +143,55 @@ fn f_avg(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // GCD
+/// gcd of rationals is gcd of numerators over lcm of denominators, and lcm
+/// the other way round.
+/// gcd of rationals is gcd of numerators over lcm of denominators. lcm is the
+/// other way round, and follows calc: later arguments carry their sign, and
+/// beside 1 or -1 the result is the size of the other value.
+fn gcd_lcm(name: &str, a: &[Value], lcm: bool) -> Result<Value, String> {
+    if a.is_empty() {
+        return Err(format!("{name}: expects at least 1 argument"));
+    }
+    let mut result = n(a, 0)?.abs();
+    for i in 1..a.len() {
+        let x = n(a, i)?;
+        result = if !lcm {
+            Num::new(result.numer().gcd(x.numer()), result.denom().lcm(x.denom()))
+        } else if result.is_zero() || x.is_zero() {
+            Num::zero()
+        } else if x.abs().is_one() {
+            result.abs()
+        } else if result.abs().is_one() {
+            x.abs()
+        } else {
+            let gcd = Num::new(result.numer().gcd(x.numer()), result.denom().lcm(x.denom()));
+            result * x / gcd
+        };
+    }
+    Ok(Value::Number(result))
+}
+
 fn f_gcd(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("gcd", a, 2)?;
-    let x = int(a, 0)?;
-    let y = int(a, 1)?;
-    Ok(Value::Number(Num::from_integer(number::gcd_int(&x, &y))))
+    gcd_lcm("gcd", a, false)
 }
 
 // LCM
 fn f_lcm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("lcm", a, 2)?;
-    let x = int(a, 0)?;
-    let y = int(a, 1)?;
-    let g = number::gcd_int(&x, &y);
-    let lcm = (&x / &g) * &y;
-    Ok(Value::Number(Num::from_integer(lcm)))
+    gcd_lcm("lcm", a, true)
 }
 
 // Modulo
 fn f_mod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("mod", a, 2)?;
+    argc_range("mod", a, 2, 3)?;
     let x = n(a, 0)?;
     let y = n(a, 1)?;
-    if y.is_zero() {
-        return Err("modulus by zero".to_string());
-    }
-    let q = number::trunc(&(x / y));
-    Ok(Value::Number(x - y * q))
+    // calc: x - appr(x, y, rnd), so by default the result has the sign of y.
+    let mode = mode_arg("mod", a, 2, 0)?;
+    Ok(Value::Number(if y.is_zero() {
+        x.clone()
+    } else {
+        x - number::appr(x, y, mode)
+    }))
 }
 
 // Square root
@@ -205,12 +209,23 @@ fn f_sqrt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Nth root
 fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("root", a, 2)?;
+    argc_range("root", a, 2, 3)?;
     let x = n(a, 0)?;
-    let n_val = int(a, 1)?;
-    let n_i64 = n_val.to_i64().ok_or("root: n out of range")?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::root(x, n_i64, &eps)?))
+    let degree = int(a, 1)?.to_i64().ok_or("root: n out of range")?;
+    let eps = match a.len() {
+        3 => n(a, 2)?.abs(),
+        _ => it.epsilon(),
+    };
+    if !x.is_negative() || degree < 2 {
+        return Ok(Value::Number(number::root(x, degree, &eps)?));
+    }
+    // The principal root, at an angle of pi/n.
+    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let size = number::root(&-x, degree, &fine)?;
+    let angle = number::pi_to(&fine) / Num::from_integer(BigInt::from(degree));
+    let re = number::round_to_epsilon(&(&size * number::cos(&angle, &fine)?), &eps);
+    let im = number::round_to_epsilon(&(&size * number::sin(&angle, &fine)?), &eps);
+    Ok(Value::Complex(re, im))
 }
 
 // Cube root
@@ -275,59 +290,75 @@ fn f_fact(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Combinations: C(n, k) = n! / (k! * (n-k)!)
+/// The number of factors in `comb` and `perm`, bounded to keep it quick.
+fn factor_count(name: &str, k: &BigInt) -> Result<u32, String> {
+    k.magnitude()
+        .to_u32()
+        .filter(|&k| k <= 100_000)
+        .ok_or_else(|| format!("{name}: argument too large"))
+}
+
+/// x (x-1) (x-2) ... with `count` factors.
+fn falling(x: &Num, count: u32) -> Num {
+    (0..count).fold(Num::one(), |product, i| {
+        product * (x - Num::from_integer(BigInt::from(i)))
+    })
+}
+
 fn f_comb(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("comb", a, 2)?;
-    let n = int(a, 0)?;
+    let x = n(a, 0)?;
     let k = int(a, 1)?;
-    if n.is_negative() || k.is_negative() || k > n {
-        return Err("invalid arguments to comb".to_string());
+    // Zero for negative k, and for k beyond a non-negative integer x.
+    if k.is_negative() || (x.is_integer() && !x.is_negative() && *x.numer() < k) {
+        return Ok(integer(BigInt::from(0)));
     }
-    let n_u32 = n.to_u32().ok_or("n too large")?;
-    let k_u32 = k.to_u32().ok_or("k too large")?;
-    if k_u32 > n_u32 {
-        return Ok(Value::Number(Num::from_integer(BigInt::from(0))));
-    }
-    let mut num = BigInt::from(1);
-    let mut denom = BigInt::from(1);
-    for i in 0..k_u32 {
-        num *= n_u32 - i;
-        denom *= i + 1;
-    }
-    Ok(Value::Number(Num::new(num, denom)))
+    let count = factor_count("comb", &k)?;
+    let factorial = (1..=count).fold(BigInt::from(1), |product, i| product * i);
+    Ok(Value::Number(
+        falling(x, count) / Num::from_integer(factorial),
+    ))
 }
 
 // Permutations: P(n, k) = n! / (n-k)!
 fn f_perm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("perm", a, 2)?;
-    let n = int(a, 0)?;
+    let x = n(a, 0)?;
     let k = int(a, 1)?;
-    if n.is_negative() || k.is_negative() || k > n {
-        return Err("invalid arguments to perm".to_string());
+    let count = factor_count("perm", &k)?;
+    if !k.is_negative() {
+        return Ok(Value::Number(falling(x, count)));
     }
-    let n_u32 = n.to_u32().ok_or("n too large")?;
-    let k_u32 = k.to_u32().ok_or("k too large")?;
-    let mut result = BigInt::from(1);
-    for i in 0..k_u32 {
-        result *= n_u32 - i;
+    // perm(x, -k) = 1 / ((x+1) (x+2) ... (x+k))
+    let top = x + Num::from_integer(BigInt::from(count));
+    let product = falling(&top, count);
+    if product.is_zero() {
+        return Err("perm: division by zero".to_string());
     }
-    Ok(Value::Number(Num::from_integer(result)))
+    Ok(Value::Number(Num::one() / product))
 }
 
 // Fibonacci
 fn f_fib(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fib", a, 1)?;
     let n = int(a, 0)?;
-    if n.is_negative() {
-        return Err("fibonacci of negative number".to_string());
-    }
-    let n_u32 = n.to_u32().ok_or("fib argument too large")?;
+    let index = n
+        .magnitude()
+        .to_u32()
+        .filter(|&i| i <= 1_000_000)
+        .ok_or("fib argument too large")?;
     let (mut a, mut b) = (BigInt::from(0), BigInt::from(1));
-    for _ in 0..n_u32 {
+    for _ in 0..index {
         let tmp = a.clone() + &b;
         a = b;
         b = tmp;
     }
-    Ok(Value::Number(Num::from_integer(a)))
+    // fib(-n) = (-1)^(n+1) fib(n)
+    Ok(integer(if n.is_negative() && index % 2 == 0 {
+        -a
+    } else {
+        a
+    }))
 }
 
 // Is prime
@@ -350,10 +381,8 @@ fn f_isprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Next prime
 fn f_nextprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("nextprime", a, 1)?;
-    let n = int(a, 0)?;
-    if n.is_negative() {
-        return Err("nextprime of negative number".to_string());
-    }
+    // As in calc, the sign is ignored.
+    let n = int(a, 0)?.abs();
     if let Some(mut n_u64) = n.to_u64() {
         n_u64 += 1;
         while !is_prime(n_u64) {
@@ -371,8 +400,16 @@ fn f_nextprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Previous prime
 fn f_prevprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("prevprime", a, 1)?;
-    let n = int(a, 0)?.to_i64().ok_or("prevprime: number too large")?;
-    Ok(Value::Number(Num::from_integer(number::prevprime(n)?)))
+    let n = int(a, 0)?
+        .abs()
+        .to_i64()
+        .ok_or("prevprime: number too large")?;
+    // There is no prime below 2, which calc reports as 0.
+    Ok(integer(if n <= 2 {
+        BigInt::from(0)
+    } else {
+        number::prevprime(n)?
+    }))
 }
 
 // Next candidate prime: nextcand(n [, count [, skip [, residue [, modulus]]]])
@@ -479,9 +516,31 @@ fn f_factor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Largest prime factor
 fn f_lfactor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("lfactor", a, 1)?;
-    let n = int(a, 0)?.to_i64().ok_or("lfactor: number too large")?;
-    Ok(Value::Number(Num::from_integer(number::lfactor(n)?)))
+    argc_range("lfactor", a, 1, 2)?;
+    // With one argument, an extension: the largest prime factor.
+    if a.len() == 1 {
+        let n = int(a, 0)?.to_i64().ok_or("lfactor: number too large")?;
+        return Ok(Value::Number(Num::from_integer(number::lfactor(n)?)));
+    }
+    // calc's lfactor(x, count): the smallest prime factor below |x| among the
+    // first count primes, or 1.
+    let x = int(a, 0)?.abs();
+    let count = int(a, 1)?
+        .to_u64()
+        .filter(|&c| c <= 1_000_000)
+        .ok_or("lfactor: count out of range")?;
+    let mut prime = 2u64;
+    let mut seen = 0;
+    while seen < count && BigInt::from(prime) < x {
+        if is_prime(prime) {
+            if (&x % prime).is_zero() {
+                return Ok(integer(BigInt::from(prime)));
+            }
+            seen += 1;
+        }
+        prime += 1;
+    }
+    Ok(integer(BigInt::from(1)))
 }
 
 // Probabilistic primality test
@@ -605,55 +664,79 @@ fn f_log(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Log base 2
+/// ln(x) / ln(base), complex when either logarithm is, rounded to eps.
+fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Value, String> {
+    let eps = it.epsilon();
+    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let ln = |value: &Value| -> Result<(Num, Num), String> {
+        let (re, im) = match value {
+            Value::Number(x) => (x.clone(), Num::zero()),
+            Value::Complex(re, im) => (re.clone(), im.clone()),
+            _ => return Err(format!("{name}: expects a number")),
+        };
+        if re.is_zero() && im.is_zero() {
+            return Err(format!("{name} of zero"));
+        }
+        crate::complex::apply("ln", &re, &im, &fine)
+            .ok_or_else(|| format!("{name}: no logarithm"))?
+    };
+    let (a, b) = ln(x)?;
+    let (c, d) = ln(base)?;
+    let size = &c * &c + &d * &d;
+    if size.is_zero() {
+        return Err(format!("{name}: base must not be 1"));
+    }
+    let re = number::round_to_epsilon(&((&a * &c + &b * &d) / &size), &eps);
+    let im = number::round_to_epsilon(&((&b * &c - &a * &d) / &size), &eps);
+    Ok(if im.is_zero() {
+        Value::Number(re)
+    } else {
+        Value::Complex(re, im)
+    })
+}
+
 fn f_log2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("log2", a, 1)?;
-    let x = n(a, 0)?;
-    if x.is_negative() || x.is_zero() {
-        return Err("log2 of non-positive number".to_string());
-    }
-    let eps = it.epsilon();
-    Ok(Value::Number(number::logn(
-        x,
-        &Num::from_integer(BigInt::from(2)),
-        &eps,
-    )?))
+    let two = integer(BigInt::from(2));
+    log_ratio(it, "log2", &a[0], &two)
 }
 
 // Log base n
 fn f_logn(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("logn", a, 2)?;
-    let x = n(a, 0)?;
-    let n = n(a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::logn(x, n, &eps)?))
+    log_ratio(it, "logn", &a[0], &a[1])
 }
 
 // Integer log base 10
 fn f_ilog10(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog10", a, 1)?;
-    Ok(Value::Number(number::ilog10(n(a, 0)?)?))
+    Ok(Value::Number(number::ilog_int(
+        n(a, 0)?,
+        &BigInt::from(10),
+    )?))
 }
 
 // Integer log base 2
 fn f_ilog2(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog2", a, 1)?;
-    Ok(Value::Number(number::ilog2(n(a, 0)?)?))
+    Ok(Value::Number(number::ilog_int(n(a, 0)?, &BigInt::from(2))?))
 }
 
 // Integer log base e
 fn f_ilog(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("ilog", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::ilog(n(a, 0)?, &eps)?))
+    argc_range("ilog", a, 1, 2)?;
+    // One argument, an extension to calc, means base e.
+    if a.len() == 1 {
+        let eps = it.epsilon();
+        return Ok(Value::Number(number::ilog(n(a, 0)?, &eps)?));
+    }
+    f_ilogn(it, a)
 }
 
 // Integer log base n
-fn f_ilogn(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("ilogn", a, 2)?;
-    let x = n(a, 0)?;
-    let n = n(a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::ilogn(x, n, &eps)?))
+fn f_ilogn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("ilog", a, 2)?;
+    Ok(Value::Number(number::ilog_int(n(a, 0)?, &int(a, 1)?)?))
 }
 
 // Sine
@@ -1537,11 +1620,20 @@ fn f_strrev(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Phase 5.2: Advanced Modular Arithmetic Functions
 
 fn f_pmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("pmod", a, 2)?;
-    let x = n(a, 0)?;
-    let y = n(a, 1)?;
-    let result = number::pmod(x, y)?;
-    Ok(Value::Number(result))
+    argc_range("pmod", a, 2, 3)?;
+    // With two arguments, an extension to calc: x modulo y in [0, |y|).
+    if a.len() == 2 {
+        return Ok(Value::Number(number::pmod(n(a, 0)?, n(a, 1)?)?));
+    }
+    // calc's pmod(x, n, m): x^n mod m.
+    let (x, power, m) = (int(a, 0)?, int(a, 1)?, int(a, 2)?);
+    if power.is_negative() {
+        return Err("pmod: negative power".to_string());
+    }
+    if m.is_zero() {
+        return Err("pmod: modulus by zero".to_string());
+    }
+    Ok(integer(x.modpow(&power, &m)))
 }
 
 fn f_quomod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -1556,11 +1648,16 @@ fn f_quomod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_quo(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("quo", a, 2)?;
+    argc_range("quo", a, 2, 3)?;
     let x = n(a, 0)?;
     let y = n(a, 1)?;
-    let result = number::quo(x, y)?;
-    Ok(Value::Number(result))
+    // By default the quotient is rounded toward zero; x / 0 gives 0, as calc.
+    let mode = mode_arg("quo", a, 2, 2)?;
+    Ok(Value::Number(if y.is_zero() {
+        Num::zero()
+    } else {
+        number::appr(&(x / y), &Num::one(), mode)
+    }))
 }
 
 fn f_rem(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -1583,6 +1680,19 @@ fn f_hnrmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 /// calc's default rounding mode: nearest, ties to an even multiple.
 const DEFAULT_APPR_MODE: u8 = 24;
+
+/// The optional rounding mode at position `i`; only its five low bits matter.
+fn mode_arg(name: &str, a: &[Value], i: usize, default: u8) -> Result<u8, String> {
+    if a.len() <= i {
+        return Ok(default);
+    }
+    let mode = int(a, i)?.mod_floor(&BigInt::from(32));
+    u8::try_from(mode).map_err(|_| format!("{name}: bad mode"))
+}
+
+fn integer(value: BigInt) -> Value {
+    Value::Number(Num::from_integer(value))
+}
 
 fn f_appr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("appr", a, 1, 3)?;
@@ -1814,7 +1924,13 @@ fn f_inverse(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 .collect();
             Ok(Value::List(result))
         }
-        _ => Err("inverse: argument must be a list (matrix)".to_string()),
+        Value::Number(x) if !x.is_zero() => Ok(Value::Number(Num::one() / x)),
+        Value::Complex(re, im) => {
+            let size = re * re + im * im;
+            Ok(Value::Complex(re / &size, -im / size))
+        }
+        Value::Number(_) => Err("inverse: division by zero".to_string()),
+        _ => Err("inverse: expects a number or a matrix".to_string()),
     }
 }
 
@@ -3761,7 +3877,11 @@ fn f_rcdiv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_catalan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("catalan", a, 1)?;
     let n = int(a, 0)?.to_i64().ok_or("catalan: index out of range")?;
-    let result = number::catalan_num(n)?;
+    let result = if n < 0 {
+        BigInt::from(0)
+    } else {
+        number::catalan_num(n)?
+    };
     Ok(Value::Number(Num::from_integer(result)))
 }
 
@@ -3919,7 +4039,7 @@ fn f_char(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // digit(x, n [, base]): coefficient of base^n in |x| (n may be negative)
 fn f_digit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("digit", a, 2, 3)?;
-    let x = n(a, 0)?.abs();
+    let x = n(a, 0)?.clone();
     let pos = int(a, 1)?.to_i64().ok_or("digit: position out of range")?;
     let base = if a.len() == 3 {
         int(a, 2)?
@@ -3942,7 +4062,7 @@ fn f_digit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         }
     }
     let floored = number::floor(&shifted);
-    let digit = floored.numer() % &base;
+    let digit = floored.numer().mod_floor(&base);
     Ok(Value::Number(Num::from_integer(digit)))
 }
 
@@ -4618,7 +4738,8 @@ fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         it.epsilon()
     };
     if y.is_integer() {
-        return Ok(Value::Number(number::pow_int(x, &y.to_integer())?));
+        let exact = number::pow_int(x, &y.to_integer())?;
+        return Ok(Value::Number(number::round_to_epsilon(&exact, &eps)));
     }
     if x.is_zero() {
         return Ok(Value::Number(Num::zero()));
@@ -4832,17 +4953,10 @@ fn f_bit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Position of highest set bit (most significant bit)
 fn f_highbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("highbit", a, 1)?;
-    let mut x = int(a, 0)?;
-    if x.is_zero() {
-        return Ok(Value::Number(Num::from_integer(BigInt::from(-1))));
-    }
-    if x.is_negative() {
-        x = -x - BigInt::from(1);
-    }
-    let bits = x.bits();
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        bits as i64 - 1,
-    ))))
+    let x = int(a, 0)?;
+    // The sign is ignored; zero has no bits.
+    let bits = x.magnitude().bits() as i64;
+    Ok(integer(BigInt::from(bits - 1)))
 }
 
 // Position of lowest set bit (least significant bit)
@@ -4864,45 +4978,51 @@ fn f_lowbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Count of set bits (population count / Hamming weight)
 fn f_fcnt(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fcnt", a, 1)?;
-    let x = int(a, 0)?;
+    argc_range("fcnt", a, 1, 2)?;
+    let mut x = int(a, 0)?;
+    // calc's fcnt(x, f): how many times f divides x.
+    if a.len() == 2 {
+        let factor = int(a, 1)?.abs();
+        let mut count = 0u64;
+        if !x.is_zero() && factor > BigInt::from(1) {
+            while (&x % &factor).is_zero() {
+                x /= &factor;
+                count += 1;
+            }
+        }
+        return Ok(integer(BigInt::from(count)));
+    }
+    // With one argument, an extension: the number of set bits.
     if x.is_negative() {
         return Err("fcnt: undefined for negative numbers".to_string());
     }
-    let mut count = 0u32;
-    let mut val = x;
-    while val.is_positive() {
-        if (&val & BigInt::from(1)).is_positive() {
-            count += 1;
-        }
-        val >>= 1;
-    }
-    Ok(Value::Number(Num::from_integer(BigInt::from(count))))
+    let ones: u64 = x
+        .magnitude()
+        .iter_u64_digits()
+        .map(|d| u64::from(d.count_ones()))
+        .sum();
+    Ok(integer(BigInt::from(ones)))
 }
 
 // Number of digits in given base
 fn f_digits(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("digits", a, 1, 2)?;
-    let x = int(a, 0)?;
-    let base = if a.len() == 2 {
-        int(a, 1)?.to_u32().ok_or("base too large")?
-    } else {
-        10
+    // Count the digits of the integer part, ignoring the sign.
+    let x = n(a, 0)?.to_integer().abs();
+    let base = match a.len() {
+        2 => int(a, 1)?,
+        _ => BigInt::from(10),
     };
-    if !(2..=36).contains(&base) {
-        return Err("base must be between 2 and 36".to_string());
+    if base < BigInt::from(2) {
+        return Err("digits: base must be at least 2".to_string());
     }
-    if x.is_zero() {
-        return Ok(Value::Number(Num::from_integer(BigInt::from(1))));
-    }
-    let mut count = 0u32;
-    let mut val = x.abs();
-    let base_bi = BigInt::from(base);
-    while val.is_positive() {
-        val /= &base_bi;
+    let mut count = 1u64;
+    let mut rest = x / &base;
+    while !rest.is_zero() {
+        rest /= &base;
         count += 1;
     }
-    Ok(Value::Number(Num::from_integer(BigInt::from(count))))
+    Ok(integer(BigInt::from(count)))
 }
 
 // Create a list from arguments
@@ -5352,65 +5472,42 @@ fn f_unique(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Find minimum value in list
 fn f_min_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("min", a, 1)?;
-    let items = match &a[0] {
-        Value::List(items) => items.clone(),
-        _ => return Err("min: argument must be list".to_string()),
-    };
-
-    if items.is_empty() {
-        return Ok(Value::Null);
-    }
-
-    let mut min_val = items[0].clone();
-    for item in &items[1..] {
-        if let (Value::Number(n1), Value::Number(n2)) = (&min_val, item) {
-            if n2 < n1 {
-                min_val = item.clone();
-            }
-        }
-    }
-    Ok(min_val)
+    let mut all = Vec::new();
+    numbers("min", a, &mut all)?;
+    Ok(all
+        .into_iter()
+        .min()
+        .map_or(Value::Null, |x| Value::Number(x.clone())))
 }
 
 // Find maximum value in list
-fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("max", a, 1)?;
-    let items = match &a[0] {
-        Value::List(items) => items.clone(),
-        _ => return Err("max: argument must be list".to_string()),
-    };
-
-    if items.is_empty() {
-        return Ok(Value::Null);
-    }
-
-    let mut max_val = items[0].clone();
-    for item in &items[1..] {
-        if let (Value::Number(n1), Value::Number(n2)) = (&max_val, item) {
-            if n2 > n1 {
-                max_val = item.clone();
-            }
+/// The numbers among the arguments, looking inside lists, as calc.
+fn numbers<'a>(name: &str, a: &'a [Value], out: &mut Vec<&'a Num>) -> Result<(), String> {
+    for value in a {
+        match value {
+            Value::Number(x) => out.push(x),
+            Value::List(items) => numbers(name, items, out)?,
+            Value::Null => {}
+            _ => return Err(format!("{name}: expects numbers")),
         }
     }
-    Ok(max_val)
+    Ok(())
+}
+
+fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let mut all = Vec::new();
+    numbers("max", a, &mut all)?;
+    Ok(all
+        .into_iter()
+        .max()
+        .map_or(Value::Null, |x| Value::Number(x.clone())))
 }
 
 // Sum all numeric elements in list
 fn f_sum_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("sum", a, 1)?;
-    let items = match &a[0] {
-        Value::List(items) => items.clone(),
-        _ => return Err("sum: argument must be list".to_string()),
-    };
-
-    let mut total = Num::zero();
-    for item in items {
-        if let Value::Number(n) = item {
-            total = &total + &n;
-        }
-    }
-    Ok(Value::Number(total))
+    let mut all = Vec::new();
+    numbers("sum", a, &mut all)?;
+    Ok(Value::Number(all.into_iter().sum()))
 }
 
 // Multiply all numeric elements in list
@@ -6438,19 +6535,18 @@ fn f_igray(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Population count (number of set bits)
 fn f_popcount(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("popcount", a, 1)?;
-    let n = int(a, 0)?;
-
-    let mut count = 0;
-    let mut val = n;
-    while val > BigInt::from(0) {
-        if &val & &BigInt::from(1) == BigInt::from(1) {
-            count += 1;
-        }
-        val = &val >> 1;
-    }
-
-    Ok(Value::Number(Num::from_integer(BigInt::from(count))))
+    argc_range("popcnt", a, 1, 2)?;
+    let x = int(a, 0)?.abs();
+    let ones: u64 = x
+        .magnitude()
+        .iter_u64_digits()
+        .map(|d| u64::from(d.count_ones()))
+        .sum();
+    let count = match a.len() {
+        2 if int(a, 1)?.is_zero() => x.magnitude().bits() - ones,
+        _ => ones,
+    };
+    Ok(integer(BigInt::from(count)))
 }
 
 // Root mean square
@@ -6823,7 +6919,10 @@ fn f_norm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("norm", a, 1)?;
     let v = match &a[0] {
         Value::List(items) => items.clone(),
-        _ => return Err("norm: argument must be vector (list)".to_string()),
+        // For a number, calc's norm is the squared size.
+        Value::Number(x) => return Ok(Value::Number(x * x)),
+        Value::Complex(re, im) => return Ok(Value::Number(re * re + im * im)),
+        _ => return Err("norm: expects a number or a vector".to_string()),
     };
 
     let mut sum = Num::zero();
@@ -7221,14 +7320,14 @@ fn f_log1p(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn arity_before_eps(name: &str) -> Option<usize> {
     Some(match name {
         "pi" => 0,
-        "atan2" | "hypot" => 2,
+        "atan2" | "hypot" | "logn" => 2,
         "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "asin" | "acos" | "atan" | "acot"
         | "asec" | "acsc" | "sinh" | "cosh" | "tanh" | "coth" | "sech" | "csch" | "asinh"
         | "acosh" | "atanh" | "acoth" | "asech" | "acsch" | "cas" | "cis" | "exp" | "ln"
-        | "log" | "gd" | "agd" | "versin" | "coversin" | "vercos" | "covercos" | "haversin"
-        | "hacoversin" | "havercos" | "hacovercos" | "exsec" | "excsc" | "chord" | "crd"
-        | "aversin" | "acoversin" | "avercos" | "acovercos" | "ahaversin" | "ahacoversin"
-        | "ahavercos" | "ahacovercos" | "aexsec" | "aexcsc" | "acrd" => 1,
+        | "log" | "log2" | "gd" | "agd" | "versin" | "coversin" | "vercos" | "covercos"
+        | "haversin" | "hacoversin" | "havercos" | "hacovercos" | "exsec" | "excsc" | "chord"
+        | "crd" | "aversin" | "acoversin" | "avercos" | "acovercos" | "ahaversin"
+        | "ahacoversin" | "ahavercos" | "ahacovercos" | "aexsec" | "aexcsc" | "acrd" => 1,
         _ => return None,
     })
 }
@@ -7303,9 +7402,6 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("frac".to_string(), f_frac as BuiltinFn);
     builtins.insert("floor".to_string(), f_floor as BuiltinFn);
     builtins.insert("ceil".to_string(), f_ceil as BuiltinFn);
-    builtins.insert("round".to_string(), f_round as BuiltinFn);
-    builtins.insert("min".to_string(), f_min as BuiltinFn);
-    builtins.insert("max".to_string(), f_max as BuiltinFn);
     builtins.insert("avg".to_string(), f_avg as BuiltinFn);
     builtins.insert("gcd".to_string(), f_gcd as BuiltinFn);
     builtins.insert("lcm".to_string(), f_lcm as BuiltinFn);
@@ -8240,7 +8336,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "truncate x to given number of binary places",
         ),
         ("factor", "factor(n)", "prime factorization (returns list)"),
-        ("lfactor", "lfactor(n)", "largest prime factor"),
+        (
+            "lfactor",
+            "lfactor(x[,count])",
+            "small factor among count primes, or largest",
+        ),
         ("ptest", "ptest(n,k)", "probabilistic primality test"),
         ("euler", "euler(n)", "Euler number E_n"),
         ("bernoulli", "bernoulli(n)", "Bernoulli number B_n"),
@@ -8257,11 +8357,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("exp", "exp(x [,eps])", "e^x"),
         ("ln", "ln(x [,eps])", "natural logarithm"),
         ("log", "log(x [,eps])", "base-10 logarithm"),
-        ("log2", "log2(x)", "base-2 logarithm"),
-        ("logn", "logn(x,n)", "logarithm base n"),
+        ("log2", "log2(x [,eps])", "base-2 logarithm"),
+        ("logn", "logn(x,n [,eps])", "logarithm base n"),
         ("ilog10", "ilog10(x)", "integer log base 10"),
         ("ilog2", "ilog2(x)", "integer log base 2"),
-        ("ilog", "ilog(x)", "integer log base e"),
+        ("ilog", "ilog(x [,b])", "integer log base b, or base e"),
         ("ilogn", "ilogn(x,n)", "integer log base n"),
         ("sin", "sin(x [,eps])", "sine (radians)"),
         ("cos", "cos(x [,eps])", "cosine (radians)"),
@@ -8357,7 +8457,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("toupper", "toupper(s)", "convert to uppercase"),
         ("tolower", "tolower(s)", "convert to lowercase"),
         ("strrev", "strrev(s)", "reverse string"),
-        ("pmod", "pmod(x,y)", "positive modulus (result in [0,y))"),
+        ("pmod", "pmod(x,n[,m])", "x^n mod m; or x mod n in [0,n)"),
         (
             "quomod",
             "quomod(x,y)",
@@ -8405,7 +8505,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("bit", "bit(x,n)", "is bit n set? (1 or 0)"),
         ("highbit", "highbit(x)", "position of highest set bit"),
         ("lowbit", "lowbit(x)", "position of lowest set bit"),
-        ("fcnt", "fcnt(x)", "count of set bits"),
+        (
+            "fcnt",
+            "fcnt(x[,f])",
+            "times f divides x, or count of set bits",
+        ),
         (
             "digits",
             "digits(x[,base])",

@@ -240,41 +240,29 @@ pub fn root(x: &Num, n: i64, epsilon: &Num) -> Result<Num, String> {
         return Ok(Num::one() / root(x, -n, epsilon)?);
     }
 
-    // x^(1/n) via Newton's method: g_{k+1} = ((n-1)*g_k + x/g_k^(n-1)) / n
     if x.is_zero() {
         return Ok(Num::zero());
     }
     if x.is_negative() && n % 2 == 0 {
         return Err("root: even root of negative number".to_string());
     }
-
-    let is_negative = x.is_negative();
-    let abs_x = if is_negative { -x } else { x.clone() };
-
-    let n_bi = Num::from_integer(bi(n));
-    let mut g = match abs_x.to_f64().map(|v| v.powf(1.0 / n as f64)) {
-        Some(v) if v.is_finite() && v > 0.0 => Num::from_float(v).unwrap_or_else(|| &abs_x / &n_bi),
-        _ => &abs_x / &n_bi,
-    };
-
-    for _ in 0..200 {
-        let g_pow_n_minus_1 = {
-            let mut res = Num::one();
-            for _ in 0..(n - 1) {
-                res = &res * &g;
-            }
-            res
-        };
-        let next = (&(&Num::from_integer(bi(n - 1)) * &g) + &(&abs_x / &g_pow_n_minus_1)) / &n_bi;
-        let diff = (&next - &g).abs();
-        g = next;
-        if &diff < epsilon {
-            break;
-        }
+    if epsilon.is_zero() {
+        return Err("root: eps must not be zero".to_string());
     }
 
-    let result = round_to_epsilon(&g, epsilon);
-    Ok(if is_negative { -result } else { result })
+    // The nearest multiple m of eps has m = round(root(|x| / eps^n)), which
+    // integer roots give exactly: floor(root(v * 2^n)) is twice that.
+    let eps = epsilon.abs();
+    let degree = u32::try_from(n)
+        .ok()
+        .filter(|&n| u64::from(n) * (eps.denom().bits() + eps.numer().bits()) <= 2_000_000)
+        .ok_or("root: n is too large for this eps")?;
+    let power = Num::new(eps.numer().pow(degree), eps.denom().pow(degree));
+    let scaled = x.abs() / power * Num::from_integer(BigInt::from(1) << degree);
+    let twice = scaled.to_integer().nth_root(degree);
+    let m: BigInt = (twice + 1) >> 1;
+    let result = Num::from_integer(m) * eps;
+    Ok(if x.is_negative() { -result } else { result })
 }
 
 /// Cube root: cbrt(x) = x^(1/3)
@@ -497,6 +485,35 @@ pub fn ilog10(x: &Num) -> Result<Num, String> {
 }
 
 /// Integer logarithm base 2: largest integer n such that 2^n <= x
+/// The greatest n with base^n <= |x|.
+pub fn ilog_int(x: &Num, base: &BigInt) -> Result<Num, String> {
+    if x.is_zero() {
+        return Err("ilog: argument must not be zero".to_string());
+    }
+    if base < &BigInt::from(2) {
+        return Err("ilog: base must be at least 2".to_string());
+    }
+    let size = x.abs();
+    // Below 1, the logarithm is minus that of 1/x, rounded up.
+    let (target, down) = match size < Num::one() {
+        true => (Num::one() / &size, true),
+        false => (size, false),
+    };
+    let mut power = BigInt::from(1);
+    let mut count = 0i64;
+    while Num::from_integer(&power * base) <= target {
+        power *= base;
+        count += 1;
+    }
+    if down {
+        count = -count;
+        if Num::from_integer(power) != target {
+            count -= 1;
+        }
+    }
+    Ok(Num::from_integer(BigInt::from(count)))
+}
+
 pub fn ilog2(x: &Num) -> Result<Num, String> {
     if x <= &Num::zero() {
         return Err("ilog2: argument must be positive".to_string());
