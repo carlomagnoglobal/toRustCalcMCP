@@ -4636,3 +4636,19 @@ fn test_xor_references_and_member_matrices() {
     );
     assert_eq!(render("print \"a\" \"b\"; print 1,:\"c\""), "ab\n1 c");
 }
+
+#[test]
+fn test_association_elements_and_list_mapping() {
+    assert_eq!(
+        render(
+            "a = assoc(); a[13] = 17; a[\"x\", 2] = \"y\"; a[13]++; a[13]; a[\"x\", 2]; size(a)"
+        ),
+        "18\n\"y\"\n2"
+    );
+    // Reading what is not there gives null and adds nothing.
+    assert_eq!(render("a = assoc(); a[1]; size(a)"), "0");
+    assert_eq!(
+        render("a = mod(list(11, -3), 10) == list(1, 7); a; b = list(5, 6) % 4 == list(1, 2); b"),
+        "1\n1"
+    );
+}

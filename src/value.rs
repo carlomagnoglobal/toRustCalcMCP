@@ -18,7 +18,7 @@ pub enum Value {
     Error(i64),
     Function(Vec<String>, Rc<Expr>), // params, body (as Expr)
     List(Vec<Value>),                // homogeneous list
-    Hash(std::collections::HashMap<String, Value>), // associative array
+    Hash(Assoc),                     // associative array
     File(i64),                       // descriptor of an open or closed file
     Sha1(Box<sha1::Sha1>),           // calc's HASH state
     Matrix(Box<Matrix>),
@@ -31,6 +31,43 @@ pub fn sha1_digest(state: &sha1::Sha1) -> BigInt {
     let digest = state.clone().finalize();
     BigInt::from_bytes_be(num_bigint::Sign::Plus, &digest)
 }
+
+/// One index of an association element: calc allows any number of them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Atom {
+    Num(Num),
+    Str(String),
+}
+
+impl Atom {
+    pub fn from_value(value: &Value) -> Result<Atom, String> {
+        match value {
+            Value::Number(n) => Ok(Atom::Num(n.clone())),
+            Value::Str(s) => Ok(Atom::Str(s.clone())),
+            _ => Err("an index must be a number or a string".to_string()),
+        }
+    }
+
+    pub fn value(&self) -> Value {
+        match self {
+            Atom::Num(n) => Value::Number(n.clone()),
+            Atom::Str(s) => Value::Str(s.clone()),
+        }
+    }
+
+    /// The position this index means in a list or matrix.
+    pub fn position(&self) -> Result<i64, String> {
+        match self {
+            Atom::Num(n) if n.is_integer() => {
+                num_traits::ToPrimitive::to_i64(n.numer()).ok_or("index out of range".to_string())
+            }
+            _ => Err("index must be an integer".to_string()),
+        }
+    }
+}
+
+/// An association, in the order of its indices.
+pub type Assoc = std::collections::BTreeMap<Vec<Atom>, Value>;
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {

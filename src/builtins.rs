@@ -7,6 +7,7 @@ use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::parser::BinOp;
 use crate::value::Value;
+use crate::value::{Assoc, Atom};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -2289,71 +2290,55 @@ fn f_matfill(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Create an associative array from key-value pairs
 fn f_assoc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Ok(Value::Hash(std::collections::HashMap::new()));
-    }
     if !a.len().is_multiple_of(2) {
         return Err("assoc: expects even number of arguments (key-value pairs)".to_string());
     }
-    let mut map = std::collections::HashMap::new();
-    for i in (0..a.len()).step_by(2) {
-        let key = match &a[i] {
-            Value::Str(s) => s.clone(),
-            _ => return Err("assoc: keys must be strings".to_string()),
-        };
-        let val = a[i + 1].clone();
-        map.insert(key, val);
+    let mut map = Assoc::new();
+    for pair in a.chunks(2) {
+        map.insert(vec![Atom::from_value(&pair[0])?], pair[1].clone());
     }
     Ok(Value::Hash(map))
 }
 
 // Get all keys from a hash as a list
 fn f_indices(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("indices", a, 1)?;
-    match &a[0] {
-        Value::Hash(map) => {
-            let mut keys: Vec<String> = map.keys().cloned().collect();
-            keys.sort();
-            let items = keys.into_iter().map(Value::Str).collect();
-            Ok(Value::List(items))
-        }
-        _ => Err("indices: argument must be a hash".to_string()),
+    argc_range("indices", a, 1, 2)?;
+    let Value::Hash(map) = &a[0] else {
+        return Err("indices: argument must be a hash".to_string());
+    };
+    let list = |key: &Vec<Atom>| Value::List(key.iter().map(Atom::value).collect());
+    // calc's indices(a, n) gives the indices of the n-th element.
+    if a.len() == 2 {
+        let at = int(a, 1)?.to_usize().ok_or("indices: out of range")?;
+        return Ok(map.keys().nth(at).map_or(Value::Null, list));
     }
+    let key = |key: &Vec<Atom>| match key.as_slice() {
+        [one] => one.value(),
+        _ => list(key),
+    };
+    Ok(Value::List(map.keys().map(key).collect()))
 }
 
 // Insert or update a key-value pair in a hash
 fn f_insert(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("insert", a, 3)?;
-    match &a[0] {
-        Value::Hash(map) => {
-            let mut new_map = map.clone();
-            let key = match &a[1] {
-                Value::Str(s) => s.clone(),
-                _ => return Err("insert: key must be a string".to_string()),
-            };
-            let val = a[2].clone();
-            new_map.insert(key, val);
-            Ok(Value::Hash(new_map))
-        }
-        _ => Err("insert: first argument must be a hash".to_string()),
-    }
+    let Value::Hash(map) = &a[0] else {
+        return Err("insert: first argument must be a hash".to_string());
+    };
+    let mut new_map = map.clone();
+    new_map.insert(vec![Atom::from_value(&a[1])?], a[2].clone());
+    Ok(Value::Hash(new_map))
 }
 
 // Delete a key from a hash
 fn f_delete(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("delete", a, 2)?;
-    match &a[0] {
-        Value::Hash(map) => {
-            let mut new_map = map.clone();
-            let key = match &a[1] {
-                Value::Str(s) => s.clone(),
-                _ => return Err("delete: key must be a string".to_string()),
-            };
-            new_map.remove(&key);
-            Ok(Value::Hash(new_map))
-        }
-        _ => Err("delete: first argument must be a hash".to_string()),
-    }
+    let Value::Hash(map) = &a[0] else {
+        return Err("delete: first argument must be a hash".to_string());
+    };
+    let mut new_map = map.clone();
+    new_map.remove(&vec![Atom::from_value(&a[1])?]);
+    Ok(Value::Hash(new_map))
 }
 
 // Count the number of key-value pairs in a hash
@@ -2390,17 +2375,13 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
     match &a[0] {
         Value::Hash(map) => {
-            let mut values: Vec<String> = vec![];
-            let mut keys: Vec<String> = map.keys().cloned().collect();
-            keys.sort();
-            for key in keys {
-                if let Some(val) = map.get(&key) {
-                    values.push(match val {
-                        Value::Str(s) => s.clone(),
-                        _ => val.render(&crate::config::Config::default()),
-                    });
-                }
-            }
+            let values: Vec<String> = map
+                .values()
+                .map(|val| match val {
+                    Value::Str(s) => s.clone(),
+                    _ => val.render(&crate::config::Config::default()),
+                })
+                .collect();
             Ok(Value::Str(values.join(&sep)))
         }
         _ => Err("join: first argument must be a hash".to_string()),
@@ -6010,11 +5991,7 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
     let items: Vec<Value> = match &a[0] {
         Value::List(items) => items.clone(),
         Value::Matrix(m) => m.data.clone(),
-        Value::Hash(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            keys.iter().map(|k| map[*k].clone()).collect()
-        }
+        Value::Hash(map) => map.values().cloned().collect(),
         _ if text.is_some() => Vec::new(),
         _ => return Err(format!("{name}: argument 1 cannot be searched")),
     };
@@ -7818,6 +7795,22 @@ fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    // As in calc, these work on each element of a list.
+    if matches!(
+        name,
+        "mod" | "round" | "bround" | "appr" | "btrunc" | "trunc"
+    ) {
+        if let Some(Value::List(items)) = a.first() {
+            let each = |item: &Value| {
+                let mut args = a.to_vec();
+                args[0] = item.clone();
+                call(it, name, f, &args)
+            };
+            return Ok(Value::List(
+                items.iter().map(each).collect::<Result<_, _>>()?,
+            ));
+        }
+    }
     if a.iter()
         .any(|v| matches!(v, Value::Matrix(_) | Value::Object(_)))
     {

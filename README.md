@@ -110,6 +110,9 @@ complex exponent gives the principal value to within epsilon.
   stored or compared is still reported as an error.
 - As in `calc`, a call may pass fewer arguments (the rest are null) or more
   (`param(n)` reads them), and `static` variables keep their values.
+- Associations take any numbers or strings as indices (`a[13]`,
+  `a["x",2] = 1`); `mod`, `round`, `appr`, `%` and `//` work on each element of
+  a list.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -185,7 +188,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,561
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,605
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 
