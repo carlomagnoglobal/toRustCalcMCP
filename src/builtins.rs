@@ -7,6 +7,7 @@ use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::parser::BinOp;
 use crate::value::Value;
+use crate::value::{Assoc, Atom};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -1382,10 +1383,40 @@ fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // ---- Config/session, REDC & misc (upstream-parity batch B8) ----
 
 // config(name [, value]): read or set a named config item; returns the old value
+/// The settings `config("all")` saves and restores.
+const CONFIG_ITEMS: [&str; 12] = [
+    "mode",
+    "mode2",
+    "display",
+    "epsilon",
+    "ibase",
+    "obase",
+    "tilde",
+    "tilde_space",
+    "leadzero",
+    "fullzero",
+    "outround",
+    "fraction_space",
+];
+
 fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
     let name = str_arg("config", a, 0)?.to_string();
+    if name == "all" {
+        return config_all(it, a);
+    }
+    let flag = |on: bool| Value::boolean(on);
     let old = match name.as_str() {
+        "tilde" => flag(it.cfg.tilde),
+        "tilde_space" => flag(it.cfg.tilde_space),
+        "leadzero" => flag(it.cfg.leadzero),
+        "fullzero" => flag(it.cfg.fullzero),
+        "fraction_space" => flag(it.cfg.fraction_space),
+        // calc's default is 24, to the nearest even.
+        "outround" | "appr" => {
+            let preset = if name == "appr" { 24 } else { it.cfg.outround };
+            Value::Number(Num::from_integer(BigInt::from(preset)))
+        }
         "mode" => Value::Str(it.cfg.mode.calc_name().to_string()),
         "mode2" => Value::Str(it.cfg.mode2.map_or("off", |m| m.calc_name()).to_string()),
         "display" => Value::Number(Num::from_integer(BigInt::from(it.cfg.display as i64))),
@@ -1448,10 +1479,50 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 }
                 it.cfg.obase = b;
             }
+            "tilde" | "tilde_space" | "leadzero" | "fullzero" | "fraction_space" => {
+                let on = match &a[1] {
+                    Value::Str(s) => matches!(s.as_str(), "on" | "yes" | "true" | "1"),
+                    _ => !n(a, 1)?.is_zero(),
+                };
+                let setting = match name.as_str() {
+                    "tilde" => &mut it.cfg.tilde,
+                    "tilde_space" => &mut it.cfg.tilde_space,
+                    "leadzero" => &mut it.cfg.leadzero,
+                    "fraction_space" => &mut it.cfg.fraction_space,
+                    _ => &mut it.cfg.fullzero,
+                };
+                *setting = on;
+            }
+            "outround" => {
+                let mode = int(a, 1)?.to_u32().ok_or("config: outround out of range")?;
+                it.cfg.outround = mode;
+            }
+            // `appr` takes its mode as an argument; setting it here does nothing.
+            "appr" => {}
             _ => unreachable!(),
         }
     }
     Ok(old)
+}
+
+/// `config("all")` gives every setting; `config("all", saved)` restores them.
+fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let mut old = Assoc::new();
+    for item in CONFIG_ITEMS {
+        let value = f_config(it, &[Value::Str(item.to_string())])?;
+        old.insert(vec![Atom::Str(item.to_string())], value);
+    }
+    if let Some(saved) = a.get(1) {
+        let Value::Settings(saved) = saved else {
+            return Err("config: \"all\" takes a saved configuration".to_string());
+        };
+        for item in CONFIG_ITEMS {
+            if let Some(value) = saved.get(&vec![Atom::Str(item.to_string())]) {
+                f_config(it, &[Value::Str(item.to_string()), value.clone()])?;
+            }
+        }
+    }
+    Ok(Value::Settings(old))
 }
 
 // display([n]): read or set the number of displayed digits; returns the old value
@@ -2289,71 +2360,55 @@ fn f_matfill(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Create an associative array from key-value pairs
 fn f_assoc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Ok(Value::Hash(std::collections::HashMap::new()));
-    }
     if !a.len().is_multiple_of(2) {
         return Err("assoc: expects even number of arguments (key-value pairs)".to_string());
     }
-    let mut map = std::collections::HashMap::new();
-    for i in (0..a.len()).step_by(2) {
-        let key = match &a[i] {
-            Value::Str(s) => s.clone(),
-            _ => return Err("assoc: keys must be strings".to_string()),
-        };
-        let val = a[i + 1].clone();
-        map.insert(key, val);
+    let mut map = Assoc::new();
+    for pair in a.chunks(2) {
+        map.insert(vec![Atom::from_value(&pair[0])?], pair[1].clone());
     }
     Ok(Value::Hash(map))
 }
 
 // Get all keys from a hash as a list
 fn f_indices(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("indices", a, 1)?;
-    match &a[0] {
-        Value::Hash(map) => {
-            let mut keys: Vec<String> = map.keys().cloned().collect();
-            keys.sort();
-            let items = keys.into_iter().map(Value::Str).collect();
-            Ok(Value::List(items))
-        }
-        _ => Err("indices: argument must be a hash".to_string()),
+    argc_range("indices", a, 1, 2)?;
+    let Value::Hash(map) = &a[0] else {
+        return Err("indices: argument must be a hash".to_string());
+    };
+    let list = |key: &Vec<Atom>| Value::List(key.iter().map(Atom::value).collect());
+    // calc's indices(a, n) gives the indices of the n-th element.
+    if a.len() == 2 {
+        let at = int(a, 1)?.to_usize().ok_or("indices: out of range")?;
+        return Ok(map.keys().nth(at).map_or(Value::Null, list));
     }
+    let key = |key: &Vec<Atom>| match key.as_slice() {
+        [one] => one.value(),
+        _ => list(key),
+    };
+    Ok(Value::List(map.keys().map(key).collect()))
 }
 
 // Insert or update a key-value pair in a hash
 fn f_insert(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("insert", a, 3)?;
-    match &a[0] {
-        Value::Hash(map) => {
-            let mut new_map = map.clone();
-            let key = match &a[1] {
-                Value::Str(s) => s.clone(),
-                _ => return Err("insert: key must be a string".to_string()),
-            };
-            let val = a[2].clone();
-            new_map.insert(key, val);
-            Ok(Value::Hash(new_map))
-        }
-        _ => Err("insert: first argument must be a hash".to_string()),
-    }
+    let Value::Hash(map) = &a[0] else {
+        return Err("insert: first argument must be a hash".to_string());
+    };
+    let mut new_map = map.clone();
+    new_map.insert(vec![Atom::from_value(&a[1])?], a[2].clone());
+    Ok(Value::Hash(new_map))
 }
 
 // Delete a key from a hash
 fn f_delete(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("delete", a, 2)?;
-    match &a[0] {
-        Value::Hash(map) => {
-            let mut new_map = map.clone();
-            let key = match &a[1] {
-                Value::Str(s) => s.clone(),
-                _ => return Err("delete: key must be a string".to_string()),
-            };
-            new_map.remove(&key);
-            Ok(Value::Hash(new_map))
-        }
-        _ => Err("delete: first argument must be a hash".to_string()),
-    }
+    let Value::Hash(map) = &a[0] else {
+        return Err("delete: first argument must be a hash".to_string());
+    };
+    let mut new_map = map.clone();
+    new_map.remove(&vec![Atom::from_value(&a[1])?]);
+    Ok(Value::Hash(new_map))
 }
 
 // Count the number of key-value pairs in a hash
@@ -2390,17 +2445,13 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
     match &a[0] {
         Value::Hash(map) => {
-            let mut values: Vec<String> = vec![];
-            let mut keys: Vec<String> = map.keys().cloned().collect();
-            keys.sort();
-            for key in keys {
-                if let Some(val) = map.get(&key) {
-                    values.push(match val {
-                        Value::Str(s) => s.clone(),
-                        _ => val.render(&crate::config::Config::default()),
-                    });
-                }
-            }
+            let values: Vec<String> = map
+                .values()
+                .map(|val| match val {
+                    Value::Str(s) => s.clone(),
+                    _ => val.render(&crate::config::Config::default()),
+                })
+                .collect();
             Ok(Value::Str(values.join(&sep)))
         }
         _ => Err("join: first argument must be a hash".to_string()),
@@ -4513,6 +4564,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(_) => "list",
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
+        Value::Settings(_) => "config",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -6010,11 +6062,7 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
     let items: Vec<Value> = match &a[0] {
         Value::List(items) => items.clone(),
         Value::Matrix(m) => m.data.clone(),
-        Value::Hash(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            keys.iter().map(|k| map[*k].clone()).collect()
-        }
+        Value::Hash(map) => map.values().cloned().collect(),
         _ if text.is_some() => Vec::new(),
         _ => return Err(format!("{name}: argument 1 cannot be searched")),
     };
@@ -6093,21 +6141,69 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
 // copy(src, dst): dst with the leading elements replaced by src's elements
 // (upstream copies via out-parameter; values are immutable here, so we return it)
 fn f_copy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("copy", a, 2)?;
-    match (&a[0], &a[1]) {
-        (Value::List(src), Value::List(dst)) => {
-            let mut out = dst.clone();
-            for (i, v) in src.iter().enumerate() {
-                if i < out.len() {
-                    out[i] = v.clone();
-                } else {
-                    out.push(v.clone());
-                }
-            }
-            Ok(Value::List(out))
+    argc_range("copy", a, 2, 5)?;
+    let mut target = a[1].clone();
+    copy_into(&a[0], &mut target, &a[2..])?;
+    Ok(target)
+}
+
+/// calc's `copy(src, dst[, ssi[, num[, dsi]]])`: `num` elements of `src` from
+/// `ssi` on replace those of `dst` from `dsi`. A failure names calc's error.
+pub(crate) fn copy_into(src: &Value, dst: &mut Value, rest: &[Value]) -> Result<(), String> {
+    let position = |at: usize, error: &str| -> Result<Option<usize>, String> {
+        match rest.get(at) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(n)) if n.is_integer() && !n.is_negative() => n
+                .numer()
+                .to_usize()
+                .map(Some)
+                .ok_or_else(|| error.to_string()),
+            _ => Err(error.to_string()),
         }
-        (src, _) => Ok(src.clone()),
+    };
+    let start = position(0, "E_COPY_04")?.unwrap_or(0);
+    let count = position(1, "E_COPY_01")?;
+    let at = position(2, "E_COPY_06")?.unwrap_or(0);
+    // How many elements to take from `from`, and whether `to` has room.
+    let span = |from: usize, to: usize| -> Result<usize, String> {
+        let left = from.checked_sub(start).ok_or("E_COPY_02")?;
+        let count = count.unwrap_or(left);
+        if count > left {
+            return Err("E_COPY_05".to_string());
+        }
+        if at > to || count > to - at {
+            return Err("E_COPY_07".to_string());
+        }
+        Ok(count)
+    };
+    if let (Value::Str(from), Value::Str(to)) = (src, &*dst) {
+        // A string keeps its length: what does not fit is dropped.
+        let from: Vec<char> = from.chars().collect();
+        let mut out: Vec<char> = to.chars().collect();
+        let left = from.len().checked_sub(start).ok_or("E_COPY_02")?;
+        let count = count.unwrap_or(left);
+        if count > left {
+            return Err("E_COPY_05".to_string());
+        }
+        for (slot, c) in out.iter_mut().skip(at).zip(&from[start..start + count]) {
+            *slot = *c;
+        }
+        *dst = Value::Str(out.into_iter().collect());
+        return Ok(());
     }
+    let from = match src {
+        Value::List(items) => items,
+        Value::Matrix(m) => &m.data,
+        _ => return Err("E_COPY_12".to_string()),
+    };
+    let to = match dst {
+        Value::List(items) => items,
+        Value::Matrix(m) => &mut m.data,
+        _ => return Err("E_COPY_12".to_string()),
+    };
+    let count = span(from.len(), to.len())?;
+    to[at..at + count].clone_from_slice(&from[start..start + count]);
+    Ok(())
 }
 
 // cmp(a, b): -1/0/1 for numbers and strings; lists compare lexicographically
@@ -6175,6 +6271,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => !s.is_empty(),
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
+        Value::Settings(_) => true,
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
@@ -6370,6 +6467,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(_) => "list",
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
+        Value::Settings(_) => "config",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -6410,7 +6508,7 @@ fn storage_size(v: &Value) -> u64 {
         Value::Complex(re, im) => num_size(re) + num_size(im),
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
         Value::List(items) => items.iter().map(storage_size).sum(),
-        Value::Hash(map) => map.values().map(storage_size).sum(),
+        Value::Hash(map) | Value::Settings(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
@@ -6618,31 +6716,48 @@ fn format_value(
             }
         }
         Value::Number(x) if conversion == 'r' && !x.is_integer() => {
-            format!("{}/{}", x.numer(), x.denom())
+            let bar = if cfg.fraction_space { " / " } else { "/" };
+            format!("{}{bar}{}", x.numer(), x.denom())
         }
-        Value::Number(x) if conversion == 'e' && !x.is_zero() => scientific(x, cfg.display),
+        Value::Number(x) if conversion == 'e' && !x.is_zero() => {
+            crate::value::scientific(x, &cfg, 1)
+        }
         Value::Number(x) if conversion == 'c' && x.is_integer() => x
             .numer()
             .to_u32()
             .and_then(char::from_u32)
             .map_or_else(String::new, String::from),
+        Value::Number(x) if conversion == 'f' => crate::value::decimal_text(x, &cfg),
+        Value::Number(x) if conversion == 'g' => general_text(x, &cfg),
         _ => value.render(&cfg),
     }
 }
 
-/// `x` as a mantissa in [1, 10) and a decimal exponent, like `1.5e-3`.
-fn scientific(x: &Num, digits: usize) -> String {
-    let ten = Num::from_integer(BigInt::from(10));
-    // Estimate the exponent from the digit counts, then correct it.
-    let length = |n: &BigInt| n.magnitude().to_str_radix(10).len() as i32;
-    let mut exponent = length(x.numer()) - length(x.denom());
-    let mut mantissa = x / ten.pow(exponent);
-    if mantissa.abs() < Num::one() {
-        exponent -= 1;
-        mantissa *= ten;
+/// `%g`: the precision counts significant digits, and a power of ten is used
+/// for numbers below 1e-4 or with more digits than that before the point.
+fn general_text(x: &Num, cfg: &crate::config::Config) -> String {
+    if x.is_zero() {
+        return "0".to_string();
     }
-    let text = number::to_decimal_string(&mantissa, digits);
-    format!("{text}e{exponent}")
+    let digits = cfg.display.clamp(1, 10_000);
+    let length = |n: &BigInt| n.magnitude().to_str_radix(10).len() as i64;
+    let mut exponent = length(x.numer()) - length(x.denom());
+    let power = Num::from_integer(BigInt::from(10).pow(exponent.unsigned_abs() as u32));
+    let low = match exponent < 0 {
+        true => Num::one() / &power,
+        false => power,
+    };
+    if x.abs() < low {
+        exponent -= 1;
+    }
+    let mut cfg = cfg.clone();
+    if exponent < -4 || exponent >= digits as i64 {
+        cfg.display = digits - 1;
+        crate::value::scientific(x, &cfg, 1)
+    } else {
+        cfg.display = (digits as i64 - 1 - exponent) as usize;
+        crate::value::decimal_text(x, &cfg)
+    }
 }
 
 /// The format string and the arguments of a printf-style call.
@@ -7818,6 +7933,22 @@ fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    // As in calc, these work on each element of a list.
+    if matches!(
+        name,
+        "mod" | "round" | "bround" | "appr" | "btrunc" | "trunc"
+    ) {
+        if let Some(Value::List(items)) = a.first() {
+            let each = |item: &Value| {
+                let mut args = a.to_vec();
+                args[0] = item.clone();
+                call(it, name, f, &args)
+            };
+            return Ok(Value::List(
+                items.iter().map(each).collect::<Result<_, _>>()?,
+            ));
+        }
+    }
     if a.iter()
         .any(|v| matches!(v, Value::Matrix(_) | Value::Object(_)))
     {

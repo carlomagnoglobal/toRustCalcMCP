@@ -4,10 +4,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,561 of 3,753** pass in release, 1,190 fail, 2 are skipped.
-- `calc-compat-9` is merged (PR #12): `calc`'s printing and the script
-  statements. Branch `calc-compat-10` adds error values, `static`, `param` and
-  the operators the library files needed.
+- Upstream: **2,652 of 3,753** pass in release, 1,099 fail, 2 are skipped.
+- `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
+  operators the library files needed. It was merged without a macOS test
+  result (GitHub had no runner); check CI on `main`.
+- Branch `calc-compat-11` (local) adds association indexing, `mod` over lists and `config()`'s printing items and in-place `copy()`.
 - 58 of the 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
@@ -27,7 +28,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 | 1 | The other 3 library files | pointers and `*x` (`sumtimes`, `alg_config`), the `\\` operator (`natnumset`) |
 | 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
 | 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
-| 6 | Finish `mat`/`obj` | `copy`/`swap` into matrices, `read $var`, `a["key"] =` on associations |
+| 6 | Finish `mat`/`obj` | `copy` to files and `blk()`, `swap` into matrices, `read $var` |
 | 7 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
 | 8 | A braced function without `return` | calc returns nothing; the port returns the last value |
 
@@ -73,6 +74,8 @@ For the release notes:
   `param(n)` is new. `static` variables now persist.
 - `~` is xor and complement; adjacent string literals join; `` `x `` passes by
   reference.
+- Associations are indexed like `calc`'s; `indices` returns numbers or strings
+  as stored, and `mod`, `round`, `bround`, `appr`, `%`, `//` accept lists.
 - `newerror` also takes a message alone, and then returns an error value; `ismult(x, 0)` answers instead of
   failing; `det` of an object matrix that tests false is `0`.
 - `quit`, `abort`, `do`, `switch`: now statements.

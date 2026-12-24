@@ -543,7 +543,9 @@ impl Parser {
 
     fn parse_declarations(&mut self) -> Result<Vec<(String, Option<Expr>)>, String> {
         self.advance();
-        let mut names = Vec::new();
+        let mut names: Vec<(String, Option<Expr>)> = Vec::new();
+        // Names written without commas share the initialiser after them.
+        let mut group = 0;
         loop {
             let Some(Tok::Ident(name)) = self.advance() else {
                 return Err("expected variable name".to_string());
@@ -554,10 +556,18 @@ impl Parser {
             } else {
                 None
             };
-            names.push((name, init));
+            names.push((name, init.clone()));
+            if init.is_some() {
+                for (_, shared) in &mut names[group..] {
+                    *shared = init.clone();
+                }
+            }
             // calc allows the commas to be left out, as in `local a b c`.
             match self.peek() {
-                Some(Tok::Comma) => self.pos += 1,
+                Some(Tok::Comma) => {
+                    self.pos += 1;
+                    group = names.len();
+                }
                 Some(Tok::Ident(_)) => {}
                 _ => return Ok(names),
             }

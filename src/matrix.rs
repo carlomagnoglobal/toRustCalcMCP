@@ -5,6 +5,7 @@ use crate::config::Config;
 use crate::eval::Interp;
 use crate::number::Num;
 use crate::parser::{BinOp, UnOp};
+use crate::value::Assoc;
 use crate::value::Value;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -182,16 +183,13 @@ pub fn list_text(items: &[Value], cfg: &Config) -> String {
 }
 
 /// calc's listing of an association, here in key order.
-pub fn assoc_text(map: &std::collections::HashMap<String, Value>, cfg: &Config) -> String {
-    let mut keys: Vec<&String> = map.keys().collect();
-    keys.sort();
+pub fn assoc_text(map: &Assoc, cfg: &Config) -> String {
     let plural = if map.len() == 1 { "" } else { "s" };
     let mut out = vec![format!("  assoc ({} element{plural}):", map.len())];
-    out.extend(
-        keys.iter()
-            .take(16)
-            .map(|k| format!("  [\"{k}\"] = {}", element_text(&map[*k], cfg))),
-    );
+    out.extend(map.iter().take(16).map(|(key, value)| {
+        let indices: Vec<String> = key.iter().map(|k| element_text(&k.value(), cfg)).collect();
+        format!("  [{}] = {}", indices.join(","), element_text(value, cfg))
+    }));
     if map.len() > 16 {
         out.push("  ...".to_string());
     }

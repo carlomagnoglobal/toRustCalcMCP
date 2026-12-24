@@ -811,6 +811,11 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `~`, `` `x `` arguments, `mat p.v[..]`, `quit` in expressions, joined strings; 58 of 61 libraries load
    - ⬜ Pointers, the `\` operator, `rand()` (needs RAND's digits)
 
+### 17.15 Associations, print settings, copy — DONE
+   - ✅ `a[key]` on associations; `mod round bround appr % //` work on each element of a list
+   - ✅ `config()`: `tilde tilde_space leadzero fullzero fraction_space outround all`; halves round to even
+   - ✅ `copy(src, dst[, ssi[, num[, dsi]]])` changes a `dst` variable (not files or `blk()`)
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

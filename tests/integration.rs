@@ -4636,3 +4636,53 @@ fn test_xor_references_and_member_matrices() {
     );
     assert_eq!(render("print \"a\" \"b\"; print 1,:\"c\""), "ab\n1 c");
 }
+
+#[test]
+fn test_association_elements_and_list_mapping() {
+    assert_eq!(
+        render(
+            "a = assoc(); a[13] = 17; a[\"x\", 2] = \"y\"; a[13]++; a[13]; a[\"x\", 2]; size(a)"
+        ),
+        "18\n\"y\"\n2"
+    );
+    // Reading what is not there gives null and adds nothing.
+    assert_eq!(render("a = assoc(); a[1]; size(a)"), "0");
+    assert_eq!(
+        render("a = mod(list(11, -3), 10) == list(1, 7); a; b = list(5, 6) % 4 == list(1, 2); b"),
+        "1\n1"
+    );
+}
+
+#[test]
+fn test_print_settings_like_calc() {
+    let setup = "x = config(\"display\", 2); x = config(\"leadzero\", 0); \
+                 x = config(\"tilde_space\", 1); old = config(\"all\");";
+    // Halves round to the even digit; `%g` counts significant digits.
+    assert_eq!(
+        render(&format!("{setup} 1.385; strprintf(\"%g|%r\", 385, 27/29)")),
+        "~ 1.38\n\"~ 3.8e2|27/29\""
+    );
+    assert_eq!(
+        render(&format!(
+            "{setup} x = config(\"tilde\", 0); x = config(\"all\", old); 2/3; isassoc(old)"
+        )),
+        "~ .67\n0"
+    );
+    assert_eq!(render("global c d = 20; c; d"), "20\n20");
+}
+
+#[test]
+fn test_copy_into_a_variable() {
+    assert_eq!(
+        render("b = list(0,0,0,0); copy(list(1,2,3), b, 1, 2, 1); b == list(0,2,3,0)"),
+        "1"
+    );
+    assert_eq!(
+        render("t = \"xxxxxx\"; copy(\"abc\", t, 1, 2, 3); t"),
+        "\"xxxbcx\""
+    );
+    assert_eq!(
+        render("b = list(0); iserror(copy(list(1,2), b)) == errsym(\"E_COPY_07\")"),
+        "1"
+    );
+}

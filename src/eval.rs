@@ -7,6 +7,7 @@ use crate::errors;
 use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
+use crate::value::Atom;
 use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
 use std::collections::{HashMap, HashSet};
@@ -19,11 +20,22 @@ const MAX_READ_DEPTH: usize = 32;
 /// Where `read` looks when `CALCPATH` is not set, after the current directory.
 const DEFAULT_CALCPATH: &str = "/usr/local/lib/calc:/usr/share/calc";
 
+/// What reading an association gives for indices it does not have.
+const NO_ELEMENT: &str = "no such element";
+
 /// One step from a variable to an element or member inside it.
 enum Access {
-    Index(Vec<i64>),
+    Index(Vec<Atom>),
     Flat(i64),
     Member(String),
+}
+
+/// Reading an association element that is not there gives null.
+fn absent_is_null(found: Result<Value, String>) -> Result<Value, String> {
+    match found {
+        Err(e) if e == NO_ELEMENT => Ok(Value::Null),
+        other => other,
+    }
 }
 
 /// The child of `value` that the first of `steps` selects, and how many of its
@@ -32,6 +44,7 @@ fn child<'a>(
     value: &'a mut Value,
     step: &Access,
     used: usize,
+    create: bool,
 ) -> Result<(&'a mut Value, usize), String> {
     let out_of_bounds = || "index out of bounds".to_string();
     // A negative list index counts from the end.
@@ -46,7 +59,11 @@ fn child<'a>(
         (Value::Matrix(m), Access::Index(all)) => {
             let indices = &all[used..];
             let take = m.dims.len().min(indices.len());
-            let at = m.offset(&indices[..take])?;
+            let positions = indices[..take]
+                .iter()
+                .map(Atom::position)
+                .collect::<Result<Vec<_>, _>>()?;
+            let at = m.offset(&positions)?;
             let used = used + take;
             Ok((&mut m.data[at], if used == all.len() { 0 } else { used }))
         }
@@ -55,9 +72,21 @@ fn child<'a>(
             Ok((m.data.get_mut(at).ok_or_else(out_of_bounds)?, 0))
         }
         (Value::List(items), Access::Index(all)) => {
-            let at = from_end(all[used], items.len())?;
+            let at = from_end(all[used].position()?, items.len())?;
             let used = used + 1;
             Ok((&mut items[at], if used == all.len() { 0 } else { used }))
+        }
+        (Value::Hash(map), Access::Index(all)) => {
+            let key = all[used..].to_vec();
+            if create {
+                Ok((map.entry(key).or_insert(Value::Null), 0))
+            } else {
+                Ok((map.get_mut(&key).ok_or(NO_ELEMENT)?, 0))
+            }
+        }
+        (Value::Hash(map), Access::Flat(i)) => {
+            let at = usize::try_from(*i).map_err(|_| out_of_bounds())?;
+            Ok((map.values_mut().nth(at).ok_or_else(out_of_bounds)?, 0))
         }
         (Value::List(items), Access::Flat(i)) => {
             let at = from_end(*i, items.len())?;
@@ -77,11 +106,15 @@ fn child<'a>(
     }
 }
 
-fn walk<'a>(mut value: &'a mut Value, path: &[Access]) -> Result<&'a mut Value, String> {
+fn walk<'a>(
+    mut value: &'a mut Value,
+    path: &[Access],
+    create: bool,
+) -> Result<&'a mut Value, String> {
     for step in path {
         let mut used = 0;
         loop {
-            (value, used) = child(value, step, used)?;
+            (value, used) = child(value, step, used, create)?;
             if used == 0 {
                 break;
             }
@@ -650,7 +683,8 @@ impl Interp {
             Expr::Index(base, indices) => {
                 let mut values = Vec::new();
                 for i in indices {
-                    values.push(self.index_value(i)?);
+                    let index = self.eval(i)?;
+                    values.push(Atom::from_value(&index)?);
                 }
                 if values.is_empty() {
                     // `m[]` is the element of a matrix without dimensions.
@@ -669,18 +703,18 @@ impl Interp {
     }
 
     /// The element or member at a resolved place, for reading or writing.
-    fn at(&mut self, name: &str, path: &[Access]) -> Result<&mut Value, String> {
+    fn at(&mut self, name: &str, path: &[Access], create: bool) -> Result<&mut Value, String> {
         let value = self
             .var_mut(name)
             .ok_or_else(|| format!("undefined variable: {name}"))?;
-        walk(value, path)
+        walk(value, path, create)
     }
 
     /// Read `a[i]`, `a[[n]]` or `p.x`.
     fn element(&mut self, e: &Expr) -> Result<Value, String> {
         if is_place(e) {
             let (name, path) = self.resolve(e)?;
-            return Ok(self.at(&name, &path)?.clone());
+            return absent_is_null(self.at(&name, &path, false).map(|v| v.clone()));
         }
         // An element of a temporary value, as in `f()[0]`.
         let (base, rest): (&Expr, Expr) = match e {
@@ -700,7 +734,7 @@ impl Interp {
         };
         let mut value = self.eval(base)?;
         let (_, path) = self.resolve(&rest)?;
-        Ok(walk(&mut value, &path)?.clone())
+        absent_is_null(walk(&mut value, &path, false).map(|v| v.clone()))
     }
 
     /// `value` with successive elements replaced by the initialiser's items.
@@ -875,7 +909,7 @@ impl Interp {
             Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
             Expr::Store(place, op, rhs) => {
                 let (name, path) = self.resolve(place)?;
-                let old = self.at(&name, &path)?.clone();
+                let old = self.at(&name, &path, true)?.clone();
                 let mut new = match &**rhs {
                     Expr::InitList(items) => self.initialise(old.clone(), items)?,
                     other => self.eval(other)?,
@@ -883,14 +917,14 @@ impl Interp {
                 if let Some(op) = op {
                     new = self.binary_values(*op, old, new)?;
                 }
-                *self.at(&name, &path)? = new.clone();
+                *self.at(&name, &path, true)? = new.clone();
                 Ok(new)
             }
             Expr::PlaceStep(place, delta, prefix) => {
                 let (name, path) = self.resolve(place)?;
-                let old = self.at(&name, &path)?.clone();
+                let old = self.at(&name, &path, true)?.clone();
                 let new = self.step_value(old.clone(), *delta)?;
-                *self.at(&name, &path)? = new.clone();
+                *self.at(&name, &path, true)? = new.clone();
                 Ok(if *prefix { new } else { old })
             }
             Expr::InitList(_) => Err("{..} is only allowed after =".to_string()),
@@ -957,6 +991,14 @@ impl Interp {
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
             {
                 self.quomod_into(args)
+            }
+            // `copy(src, dst, ...)` changes a `dst` that is a variable.
+            Expr::Call(name, args)
+                if name == "copy"
+                    && matches!(args.len(), 2..=5)
+                    && (matches!(args[1], Expr::Var(_)) || is_place(&args[1])) =>
+            {
+                self.copy_into_place(args)
             }
             // `matfill(m, x[, diagonal])` changes the matrix it is given.
             Expr::Call(name, args)
@@ -1184,13 +1226,27 @@ impl Interp {
         self.binary_values(BinOp::Add, old, step)
     }
 
+    fn copy_into_place(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let src = self.eval(&args[0])?;
+        let mut rest = Vec::new();
+        for a in &args[2..] {
+            rest.push(self.eval(a)?);
+        }
+        let (name, path) = self.resolve(&args[1])?;
+        let target = self.at(&name, &path, false)?;
+        match builtins::copy_into(&src, target, &rest) {
+            Ok(()) => Ok(Value::Null),
+            Err(message) => self.failure("COPY", &[src], message),
+        }
+    }
+
     fn matfill_into(&mut self, args: &[Expr]) -> Result<Value, String> {
         let mut fill = Vec::new();
         for a in &args[1..] {
             fill.push(self.eval(a)?);
         }
         let (name, path) = self.resolve(&args[0])?;
-        let Value::Matrix(m) = self.at(&name, &path)? else {
+        let Value::Matrix(m) = self.at(&name, &path, false)? else {
             return Err("matfill: not a matrix".to_string());
         };
         let side = match m.dims[..] {
@@ -1298,6 +1354,13 @@ impl Interp {
             if let Some(error) = [&lv, &rv].iter().find(|v| matches!(v, Value::Error(_))) {
                 return Ok((*error).clone());
             }
+        }
+        // `list % n` and `list // n` work on each element.
+        if let (BinOp::Mod | BinOp::IntDiv, Value::List(items)) = (op, &lv) {
+            let each = items
+                .iter()
+                .map(|item| self.binary_values(op, item.clone(), rv.clone()));
+            return Ok(Value::List(each.collect::<Result<_, _>>()?));
         }
         if matches!(lv, Value::Object(_)) || matches!(rv, Value::Object(_)) {
             // A matrix combined with an object works on each element.
