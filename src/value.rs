@@ -1,6 +1,7 @@
 //! Values: numbers, strings, null, or functions.
 
 use crate::config::{Config, Mode};
+use crate::matrix::{self, Matrix, Object};
 use crate::number::{self, Num};
 use crate::parser::Expr;
 use num_bigint::BigInt;
@@ -18,6 +19,8 @@ pub enum Value {
     Hash(std::collections::HashMap<String, Value>), // associative array
     File(i64),                       // descriptor of an open or closed file
     Sha1(Box<sha1::Sha1>),           // calc's HASH state
+    Matrix(Box<Matrix>),
+    Object(Box<Object>),
 }
 
 /// The digest of everything fed into a HASH state so far.
@@ -38,6 +41,8 @@ impl PartialEq for Value {
             (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
+            (Value::Matrix(a), Value::Matrix(b)) => a == b,
+            (Value::Object(a), Value::Object(b)) => a == b,
             // Functions are not compared for equality
             _ => false,
         }
@@ -94,6 +99,8 @@ impl Value {
             Value::Str(s) => s.clone(),
             Value::File(fd) => format!("file({fd})"),
             Value::Sha1(_) => "sha1 hash state".to_string(),
+            Value::Matrix(m) => matrix::matrix_text(m, cfg),
+            Value::Object(o) => matrix::object_text(o, cfg),
             Value::Null => String::new(),
             Value::Function(_, _) => String::new(), // Functions don't render
             Value::List(items) => {

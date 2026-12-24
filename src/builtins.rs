@@ -86,13 +86,31 @@ fn f_sgn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer part (truncate toward zero)
 fn f_int(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("int", a, 1)?;
-    Ok(Value::Number(number::trunc(n(a, 0)?)))
+    Ok(match &a[0] {
+        Value::Complex(re, im) => {
+            let (re, im) = (number::trunc(re), number::trunc(im));
+            match im.is_zero() {
+                true => Value::Number(re),
+                false => Value::Complex(re, im),
+            }
+        }
+        _ => Value::Number(number::trunc(n(a, 0)?)),
+    })
 }
 
 // Fractional part
 fn f_frac(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("frac", a, 1)?;
-    Ok(Value::Number(number::frac(n(a, 0)?)))
+    Ok(match &a[0] {
+        Value::Complex(re, im) => {
+            let (re, im) = (number::frac(re), number::frac(im));
+            match im.is_zero() {
+                true => Value::Number(re),
+                false => Value::Complex(re, im),
+            }
+        }
+        _ => Value::Number(number::frac(n(a, 0)?)),
+    })
 }
 
 // Floor
@@ -506,16 +524,119 @@ fn f_btrunc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(number::btrunc(x, places)))
 }
 
-// Prime factorization
-fn f_factor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("factor", a, 1)?;
-    let n = int(a, 0)?.to_i64().ok_or("factor: number too large")?;
+// Every prime factor with multiplicity (an extension; see `factor`)
+fn f_factors(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("factors", a, 1)?;
+    let n = int(a, 0)?.to_i64().ok_or("factors: number too large")?;
     let factors = number::factor(n)?;
     let result_list: Vec<Value> = factors
         .iter()
         .map(|f| Value::Number(Num::from_integer(f.clone())))
         .collect();
     Ok(Value::List(result_list))
+}
+
+// calc's factor(n[, limit[, err]]): the smallest prime factor of |n| that is
+// below |n| and not above |limit|, else 1.
+fn f_factor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("factor", a, 1, 3)?;
+    let x = int(a, 0)?.abs();
+    let limit = match a.len() {
+        1 => BigInt::from(u32::MAX),
+        _ => int(a, 1)?.abs(),
+    };
+    let Some(limit) = limit.to_u64().filter(|&l| l <= u64::from(u32::MAX)) else {
+        return a
+            .get(2)
+            .cloned()
+            .ok_or("factor: limit must be below 2^32".to_string());
+    };
+    smallest_factor(&x, limit).map(|f| integer(f.into()))
+}
+
+/// Miller-Rabin with the first twenty primes as bases, exact below 2^64.
+/// For odd `x > 71`.
+fn probably_prime(x: &BigInt) -> bool {
+    let one = BigInt::one();
+    let less = x - &one;
+    let twos = less.trailing_zeros().unwrap_or(0);
+    let odd = &less >> twos;
+    [
+        2u32, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71,
+    ]
+    .iter()
+    .all(|&base| {
+        let mut y = BigInt::from(base).modpow(&odd, x);
+        if y == one || y == less {
+            return true;
+        }
+        (1..twos).any(|_| {
+            y = &y * &y % x;
+            y == less
+        })
+    })
+}
+
+/// Trial divisors tried one by one before other methods.
+const TRIAL_LIMIT: u64 = 1 << 24;
+
+fn smallest_factor(x: &BigInt, limit: u64) -> Result<u64, String> {
+    if x.is_zero() {
+        // Zero is divisible by everything.
+        return Ok(if limit < 2 { 1 } else { 2 });
+    }
+    // Machine words where possible: most numbers fit, and it is far quicker.
+    let word = x.to_u64();
+    let divides = |d: u64| match word {
+        Some(x) => x % d == 0,
+        None => (x % d).is_zero(),
+    };
+    // Whether `d` may be a proper factor and is still wanted.
+    let fits = |d: u64| d <= limit && word.is_none_or(|x| d < x);
+    let past_root = |d: u64| word.is_some_and(|x| d.saturating_mul(d) > x);
+    if fits(2) && divides(2) {
+        return Ok(2);
+    }
+    let mut d = 3u64;
+    while d <= TRIAL_LIMIT && fits(d) && !past_root(d) {
+        if divides(d) {
+            return Ok(d);
+        }
+        d += 2;
+    }
+    // No factor is left below the square root, or all of those allowed are
+    // ruled out, or the rest is prime.
+    if !fits(d) || past_root(d) || probably_prime(x) {
+        return Ok(1);
+    }
+    // Past here the factor is large. A composite this small then has exactly
+    // two prime factors, so finding either one gives the smaller.
+    let small = x.to_u64().ok_or("factor: search limit too large")?;
+    let one = pollard_rho(small);
+    let least = one.min(small / one);
+    Ok(if least <= limit { least } else { 1 })
+}
+
+/// A proper factor of an odd composite `n`.
+fn pollard_rho(n: u64) -> u64 {
+    let step =
+        |x: u64, c: u64| ((u128::from(x) * u128::from(x) + u128::from(c)) % u128::from(n)) as u64;
+    for c in 1.. {
+        let (mut slow, mut fast, mut divisor) = (2u64, 2u64, 1u64);
+        while divisor == 1 {
+            slow = step(slow, c);
+            fast = step(step(fast, c), c);
+            let (mut a, mut b) = (slow.abs_diff(fast), n);
+            while a != 0 {
+                (a, b) = (b % a, a);
+            }
+            divisor = b;
+        }
+        if divisor != n {
+            return divisor;
+        }
+    }
+    unreachable!("some constant splits a composite")
 }
 
 // Largest prime factor
@@ -4298,6 +4419,8 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
+        Value::Matrix(_) => "matrix",
+        Value::Object(_) => "object",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -4494,9 +4617,10 @@ fn f_issimple(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Same-type test
 fn f_istype(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("istype", a, 2)?;
-    Ok(Value::boolean(
-        std::mem::discriminant(&a[0]) == std::mem::discriminant(&a[1]),
-    ))
+    Ok(Value::boolean(match (&a[0], &a[1]) {
+        (Value::Object(x), Value::Object(y)) => x.kind.name == y.kind.name,
+        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+    }))
 }
 
 // Open-file-descriptor test
@@ -4523,11 +4647,12 @@ fn f_isconfig(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 fn f_isobj(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isobj", a, 1)?;
-    Ok(Value::boolean(false))
+    Ok(Value::boolean(matches!(a[0], Value::Object(_))))
 }
-fn f_isobjtype(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_isobjtype(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isobjtype", a, 1)?;
-    Ok(Value::boolean(false))
+    let name = str_arg("isobjtype", a, 0)?;
+    Ok(Value::boolean(it.obj_types.contains_key(name)))
 }
 fn f_isptr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isptr", a, 1)?;
@@ -5820,6 +5945,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
+        Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
     }))
 }
@@ -6014,6 +6140,8 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
+        Value::Matrix(_) => "matrix",
+        Value::Object(_) => "object",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -6050,6 +6178,8 @@ fn storage_size(v: &Value) -> u64 {
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
         Value::List(items) => items.iter().map(storage_size).sum(),
         Value::Hash(map) => map.values().map(storage_size).sum(),
+        Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
+        Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => 0,
     }
 }
@@ -7453,6 +7583,13 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
 /// Call a builtin. With calc's trailing `eps` argument, the function runs at a
 /// finer precision and its result is rounded to a multiple of `eps`.
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if a.iter()
+        .any(|v| matches!(v, Value::Matrix(_) | Value::Object(_)))
+    {
+        if let Some(result) = crate::matrix::builtin(it, name, a) {
+            return result;
+        }
+    }
     let arity = arity_before_eps(name);
     if arity.map(|arity| arity + 1) != Some(a.len()) {
         return call_plain(it, name, f, a);
@@ -7652,6 +7789,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("bround".to_string(), f_bround as BuiltinFn);
     builtins.insert("btrunc".to_string(), f_btrunc as BuiltinFn);
     builtins.insert("factor".to_string(), f_factor as BuiltinFn);
+    builtins.insert("factors".to_string(), f_factors as BuiltinFn);
     builtins.insert("lfactor".to_string(), f_lfactor as BuiltinFn);
     builtins.insert("ptest".to_string(), f_ptest as BuiltinFn);
     builtins.insert("euler".to_string(), f_euler as BuiltinFn);
@@ -8393,7 +8531,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "isconfig(x)",
             "1 if x is a config value (always 0 here)",
         ),
-        ("isobj", "isobj(x)", "1 if x is an object (always 0 here)"),
+        ("isobj", "isobj(x)", "1 if x is an object made by obj"),
         (
             "isobjtype",
             "isobjtype(x)",
@@ -8435,7 +8573,16 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "btrunc(x[,places])",
             "truncate x to given number of binary places",
         ),
-        ("factor", "factor(n)", "prime factorization (returns list)"),
+        (
+            "factor",
+            "factor(n[,limit[,err]])",
+            "smallest prime factor up to limit, else 1",
+        ),
+        (
+            "factors",
+            "factors(n)",
+            "prime factorization (returns list)",
+        ),
         (
             "lfactor",
             "lfactor(x[,count])",

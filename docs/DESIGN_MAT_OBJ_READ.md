@@ -1,6 +1,8 @@
 # Design: `mat`, `obj` and `read`
 
-Status: proposal, nothing implemented. Reference: `calc help mat`, `calc help obj`,
+Status: implemented (`src/matrix.rs`, `src/eval.rs`). The open questions were
+decided as: `--mcp` allows `read`; matrix builtins still accept lists of lists;
+negative indices stay for lists, not matrices. Reference: `calc help mat`, `calc help obj`,
 `calc help read`.
 
 ## What is missing underneath

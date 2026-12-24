@@ -935,11 +935,18 @@ fn test_prevprime() {
 
 #[test]
 fn test_factor() {
-    let mut it = Interp::new();
-    // factor(12) = [2, 2, 3]
-    let result = it.eval_render("factor(12)").unwrap();
-    // Result is a list: [2, 2, 3]
-    assert!(result.contains("2"));
+    // calc's smallest factor; `factors` lists them all.
+    assert_eq!(render("factor(12)"), "2");
+    assert_eq!(render("factors(12)"), "[2, 2, 3]");
+    assert_eq!(
+        render("print factor(1), factor(0), factor(-35), factor(35, 4), factor(2^32+1)"),
+        "1 2 5 1 641"
+    );
+    assert_eq!(
+        render("print factor(4294967291*4294967279), factor(2^89-1), factor(9, 2)"),
+        "4294967279 1 1"
+    );
+    assert_eq!(render("factor(5, 2^32, -7)"), "-7");
 }
 
 #[test]
@@ -4367,4 +4374,82 @@ fn test_values_that_used_to_hang_are_errors() {
     ] {
         assert!(Interp::new().eval_str(src).is_err(), "{src}");
     }
+}
+
+#[test]
+fn test_matrices() {
+    // calc's results for the same statements.
+    assert_eq!(
+        render("mat A[2,2] = {1,2,3,4}; A"),
+        "mat [2,2] (4 elements, 4 nonzero):\n  [0,0] = 1\n  [0,1] = 2\n  [1,0] = 3\n  [1,1] = 4"
+    );
+    assert_eq!(
+        render("mat A[2,2] = {1,2,3,4}; B = A^2; print B[0,0], B[[3]], det(A), A == A, A != B"),
+        "7 22 -2 1 1"
+    );
+    assert_eq!(
+        render("mat A[3] = {2,3,5}; A += {3,4,5}; A -= {,1,2}; print A[0], A[1], A[2]"),
+        "0 6 8"
+    );
+    assert_eq!(
+        render("mat G[2][3]; G[1][2] = 5; G[1,2]++; print G[1,2], size(G), size(G[0])"),
+        "6 2 3"
+    );
+    assert_eq!(
+        render("mat A[-1:1]; A[-1] = 4; mat D[] = {1,,3,}; print matmin(A,1), A[-1], size(D)"),
+        "-1 4 4"
+    );
+    assert_eq!(
+        render(
+            "define f(n) { local i, mat_; local mat a[n]; for (i = 0; i < n; i++) a[i] = i^2; \
+                return a; } print f(5)[4], matsum(f(4))"
+        ),
+        "16 14"
+    );
+    assert_eq!(
+        render("mat I[3,3]; matfill(I, 0, 1); print isident(I), mattrace(I)"),
+        "1 3"
+    );
+    for src in [
+        "mat A[2]; A[2]",
+        "mat A[2,2] = {1,2,2,4}; inverse(A)",
+        "mat A[2]; mat B[3]; A + B",
+        "mat A[100000,100000]",
+        "mat A[2] = {1,2,3}",
+    ] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn test_objects() {
+    let src = "obj surd {a, b}; \
+        define surd_print(x) { print \"surd(\" : x.a : \",\" : x.b : \")\" : ; } \
+        define surd_add(x, y) { local r; obj surd r; r.x = 0; return r; } \
+        obj surd s = {1, 2}; s; s.a += 4; s.b++; s; print s, isobj(s), size(s), s[[0]]";
+    let e = Interp::new().eval_render(src);
+    assert!(e.is_ok(), "{e:?}");
+    assert_eq!(
+        render(
+            "obj v {x}; define v_mul(a, b) { local r; obj v r; r.x = a.x * b.x; return r; } \
+             obj v p = {3}; q = p^5; print q.x, p == p, p != q, isobjtype(\"v\"); p"
+        ),
+        "243 1 1 1\nobj v {3}"
+    );
+    assert!(Interp::new().eval_str("obj w {x}; obj w p; p + p").is_err());
+}
+
+#[test]
+fn test_read_files() {
+    let dir = std::env::temp_dir().join(format!("rcalc-read-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("lib.cal");
+    std::fs::write(&lib, "define sq(x) = x*x;\nread -once inner;\n").unwrap();
+    std::fs::write(dir.join("inner.cal"), "global g = 5;\nread -once lib;\n").unwrap();
+    let name = lib.to_str().unwrap();
+    assert_eq!(render(&format!("read -once \"{name}\"; sq(g)")), "25");
+    assert!(Interp::new().eval_str("read no_such_file").is_err());
+    // `read` is still usable as a variable.
+    assert_eq!(render("read = 3; read + 1"), "4");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
