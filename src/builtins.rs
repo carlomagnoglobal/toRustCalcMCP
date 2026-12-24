@@ -3722,21 +3722,26 @@ use crc::{Crc, CRC_32_CKSUM};
 use md5;
 use sha1::{Digest, Sha1};
 
-// SHA-1 hash
+// SHA-1 hash, with calc's state model: sha1() is the initial state,
+// sha1(h, x, ...) feeds a state, sha1(x, ...) feeds a new one, and sha1(h)
+// gives the number.
 fn f_sha1(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("sha1", a, 1)?;
-    let data = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("sha1: argument must be a string".to_string()),
+    let (mut state, data) = match a.first() {
+        Some(Value::Sha1(state)) if a.len() == 1 => {
+            return Ok(integer(crate::value::sha1_digest(state)));
+        }
+        Some(Value::Sha1(state)) => (state.clone(), &a[1..]),
+        _ => (Box::new(Sha1::new()), a),
     };
-
-    let mut hasher = Sha1::new();
-    hasher.update(data.as_bytes());
-    let result = hasher.finalize();
-
-    // Convert to hex string
-    let hex_string = result.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(Value::Str(hex_string))
+    for value in data {
+        match value {
+            Value::Str(s) => state.update(s.as_bytes()),
+            // calc hashes other types from its internal encoding, so a
+            // digest of them here would not agree with calc's.
+            _ => return Err("sha1: only strings can be hashed".to_string()),
+        }
+    }
+    Ok(Value::Sha1(state))
 }
 
 // MD5 hash
@@ -4289,6 +4294,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
         Value::File(_) => "file",
+        Value::Sha1(_) => "hash state",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -4382,7 +4388,9 @@ fn f_isassoc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Hash test (alias semantics of isassoc for our value model)
 fn f_ishash(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ishash", a, 1)?;
-    Ok(Value::boolean(matches!(&a[0], Value::Hash(_))))
+    // calc's HASH states, not associative arrays; 2 is its number for SHA-1.
+    let kind = if matches!(a[0], Value::Sha1(_)) { 2 } else { 0 };
+    Ok(integer(BigInt::from(kind)))
 }
 
 // Matrix test: list of equal-length lists
@@ -5808,7 +5816,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => !s.is_empty(),
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
-        Value::Function(_, _) | Value::File(_) => true,
+        Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Null => false,
     }))
 }
@@ -6002,6 +6010,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
         Value::File(_) => "file",
+        Value::Sha1(_) => "hash state",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -6038,7 +6047,7 @@ fn storage_size(v: &Value) -> u64 {
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
         Value::List(items) => items.iter().map(storage_size).sum(),
         Value::Hash(map) => map.values().map(storage_size).sum(),
-        Value::Null | Value::File(_) | Value::Function(_, _) => 0,
+        Value::Null | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => 0,
     }
 }
 
@@ -8335,7 +8344,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("islist", "islist(x)", "1 if x is a list"),
         ("isnull", "isnull(x)", "1 if x is null"),
         ("isassoc", "isassoc(x)", "1 if x is an associative array"),
-        ("ishash", "ishash(x)", "1 if x is a hash/associative array"),
+        ("ishash", "ishash(x)", "2 for a SHA-1 state, else 0"),
         (
             "ismat",
             "ismat(x)",
@@ -8816,7 +8825,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "havercosine: (1 + cos(x)) / 2",
         ),
         // Cryptographic & hashing (Phase 6.6)
-        ("sha1", "sha1(str)", "SHA-1 hash (returns hex string)"),
+        (
+            "sha1",
+            "sha1([h,] s...)",
+            "SHA-1 state; sha1(h) gives the number",
+        ),
         ("md5", "md5(str)", "MD5 hash (returns hex string)"),
         ("crc32", "crc32(str)", "CRC32 checksum (returns integer)"),
         // Residue class & modular operations (Phase 6.7)

@@ -17,6 +17,14 @@ pub enum Value {
     List(Vec<Value>),                // homogeneous list
     Hash(std::collections::HashMap<String, Value>), // associative array
     File(i64),                       // descriptor of an open or closed file
+    Sha1(Box<sha1::Sha1>),           // calc's HASH state
+}
+
+/// The digest of everything fed into a HASH state so far.
+pub fn sha1_digest(state: &sha1::Sha1) -> BigInt {
+    use sha1::Digest;
+    let digest = state.clone().finalize();
+    BigInt::from_bytes_be(num_bigint::Sign::Plus, &digest)
 }
 
 impl PartialEq for Value {
@@ -27,6 +35,7 @@ impl PartialEq for Value {
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Null, Value::Null) => true,
             (Value::File(a), Value::File(b)) => a == b,
+            (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
             // Functions are not compared for equality
@@ -84,6 +93,7 @@ impl Value {
             }
             Value::Str(s) => s.clone(),
             Value::File(fd) => format!("file({fd})"),
+            Value::Sha1(_) => "sha1 hash state".to_string(),
             Value::Null => String::new(),
             Value::Function(_, _) => String::new(), // Functions don't render
             Value::List(items) => {

@@ -2008,18 +2008,20 @@ fn test_hav_alias() {
 fn test_sha1_empty() {
     let mut it = Interp::new();
     // SHA-1 of empty string
-    let result = it.eval_render("sha1(\"\")").unwrap();
+    let result = it.eval_render("c = base(16); sha1(sha1(\"\"))").unwrap();
     // SHA-1 of "" is da39a3ee5e6b4b0d3255bfef95601890afd80709
-    assert_eq!(result.trim(), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    assert_eq!(result.trim(), "0xda39a3ee5e6b4b0d3255bfef95601890afd80709");
 }
 
 #[test]
 fn test_sha1_hello() {
     let mut it = Interp::new();
     // SHA-1 of "hello"
-    let result = it.eval_render("sha1(\"hello\")").unwrap();
+    let result = it
+        .eval_render("c = base(16); sha1(sha1(\"hello\"))")
+        .unwrap();
     // SHA-1 of "hello" is aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d
-    assert_eq!(result.trim(), "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d");
+    assert_eq!(result.trim(), "0xaaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d");
 }
 
 #[test]
@@ -3422,7 +3424,7 @@ fn test_islist_isnull_ishash() {
     let mut it = Interp::new();
     assert_eq!(it.eval_render("islist(list(1,2))").unwrap(), "1");
     assert_eq!(it.eval_render("islist(5)").unwrap(), "0");
-    assert_eq!(it.eval_render("ishash(assoc(\"a\", 1))").unwrap(), "1");
+    assert_eq!(it.eval_render("ishash(assoc(\"a\", 1))").unwrap(), "0"); // as calc
     assert_eq!(it.eval_render("isassoc(assoc(\"a\", 1))").unwrap(), "1");
 }
 
@@ -3896,7 +3898,10 @@ fn test_free_noops_and_runtime() {
 fn test_hash_known_vectors() {
     let mut it = torustcalcmcp::eval::Interp::new();
     for (expr, want) in [
-        ("sha1(\"abc\")", "a9993e364706816aba3e25717850c26c9cd0d89d"),
+        (
+            "sha1(sha1(\"abc\"))",
+            "968236873715988614170569073515315707566766479517",
+        ),
         ("md5(\"abc\")", "900150983cd24fb0d6963f7d28e17f72"),
         ("crc32(\"123456789\")", "1985902208"),
     ] {
@@ -4340,4 +4345,14 @@ fn test_assignments_print_nothing() {
         render("x = 2, x = 3; if (1) x = 4; print x = 2; x = 1; x"),
         "2\n1"
     );
+}
+
+#[test]
+fn test_sha1_states() {
+    // calc's results for the same expressions.
+    let src = "h = sha1(); h; h = sha1(h, \"x\", \"y\"); h == sha1(\"xy\"); h == sha1(\"x\"); \
+               ishash(h); ishash(assoc())";
+    assert_eq!(render(src), "sha1 hash state\n1\n0\n2\n0");
+    assert_eq!(render("sha1()"), "sha1 hash state");
+    assert!(Interp::new().eval_str("sha1(1)").is_err());
 }
