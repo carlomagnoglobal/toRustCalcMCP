@@ -1,16 +1,19 @@
 //! Builtin functions (~40 of them).
 
+use crate::block::{self, copy_into, Block};
 use crate::config::Mode;
 use crate::errors;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::parser::BinOp;
+use crate::rand;
 use crate::value::Value;
 use crate::value::{Assoc, Atom};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::rc::Rc;
 
 fn argc(name: &str, args: &[Value], expected: usize) -> Result<(), String> {
     if args.len() != expected {
@@ -1230,13 +1233,68 @@ fn f_zeta(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(number::zeta(n(a, 0)?, &eps)?))
 }
 
-// Random integer
-fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("rand", a, 0)?;
-    let r = number::rand(&mut it.rng_seed);
-    Ok(Value::Number(Num::from_integer(BigInt::from(r))))
+/// Whether `rand`, `srand` and `randbit` are calc's: a digits file is named, or
+/// `srand` has been given a table.
+fn uses_calc_rand(it: &Interp) -> bool {
+    it.calc_rand.is_some() || std::env::var_os(rand::DIGITS_VARIABLE).is_some()
 }
 
+fn rand_defaults(it: &mut Interp) -> Result<Rc<rand::Defaults>, String> {
+    if it.rand_defaults.is_none() {
+        it.rand_defaults = Some(Rc::new(rand::Defaults::load()?));
+    }
+    it.rand_defaults
+        .clone()
+        .ok_or_else(|| "rand: no table".to_string())
+}
+
+/// The generator in use, starting it as `srand(0)` would.
+fn calc_rand(it: &mut Interp) -> Result<&mut rand::Generator, String> {
+    if it.calc_rand.is_none() {
+        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0])?);
+    }
+    it.calc_rand
+        .as_mut()
+        .ok_or_else(|| "rand: no generator".to_string())
+}
+
+/// `count` random bits as a number, highest first.
+fn random_bits(generator: &mut rand::Generator, count: u64) -> BigInt {
+    let mut bits = BigInt::from(0);
+    generator.take(count, |part, n| {
+        bits = (std::mem::take(&mut bits) << n) | BigInt::from(part)
+    });
+    bits
+}
+
+/// `rand([[min, ] beyond])` with calc's generator; else a 32-bit integer.
+fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if !uses_calc_rand(it) {
+        argc("rand", a, 0)?;
+        let r = number::rand(&mut it.rng_seed);
+        return Ok(Value::Number(Num::from_integer(BigInt::from(r))));
+    }
+    argc_range("rand", a, 0, 2)?;
+    let (low, beyond) = match a.len() {
+        0 => (BigInt::from(0), BigInt::from(1) << 64u32),
+        1 => (BigInt::from(0), int(a, 0)?),
+        _ => (int(a, 0)?, int(a, 1)?),
+    };
+    let span = beyond - &low;
+    if !span.is_positive() || span.bits() > 1_000_000 {
+        return Err("rand: range out of bounds".to_string());
+    }
+    let generator = calc_rand(it)?;
+    // As many bits as the largest offset has, until one is in range.
+    let width = (&span - 1u32).bits();
+    let offset = loop {
+        let offset = random_bits(generator, width);
+        if offset < span {
+            break offset;
+        }
+    };
+    Ok(integer(low + offset))
+}
 // Random float [0, 1)
 fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("random", a, 0)?;
@@ -1257,18 +1315,16 @@ fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if count.unsigned_abs() > 1_000_000 {
         return Err("randbit: count too large".to_string());
     }
-    let mut bits = BigInt::from(0);
-    for _ in 0..count.unsigned_abs() {
-        bits = (bits << 1u32) | BigInt::from(number::randbit(&mut it.rng_seed));
-    }
-    let result = if count > 0 {
-        bits
+    let size = count.unsigned_abs();
+    let bits = if uses_calc_rand(it) {
+        random_bits(calc_rand(it)?, size)
     } else {
-        BigInt::from(count.unsigned_abs())
+        (0..size).fold(BigInt::from(0), |bits, _| {
+            (bits << 1u32) | BigInt::from(number::randbit(&mut it.rng_seed))
+        })
     };
-    Ok(Value::Number(Num::from_integer(result)))
+    Ok(integer(if count > 0 { bits } else { BigInt::from(size) }))
 }
-
 // Set random seed
 fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("seed", a, 1)?;
@@ -1277,11 +1333,43 @@ fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(BigInt::from(s as i64))))
 }
 
-// Set random seed (alias)
+/// calc's `srand([seed, table or state])`, returning the state before. An
+/// integer seed without a digits file seeds the port's own generator.
 fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    f_seed(it, a)
+    argc_range("srand", a, 0, 1)?;
+    let table = |items: &[Value]| {
+        let low = |v: &Value| match v {
+            Value::Number(n) if n.is_integer() => {
+                let modulus = BigInt::from(1) << 64u32;
+                let low = ((n.numer() % &modulus) + &modulus) % &modulus;
+                low.to_u64().ok_or("srand: value out of range")
+            }
+            _ => Err("srand: the table holds integers"),
+        };
+        items.iter().map(low).collect::<Result<Vec<_>, _>>()
+    };
+    let next = match a.first() {
+        None => return Ok(Value::Rand(Box::new(calc_rand(it)?.clone()))),
+        Some(Value::Rand(state)) => (**state).clone(),
+        Some(Value::List(items)) => rand::Generator::new(&table(items)?)?,
+        Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?)?,
+        Some(_) if !uses_calc_rand(it) => return f_seed(it, a),
+        Some(_) => {
+            let seed = int(a, 0)?;
+            if seed.is_negative() {
+                return Err("srand: negative seeds are reserved".to_string());
+            }
+            let chunks = seed.magnitude().to_u64_digits();
+            rand_defaults(it)?.seeded(&chunks)?
+        }
+    };
+    // Without a digits file there may be no state before this one.
+    if uses_calc_rand(it) {
+        calc_rand(it)?;
+    }
+    let old = it.calc_rand.replace(next);
+    Ok(old.map_or(Value::Null, |state| Value::Rand(Box::new(state))))
 }
-
 // Set random seed (alias)
 fn f_srandom(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     f_seed(it, a)
@@ -1412,6 +1500,15 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "leadzero" => flag(it.cfg.leadzero),
         "fullzero" => flag(it.cfg.fullzero),
         "fraction_space" => flag(it.cfg.fraction_space),
+        // Warnings calc gives and the port does not; kept for scripts.
+        "redecl_warn" | "dupvar_warn" => {
+            let old = *it.debug_levels.get(&name).unwrap_or(&1);
+            if a.len() == 2 {
+                let on = !n(a, 1)?.is_zero();
+                it.debug_levels.insert(name, i64::from(on));
+            }
+            return Ok(Value::boolean(old != 0));
+        }
         // calc's default is 24, to the nearest even.
         "outround" | "appr" => {
             let preset = if name == "appr" { 24 } else { it.cfg.outround };
@@ -2479,10 +2576,17 @@ fn f_errmax(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Get last error code
 fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("errno", a, 0)?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        it.last_errno,
-    ))))
+    argc_range("errno", a, 0, 1)?;
+    // `errno(n)` sets the number and gives the one before.
+    let old = it.last_errno;
+    match a.first() {
+        None => {}
+        Some(Value::Str(name)) => {
+            it.last_errno = errors::code(name).ok_or("errno: unknown error name")?;
+        }
+        Some(_) => it.last_errno = int(a, 0)?.to_i64().ok_or("errno: out of range")?,
+    }
+    Ok(integer(BigInt::from(old)))
 }
 
 // Get error message for error code
@@ -2531,7 +2635,14 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Register a new error type
 fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("newerror", a, 1, 2)?;
+    argc_range("newerror", a, 0, 2)?;
+    // calc's message for a missing or empty one.
+    let unnamed = [Value::Str("???".to_string())];
+    let a = match a {
+        [] => &unnamed[..],
+        [Value::Str(s)] if s.is_empty() => &unnamed[..],
+        _ => a,
+    };
     // calc's form takes only the message and picks the next free code.
     let code = match a.len() {
         // The same message keeps the code it was first given.
@@ -3456,76 +3567,156 @@ fn f_mkdir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Phase 6.2: Memory & Stack Management
 
-// Allocate memory block
+/// An argument that may be left out or blank.
+fn size_arg(name: &str, a: &[Value], at: usize, preset: usize) -> Result<usize, String> {
+    match a.get(at) {
+        None | Some(Value::Null) => Ok(preset),
+        _ => int(a, at)?
+            .to_usize()
+            .ok_or_else(|| format!("{name}: size out of range")),
+    }
+}
+
+fn named_block(it: &Interp, key: &Value) -> Option<Block> {
+    let found = match key {
+        Value::Str(name) => {
+            let named = |b: &&Block| b.named.as_ref().is_some_and(|n| &*n.1 == name);
+            it.named_blocks.iter().find(named)
+        }
+        Value::Number(n) if n.is_integer() => it.named_blocks.get(n.numer().to_usize()?),
+        _ => None,
+    };
+    found.cloned()
+}
+
+/// `blk([len[, chunk]])` and `blk(name or block[, len[, chunk]])`.
 fn f_blk(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("blk", a, 1)?;
-    let size = int(a, 0)?.to_usize().ok_or("blk: size out of range")?;
-
-    let block_id = it.next_block_id;
-    it.memory_blocks.insert(block_id, vec![0; size]);
-    it.next_block_id += 1;
-
-    Ok(Value::Number(Num::from_integer(BigInt::from(block_id))))
+    argc_range("blk", a, 0, 3)?;
+    let block = match a.first() {
+        Some(Value::Block(b)) => (**b).clone(),
+        Some(Value::Str(name)) => match named_block(it, &a[0]) {
+            Some(b) => b,
+            None => {
+                let id = it.named_blocks.len();
+                let len = size_arg("blk", a, 1, 0)?;
+                let chunk = size_arg("blk", a, 2, block::DEFAULT_CHUNK)?;
+                let b = Block::new(len, chunk, Some((id, name.as_str().into())))?;
+                it.named_blocks.push(b.clone());
+                b
+            }
+        },
+        _ => {
+            argc_range("blk", a, 0, 2)?;
+            let len = size_arg("blk", a, 0, 0)?;
+            let chunk = size_arg("blk", a, 1, block::DEFAULT_CHUNK)?;
+            return Ok(Value::Block(Box::new(Block::new(len, chunk, None)?)));
+        }
+    };
+    let len = size_arg("blk", a, 1, block.len())?;
+    let chunk = size_arg("blk", a, 2, block.chunk())?;
+    // A freed named block gets its memory back.
+    if len != block.len() || chunk != block.chunk() || block.capacity() == 0 {
+        block.resize(len, chunk)?;
+    }
+    Ok(Value::Block(Box::new(block)))
 }
 
-// Copy memory block
+/// The new value of the destination of `copy`, `blkcpy` or `poke`.
+pub(crate) fn write_into(it: &mut Interp, name: &str, a: &[Value]) -> Result<Value, String> {
+    let arg = |at: usize| a.get(at).cloned().unwrap_or(Value::Null);
+    let (src, mut dst, rest) = match name {
+        "copy" => (arg(0), arg(1), [arg(2), arg(3), arg(4)]),
+        // `blkcpy(dst, src, num, dsi, ssi)`
+        "blkcpy" => (arg(1), arg(0), [arg(4), arg(2), arg(3)]),
+        _ => {
+            argc("poke", a, 3)?;
+            let Value::Block(b) = &a[0] else {
+                return Err("poke: not a block".to_string());
+            };
+            let at = size_arg("poke", a, 1, 0)?;
+            let value = int(a, 2)?.to_u8().ok_or("poke: value must be 0-255")?;
+            if at >= b.len() {
+                return Err(format!("poke: offset {at} out of bounds"));
+            }
+            b.write(at, &[value])?;
+            return Ok(a[0].clone());
+        }
+    };
+    match (&src, &dst) {
+        (_, Value::File(_)) => copy_to_file(it, &src, &dst, &rest)?,
+        (Value::File(_), _) => {
+            let idx = fd_index("copy", it, fd_arg("copy", std::slice::from_ref(&src))?)?;
+            let bytes = std::fs::read(&it.open_files[idx].0).map_err(|_| "E_COPYF_2")?;
+            let whole = Block::new(0, bytes.len().max(1), None)?;
+            whole.write(0, &bytes)?;
+            copy_into(&Value::Block(Box::new(whole)), &mut dst, &rest)?;
+        }
+        _ => copy_into(&src, &mut dst, &rest)?,
+    }
+    Ok(dst)
+}
+
+/// Copy octets to a file, at its position unless one is given.
+fn copy_to_file(it: &mut Interp, src: &Value, dst: &Value, rest: &[Value]) -> Result<(), String> {
+    let bytes = block::octets(src, false)?;
+    let start = size_arg("copy", rest, 0, 0)?;
+    let left = bytes.len().checked_sub(start).ok_or("E_COPY_02")?;
+    let count = size_arg("copy", rest, 1, left)?;
+    if count > left {
+        return Err("E_COPY_05".to_string());
+    }
+    let fd = fd_arg("copy", std::slice::from_ref(dst))?;
+    let idx = fd_index("copy", it, fd)?;
+    let at = size_arg("copy", rest, 2, it.open_files[idx].1 as usize)?;
+    it.open_files[idx].1 = at as u64;
+    write_file("copy", it, fd, &bytes[start..start + count]).map_err(|_| "E_COPYF_3".to_string())
+}
+
+/// `copy(src, dst[, ssi[, num[, dsi]]])` with a destination that is not a
+/// variable gives the changed destination.
+fn f_copy(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("copy", a, 2, 5)?;
+    write_into(it, "copy", a)
+}
+
 fn f_blkcpy(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("blkcpy", a, 3)?;
-    let dest_id = int(a, 0)?.to_i64().ok_or("blkcpy: dest out of range")?;
-    let src_id = int(a, 1)?.to_i64().ok_or("blkcpy: src out of range")?;
-    let size = int(a, 2)?.to_usize().ok_or("blkcpy: size out of range")?;
-
-    let src = it
-        .memory_blocks
-        .get(&src_id)
-        .ok_or("blkcpy: source block not found")?
-        .clone();
-
-    if size > src.len() {
-        return Err("blkcpy: size exceeds source block".to_string());
-    }
-
-    let dest = it
-        .memory_blocks
-        .get_mut(&dest_id)
-        .ok_or("blkcpy: destination block not found")?;
-
-    if size > dest.len() {
-        return Err("blkcpy: size exceeds destination block".to_string());
-    }
-
-    dest[..size].copy_from_slice(&src[..size]);
-
-    Ok(Value::Number(Num::from_integer(BigInt::from(size as i64))))
+    argc_range("blkcpy", a, 2, 5)?;
+    write_into(it, "blkcpy", a)
 }
 
-// Free memory block
+/// Free a named block, given as itself, its name or its number.
 fn f_blkfree(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("blkfree", a, 1)?;
-    let block_id = int(a, 0)?
-        .to_i64()
-        .ok_or("blkfree: block_id out of range")?;
+    match &a[0] {
+        Value::Block(b) => b.free(),
+        key => named_block(it, key)
+            .ok_or("blkfree: block not found")?
+            .free(),
+    }
+    Ok(Value::Null)
+}
 
-    match it.memory_blocks.remove(&block_id) {
-        Some(_) => Ok(Value::Number(Num::zero())),
-        None => Err("blkfree: block not found".to_string()),
+fn live_blocks(it: &Interp) -> usize {
+    it.named_blocks.iter().filter(|b| b.capacity() > 0).count()
+}
+
+/// `blocks()` counts the named blocks in use; `blocks(id)` gives one.
+fn f_blocks(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("blocks", a, 0, 1)?;
+    match a.first() {
+        Some(id @ Value::Number(_)) => named_block(it, id)
+            .map(|b| Value::Block(Box::new(b)))
+            .ok_or_else(|| "blocks: no such block".to_string()),
+        _ => Ok(integer(BigInt::from(live_blocks(it)))),
     }
 }
 
-// Get number of allocated blocks
-fn f_blocks(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("blocks", a, 0)?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        it.memory_blocks.len() as i64,
-    ))))
-}
-
-// Free all memory (clears all blocks)
+/// Free every named block, returning how many there were.
 fn f_free(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("free", a, 0)?;
-    let count = it.memory_blocks.len();
-    it.memory_blocks.clear();
-    Ok(Value::Number(Num::from_integer(BigInt::from(count as i64))))
+    let count = live_blocks(it);
+    it.named_blocks.iter().for_each(Block::free);
+    Ok(integer(BigInt::from(count)))
 }
 
 // Free all global variables
@@ -3566,91 +3757,43 @@ fn f_depth(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Additional Memory Management Functions (Phase 6.2 extended - memory address functions)
 
-// Get size of allocated memory block
-fn f_blksize(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn block_arg<'a>(name: &str, a: &'a [Value]) -> Result<&'a Block, String> {
+    match a.first() {
+        Some(Value::Block(b)) => Ok(b),
+        _ => Err(format!("{name}: not a block")),
+    }
+}
+
+/// The length of a block.
+fn f_blksize(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("blksize", a, 1)?;
-    let block_id = int(a, 0)?
-        .to_i64()
-        .ok_or("blksize: block id out of range")?;
-
-    if let Some(block) = it.memory_blocks.get(&block_id) {
-        Ok(Value::Number(Num::from_integer(BigInt::from(
-            block.len() as i64
-        ))))
-    } else {
-        Err(format!("blksize: block {} not allocated", block_id))
-    }
+    Ok(integer(BigInt::from(block_arg("blksize", a)?.len())))
 }
 
-// Read byte from memory block at offset
-fn f_peek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_peek(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("peek", a, 2)?;
-    let block_id = int(a, 0)?.to_i64().ok_or("peek: block id out of range")?;
-    let offset = int(a, 1)?.to_usize().ok_or("peek: offset out of range")?;
-
-    if let Some(block) = it.memory_blocks.get(&block_id) {
-        if offset < block.len() {
-            Ok(Value::Number(Num::from_integer(BigInt::from(
-                block[offset] as i64,
-            ))))
-        } else {
-            Err(format!(
-                "peek: offset {} out of bounds for block {}",
-                offset, block_id
-            ))
-        }
-    } else {
-        Err(format!("peek: block {} not allocated", block_id))
-    }
+    let bytes = block_arg("peek", a)?.bytes();
+    let at = size_arg("peek", a, 1, 0)?;
+    let octet = bytes
+        .get(at)
+        .ok_or_else(|| format!("peek: offset {at} out of bounds"))?;
+    Ok(integer(BigInt::from(*octet)))
 }
 
-// Write byte to memory block at offset
 fn f_poke(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("poke", a, 3)?;
-    let block_id = int(a, 0)?.to_i64().ok_or("poke: block id out of range")?;
-    let offset = int(a, 1)?.to_usize().ok_or("poke: offset out of range")?;
-    let value = int(a, 2)?.to_u8().ok_or("poke: value must be 0-255")?;
-
-    if let Some(block) = it.memory_blocks.get_mut(&block_id) {
-        if offset < block.len() {
-            block[offset] = value;
-            Ok(Value::Number(Num::zero()))
-        } else {
-            Err(format!(
-                "poke: offset {} out of bounds for block {}",
-                offset, block_id
-            ))
-        }
-    } else {
-        Err(format!("poke: block {} not allocated", block_id))
-    }
+    write_into(it, "poke", a)
 }
 
-// Read multiple bytes from memory block (returns as string)
-fn f_memread(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+/// Octets of a block as a string.
+fn f_memread(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("memread", a, 3)?;
-    let block_id = int(a, 0)?
-        .to_i64()
-        .ok_or("memread: block id out of range")?;
-    let offset = int(a, 1)?
-        .to_usize()
-        .ok_or("memread: offset out of range")?;
-    let size = int(a, 2)?.to_usize().ok_or("memread: size out of range")?;
-
-    if let Some(block) = it.memory_blocks.get(&block_id) {
-        if offset + size <= block.len() {
-            let data = &block[offset..offset + size];
-            let result = String::from_utf8_lossy(data).to_string();
-            Ok(Value::Str(result))
-        } else {
-            Err(format!(
-                "memread: read extends beyond block {} bounds",
-                block_id
-            ))
-        }
-    } else {
-        Err(format!("memread: block {} not allocated", block_id))
-    }
+    let bytes = block_arg("memread", a)?.bytes();
+    let at = size_arg("memread", a, 1, 0)?;
+    let size = size_arg("memread", a, 2, 0)?;
+    let data = bytes
+        .get(at..at.saturating_add(size))
+        .ok_or("memread: read extends beyond the block")?;
+    Ok(Value::Str(String::from_utf8_lossy(data).into_owned()))
 }
 
 // Phase 6.4: Command & Script Functions
@@ -4371,6 +4514,7 @@ fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let text = match it.error_messages.get(&code) {
         Some(message) => message.clone(),
         None if code == 0 => "No error".to_string(),
+        None if code == 10001 => "Division by zero".to_string(),
         None => errors::name(code),
     };
     Ok(Value::Str(text))
@@ -4565,6 +4709,9 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
         Value::Settings(_) => "config",
+        Value::Block(_) => "block",
+        Value::Pointer(_) => "pointer",
+        Value::Rand(_) => "rand",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -4790,7 +4937,7 @@ fn f_isfile(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // one of those types here, so these correctly return 0.
 fn f_isrand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isrand", a, 1)?;
-    Ok(Value::boolean(false))
+    Ok(Value::boolean(matches!(a[0], Value::Rand(_))))
 }
 fn f_israndom(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("israndom", a, 1)?;
@@ -4809,13 +4956,29 @@ fn f_isobjtype(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let name = str_arg("isobjtype", a, 0)?;
     Ok(Value::boolean(it.obj_types.contains_key(name)))
 }
-fn f_isptr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_isptr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isptr", a, 1)?;
-    Ok(Value::boolean(false))
+    // 1 for a pointer to an octet, 2 for one to a value, as calc.
+    let kind = match &a[0] {
+        Value::Pointer(place) => {
+            let mut container = (**place).clone();
+            container.path.pop();
+            let in_block =
+                !place.path.is_empty() && matches!(it.load(&container, false), Ok(Value::Block(_)));
+            2 - i64::from(in_block)
+        }
+        _ => 0,
+    };
+    Ok(integer(BigInt::from(kind)))
 }
 fn f_isblk(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isblk", a, 1)?;
-    Ok(Value::boolean(false))
+    // 1 for an unnamed block, 2 for a named one, as calc.
+    let kind = match &a[0] {
+        Value::Block(b) => 1 + i64::from(b.named.is_some()),
+        _ => 0,
+    };
+    Ok(integer(BigInt::from(kind)))
 }
 fn f_isoctet(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isoctet", a, 1)?;
@@ -5422,7 +5585,12 @@ fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("size", a, 1)?;
     let size = match &a[0] {
         Value::Null => 0,
-        Value::Number(_) | Value::Complex(..) | Value::Sha1(_) => 1,
+        Value::Block(b) => b.len(),
+        Value::Number(_)
+        | Value::Complex(..)
+        | Value::Sha1(_)
+        | Value::Pointer(_)
+        | Value::Rand(_) => 1,
         Value::Str(s) => s.split('\0').next().map_or(0, str::len),
         Value::List(items) => items.len(),
         Value::Hash(map) => map.len(),
@@ -6140,71 +6308,6 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
 
 // copy(src, dst): dst with the leading elements replaced by src's elements
 // (upstream copies via out-parameter; values are immutable here, so we return it)
-fn f_copy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("copy", a, 2, 5)?;
-    let mut target = a[1].clone();
-    copy_into(&a[0], &mut target, &a[2..])?;
-    Ok(target)
-}
-
-/// calc's `copy(src, dst[, ssi[, num[, dsi]]])`: `num` elements of `src` from
-/// `ssi` on replace those of `dst` from `dsi`. A failure names calc's error.
-pub(crate) fn copy_into(src: &Value, dst: &mut Value, rest: &[Value]) -> Result<(), String> {
-    let position = |at: usize, error: &str| -> Result<Option<usize>, String> {
-        match rest.get(at) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::Number(n)) if n.is_integer() && !n.is_negative() => n
-                .numer()
-                .to_usize()
-                .map(Some)
-                .ok_or_else(|| error.to_string()),
-            _ => Err(error.to_string()),
-        }
-    };
-    let start = position(0, "E_COPY_04")?.unwrap_or(0);
-    let count = position(1, "E_COPY_01")?;
-    let at = position(2, "E_COPY_06")?.unwrap_or(0);
-    // How many elements to take from `from`, and whether `to` has room.
-    let span = |from: usize, to: usize| -> Result<usize, String> {
-        let left = from.checked_sub(start).ok_or("E_COPY_02")?;
-        let count = count.unwrap_or(left);
-        if count > left {
-            return Err("E_COPY_05".to_string());
-        }
-        if at > to || count > to - at {
-            return Err("E_COPY_07".to_string());
-        }
-        Ok(count)
-    };
-    if let (Value::Str(from), Value::Str(to)) = (src, &*dst) {
-        // A string keeps its length: what does not fit is dropped.
-        let from: Vec<char> = from.chars().collect();
-        let mut out: Vec<char> = to.chars().collect();
-        let left = from.len().checked_sub(start).ok_or("E_COPY_02")?;
-        let count = count.unwrap_or(left);
-        if count > left {
-            return Err("E_COPY_05".to_string());
-        }
-        for (slot, c) in out.iter_mut().skip(at).zip(&from[start..start + count]) {
-            *slot = *c;
-        }
-        *dst = Value::Str(out.into_iter().collect());
-        return Ok(());
-    }
-    let from = match src {
-        Value::List(items) => items,
-        Value::Matrix(m) => &m.data,
-        _ => return Err("E_COPY_12".to_string()),
-    };
-    let to = match dst {
-        Value::List(items) => items,
-        Value::Matrix(m) => &mut m.data,
-        _ => return Err("E_COPY_12".to_string()),
-    };
-    let count = span(from.len(), to.len())?;
-    to[at..at + count].clone_from_slice(&from[start..start + count]);
-    Ok(())
-}
 
 // cmp(a, b): -1/0/1 for numbers and strings; lists compare lexicographically
 fn f_cmp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -6272,6 +6375,8 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
         Value::Settings(_) => true,
+        Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
+        Value::Pointer(_) | Value::Rand(_) => true,
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
@@ -6468,6 +6573,9 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
         Value::Settings(_) => "config",
+        Value::Block(_) => "block",
+        Value::Pointer(_) => "pointer",
+        Value::Rand(_) => "rand",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -6510,6 +6618,8 @@ fn storage_size(v: &Value) -> u64 {
         Value::List(items) => items.iter().map(storage_size).sum(),
         Value::Hash(map) | Value::Settings(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
+        Value::Block(b) => b.capacity() as u64,
+        Value::Pointer(_) | Value::Rand(_) => 1,
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
             0
@@ -6547,7 +6657,7 @@ fn f_dump(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     output.push_str("\n=== Statistics ===\n");
     output.push_str(&format!("Global vars: {}\n", it.global_vars.len()));
     output.push_str(&format!("Open files: {}\n", it.open_files.len()));
-    output.push_str(&format!("Memory blocks: {}\n", it.memory_blocks.len()));
+    output.push_str(&format!("Memory blocks: {}\n", it.named_blocks.len()));
     output.push_str(&format!("Stack depth: {}\n", it.eval_stack.len()));
 
     Ok(Value::Str(output))
@@ -6727,6 +6837,8 @@ fn format_value(
             .to_u32()
             .and_then(char::from_u32)
             .map_or_else(String::new, String::from),
+        Value::Block(b) if conversion == 's' => b.text_from(0),
+        Value::Block(b) if conversion == 'c' => b.text_from(0).chars().take(1).collect(),
         Value::Number(x) if conversion == 'f' => crate::value::decimal_text(x, &cfg),
         Value::Number(x) if conversion == 'g' => general_text(x, &cfg),
         _ => value.render(&cfg),
@@ -7933,6 +8045,13 @@ fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    // calc gives up on these for a huge imaginary part.
+    if let ("tan" | "cot" | "sec" | "csc", Some(Value::Complex(_, im))) = (name, a.first()) {
+        if im.abs() > Num::from_integer(BigInt::from(1_000_000_000)) {
+            let number = if matches!(name, "tan" | "sec") { 5 } else { 6 };
+            return Err(format!("E_{}_{number}", name.to_uppercase()));
+        }
+    }
     // As in calc, these work on each element of a list.
     if matches!(
         name,
@@ -8904,7 +9023,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "isobjtype(x)",
             "1 if x is an object type (always 0 here)",
         ),
-        ("isptr", "isptr(x)", "1 if x is a pointer (always 0 here)"),
+        (
+            "isptr",
+            "isptr(x)",
+            "1 for an octet pointer, 2 for a value pointer, else 0",
+        ),
         (
             "isblk",
             "isblk(x)",
@@ -9035,7 +9158,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("random", "random()", "random float [0,1)"),
         ("randbit", "randbit()", "random bit (0 or 1)"),
         ("seed", "seed(s)", "set random seed"),
-        ("srand", "srand(s)", "set random seed (alias)"),
+        (
+            "srand",
+            "srand([seed|table|state])",
+            "seed rand(), returning the state before",
+        ),
         ("srandom", "srandom(s)", "set random seed (alias)"),
         ("randint", "randint(a,b)", "random integer in [a,b]"),
         (

@@ -119,6 +119,10 @@ complex exponent gives the principal value to within epsilon.
   `0.5` rather than `.5`.
 - `copy(src, dst[, ssi[, num[, dsi]]])` changes a `dst` variable in place, for
   lists, matrices and strings.
+- Blocks: `blk()`, named blocks, `blkcpy` and `copy` between blocks, files,
+  strings and matrices. `peek`, `poke`, `blksize` and `memread` take a block.
+- Pointers: `&x`, `*p` and pointer arithmetic; `a \\ b` and `#x`.
+- `calc`'s `rand()`, `randbit` and `srand`: see [calc's generator](#calcs-random-generator).
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -162,19 +166,39 @@ rather than shipping fake stubs:
 `inputlevel`, `memsize`, `name`, `prompt`, `protect`, `saveval`,
 `stoponerror`
 
+### calc's random generator
+
+`srand(table)` with a list or matrix of 100 or more integers switches `rand`,
+`randbit` and `srand` to `calc`'s subtractive 100 shuffle generator; its output
+matches `calc`'s for the same table.
+
+`calc`'s own starting table comes from RAND's *A Million Random Digits*, which
+is not part of this project. To use it, put your own copy of the digits file on
+disk and name it:
+
+```bash
+export RCALC_RAND_DIGITS=/path/to/digits.txt
+rcalc 'x = srand(0); rand() == 0x1fe5b46fba7e069d'   # 1 if it matches calc
+```
+
+This path has not been tried against the real file, so run that check first.
+Seeding with a non-zero integer also takes two constants from the file.
+Without either, `rand()` is the port's own 32-bit generator.
+
 ### Known deviations from upstream
 
 - Out-parameter builtins return values instead: `d2dm`/`d2dms` (and the g/h
   family) return `[deg, min]` / `[deg, min, sec]` lists; `quomod` returns
   `[q, r]`; `search`/`rsearch` return an index or null.
-- In-place/lvalue builtins return new values: `modify`, `swap`
-  (builtins receive values, not references).
+- `modify` returns a new value; `copy`, `blkcpy`, `poke` and `swap` change the
+  variables they are given.
 - `base()` and `base2()` select the output mode, as in `calc`; neither changes
   the input base. `sha1` hashes strings only.
 - The matrix builtins also accept lists of lists, and lists and matrices keep
   negative indices for lists only.
-- `static` variables are reinitialised on each call, `read $var` is not
-  supported, and `blk()` returns a number rather than a block.
+- An octet read from a block is a plain number, so `isoctet(B[0])` is 0 and
+  `strprintf("%s", B[2])` prints the number. `#` starts a comment unless it
+  stands mid-line directly before a value.
 - Associative arrays list their keys in sorted order.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
@@ -194,7 +218,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,652
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,814
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

@@ -95,6 +95,8 @@ impl Matrix {
 /// Whether a value counts as true: an aggregate does if any element does.
 pub fn is_true(value: &Value) -> bool {
     match value {
+        Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
+        Value::Pointer(_) => true,
         Value::Number(n) => !n.is_zero(),
         Value::Null => false,
         Value::Matrix(m) => m.data.iter().any(is_true),
@@ -243,6 +245,8 @@ pub fn object_binary(it: &mut Interp, op: BinOp, l: Value, r: Value) -> Result<V
         BinOp::Mod => "mod",
         BinOp::BitAnd => "and",
         BinOp::BitXor => "xor",
+        BinOp::AndNot => "setminus",
+        BinOp::AbsDiff => "abs",
         BinOp::BitOr => "or",
         BinOp::Shl | BinOp::Shr => "shift",
         BinOp::Eq | BinOp::Ne => {

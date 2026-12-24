@@ -45,6 +45,13 @@ pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
     if first.starts_with("E_") {
         return code(first);
     }
+    let site = match site {
+        "INVERSE" if !message.contains("division by zero") => return code("E_INV"),
+        "AVG" => return code("E_ADD"),
+        // A complex value is fine as `abs`'s first argument.
+        "ABS" if args.len() == 2 => return code("E_ABS_2"),
+        other => other,
+    };
     let is_zero = |v: Option<&Value>| matches!(v, Some(Value::Number(n)) if n.is_zero());
     if message.contains("division by zero") {
         let both = site == "DIV" && is_zero(args.first());

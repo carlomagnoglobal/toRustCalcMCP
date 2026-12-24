@@ -25,6 +25,10 @@ pub enum Value {
     Sha1(Box<sha1::Sha1>), // calc's HASH state
     Matrix(Box<Matrix>),
     Object(Box<Object>),
+    Block(Box<crate::block::Block>),
+    Pointer(Box<crate::place::Place>),
+    /// A state of calc's `rand()`.
+    Rand(Box<crate::rand::Generator>),
 }
 
 /// The digest of everything fed into a HASH state so far.
@@ -84,6 +88,9 @@ impl PartialEq for Value {
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
             (Value::Settings(a), Value::Settings(b)) => a == b,
+            (Value::Block(a), Value::Block(b)) => a == b,
+            (Value::Pointer(a), Value::Pointer(b)) => a == b,
+            (Value::Rand(a), Value::Rand(b)) => a == b,
             (Value::Matrix(a), Value::Matrix(b)) => a == b,
             (Value::Object(a), Value::Object(b)) => a == b,
             // Functions are not compared for equality
@@ -150,6 +157,9 @@ impl Value {
             Value::List(items) => matrix::list_text(items, cfg),
             Value::Hash(map) => matrix::assoc_text(map, cfg),
             Value::Settings(_) => "config state".to_string(),
+            Value::Block(b) => b.show(),
+            Value::Pointer(_) => "ptr".to_string(),
+            Value::Rand(_) => "RAND state".to_string(),
         }
     }
 }

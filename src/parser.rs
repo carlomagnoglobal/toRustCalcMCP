@@ -46,6 +46,10 @@ pub enum Expr {
     Statics(Vec<String>),
     /// `` `x `` as an argument: the function's changes come back to `x`.
     Ref(Box<Expr>),
+    /// `&x`, a pointer to a place.
+    AddrOf(Box<Expr>),
+    /// `*p`, what a pointer points at.
+    Deref(Box<Expr>),
     Break,
     Continue,
     Step(String, i8, bool),        // name, +1 or -1, prefix
@@ -70,6 +74,8 @@ pub enum UnOp {
     Pos,
     Not,
     BitNot,
+    /// `#x`: how many bits are set.
+    Count,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +97,10 @@ pub enum BinOp {
     Or,
     BitAnd,
     BitXor,
+    /// `a \\ b`: the bits of `a` that are not in `b`.
+    AndNot,
+    /// `a # b`: the difference without its sign.
+    AbsDiff,
     BitOr,
     Shl,
     Shr,
@@ -157,7 +167,13 @@ impl Parser {
                     Ok(decl)
                 }
                 "read" if self.reads_file() => self.parse_read(),
-                "do" if self.toks.get(self.pos + 1) == Some(&Tok::LBrace) => self.parse_do(),
+                "do" if matches!(
+                    self.toks.get(self.pos + 1),
+                    Some(Tok::LBrace | Tok::Ident(_) | Tok::PlusPlus | Tok::MinusMinus)
+                ) =>
+                {
+                    self.parse_do()
+                }
                 "switch" if self.toks.get(self.pos + 1) == Some(&Tok::LParen) => {
                     self.parse_switch()
                 }
@@ -178,7 +194,14 @@ impl Parser {
 
     fn parse_do(&mut self) -> Result<Expr, String> {
         self.pos += 1;
-        let body = self.parse_block()?;
+        // `do i++; while (..)` needs no braces.
+        let body = match self.peek() {
+            Some(Tok::LBrace) => self.parse_block()?,
+            _ => self.parse_statement()?,
+        };
+        if self.peek() == Some(&Tok::Semicolon) {
+            self.pos += 1;
+        }
         self.expect(Tok::While)?;
         let cond = self.parse_condition()?;
         Ok(Expr::DoWhile(Box::new(body), Box::new(cond)))
@@ -437,6 +460,14 @@ impl Parser {
             let name = name.clone();
             self.pos += 1;
             return Ok(Expr::Read(Box::new(Expr::Str(name)), once));
+        }
+        // `read $var` reads the file the variable names.
+        if self.peek() == Some(&Tok::Dollar) {
+            self.pos += 1;
+            let Some(Tok::Ident(var)) = self.advance() else {
+                return Err("expected a variable after $".to_string());
+            };
+            return Ok(Expr::Read(Box::new(Expr::Var(var)), once));
         }
         let mut name = String::new();
         let mut parted = true; // whether an identifier may come next
@@ -975,6 +1006,8 @@ impl Parser {
             let op = match self.peek() {
                 Some(Tok::Amp) => BinOp::BitAnd,
                 Some(Tok::Tilde) => BinOp::BitXor,
+                Some(Tok::Backslash) => BinOp::AndNot,
+                Some(Tok::Hash) => BinOp::AbsDiff,
                 _ => break,
             };
             self.advance();
@@ -1019,6 +1052,21 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(Expr::Unary(UnOp::BitNot, Box::new(expr)))
+            }
+            Some(Tok::Hash) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Unary(UnOp::Count, Box::new(expr)))
+            }
+            Some(Tok::Amp) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::AddrOf(Box::new(expr)))
+            }
+            Some(Tok::Star) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Deref(Box::new(expr)))
             }
             Some(Tok::PlusPlus) => self.parse_prefix_step(1),
             Some(Tok::MinusMinus) => self.parse_prefix_step(-1),
@@ -1197,6 +1245,7 @@ fn assigned_name(expr: &Expr) -> Option<&str> {
 /// Whether `expr` names an element or member of a variable.
 pub fn is_place(expr: &Expr) -> bool {
     match expr {
+        Expr::Deref(_) => true,
         Expr::Index(base, _) | Expr::Flat(base, _) | Expr::Member(base, _) => {
             matches!(**base, Expr::Var(_)) || is_place(base)
         }

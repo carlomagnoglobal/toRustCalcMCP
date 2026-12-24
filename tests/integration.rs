@@ -1741,35 +1741,23 @@ fn test_seek_and_tell() {
 
 #[test]
 fn test_blk_allocate() {
-    let mut it = Interp::new();
-    // Allocate 100 bytes
-    let result = it.eval_render("blk(100)").unwrap();
-    let block_id: i64 = result.trim().parse().unwrap();
-    assert!(block_id >= 1);
+    assert_eq!(
+        render("b = blk(100); size(b); sizeof(b); b[99]; isblk(b)"),
+        "100\n256\n0\n1"
+    );
 }
 
 #[test]
 fn test_blocks_count() {
-    let mut it = Interp::new();
-    // Allocate two blocks and check count
-    it.eval_render("id1 = blk(50); id2 = blk(100)").ok();
-    let result = it.eval_render("blocks()").unwrap();
-    assert_eq!(result.lines().last().unwrap(), "2");
+    assert_eq!(render("a = blk(\"a\"); b = blk(\"b\", 50); blocks()"), "2");
 }
 
 #[test]
 fn test_blkfree() {
-    let mut it = Interp::new();
-    // Allocate block
-    it.eval_render("id = blk(50)").ok();
-
-    // Free it
-    let result = it.eval_render("blkfree(1)").unwrap();
-    assert_eq!(result.trim(), "0");
-
-    // Check count
-    let count = it.eval_render("blocks()").unwrap();
-    assert_eq!(count.trim(), "0");
+    assert_eq!(
+        render("a = blk(\"a\", 50); x = blkfree(a); blocks(); size(a)"),
+        "0\n0"
+    );
 }
 
 #[test]
@@ -1808,17 +1796,10 @@ fn test_stack_operations() {
 
 #[test]
 fn test_free_all_memory() {
-    let mut it = Interp::new();
-    // Allocate blocks
-    it.eval_render("blk(50); blk(100); blk(200)").ok();
-
-    // Free all
-    let result = it.eval_render("free()").unwrap();
-    assert_eq!(result.lines().last().unwrap(), "3");
-
-    // Check count
-    let count = it.eval_render("blocks()").unwrap();
-    assert_eq!(count.trim(), "0");
+    assert_eq!(
+        render("a = blk(\"a\"); b = blk(\"b\"); free(); blocks()"),
+        "2\n0"
+    );
 }
 
 #[test]
@@ -2155,62 +2136,39 @@ fn test_rcdiv() {
 
 #[test]
 fn test_blksize() {
-    let mut it = Interp::new();
-    // Allocate a block of 100 bytes and check size
-    it.eval_render("id = blk(100)").ok();
-    let result = it.eval_render("blksize(id)").unwrap();
-    assert_eq!(result.trim(), "100");
+    assert_eq!(render("b = blk(100); blksize(b)"), "100");
 }
 
 #[test]
 fn test_peek_poke() {
-    let mut it = Interp::new();
-    // Allocate block, write byte, read it back
-    it.eval_render("id = blk(50)").ok();
-    it.eval_render("poke(id, 10, 65)").ok(); // Write 'A' (65)
-    let result = it.eval_render("peek(id, 10)").unwrap();
-    assert_eq!(result.trim(), "65");
+    assert_eq!(
+        render("b = blk(50); poke(b, 10, 65); peek(b, 10); b[10]"),
+        "65\n65"
+    );
 }
 
 #[test]
 fn test_poke_multiple() {
-    let mut it = Interp::new();
-    // Write multiple bytes
-    it.eval_render("id = blk(100)").ok();
-    it.eval_render("poke(id, 0, 72)").ok(); // 'H'
-    it.eval_render("poke(id, 1, 105)").ok(); // 'i'
-    it.eval_render("poke(id, 2, 33)").ok(); // '!'
-
-    let result = it.eval_render("peek(id, 0)").unwrap();
-    assert_eq!(result.trim(), "72");
+    assert_eq!(
+        render("b = blk(100); poke(b, 0, 72); poke(b, 1, 105); peek(b, 1)"),
+        "105"
+    );
 }
 
 #[test]
 fn test_memread() {
-    let mut it = Interp::new();
-    // Write bytes and read them as string
-    it.eval_render("id = blk(100)").ok();
-    it.eval_render("poke(id, 0, 72)").ok(); // 'H'
-    it.eval_render("poke(id, 1, 105)").ok(); // 'i'
-    it.eval_render("poke(id, 2, 33)").ok(); // '!'
-
-    let result = it.eval_render("memread(id, 0, 3)").unwrap();
-    assert!(result.contains("Hi!") || result.contains("72")); // May show as bytes or string
+    assert_eq!(
+        render("b = blk(100) = {72, 105, 33}; memread(b, 0, 3)"),
+        "\"Hi!\""
+    );
 }
 
 #[test]
 fn test_memory_lifecycle() {
-    let mut it = Interp::new();
-    // Allocate, use, and free
-    it.eval_render("id = blk(64)").ok();
-    it.eval_render("poke(id, 5, 200)").ok();
-    let peek_result = it.eval_render("peek(id, 5)").unwrap();
-    assert_eq!(peek_result.trim(), "200");
-
-    // Free and check blocks count
-    it.eval_render("blkfree(id)").ok();
-    let blocks_result = it.eval_render("blocks()").unwrap();
-    assert_eq!(blocks_result.trim(), "0");
+    assert_eq!(
+        render("b = blk(64); b[5] = 200; c = b; c[5] = 1; b[5]; c[5]"),
+        "200\n1"
+    );
 }
 
 // Phase 6.1 Extended: Additional File I/O Functions
@@ -4683,6 +4641,59 @@ fn test_copy_into_a_variable() {
     );
     assert_eq!(
         render("b = list(0); iserror(copy(list(1,2), b)) == errsym(\"E_COPY_07\")"),
+        "1"
+    );
+}
+
+#[test]
+fn test_blocks_and_pointers() {
+    // Octets wrap, writing lengthens, and a named block is shared.
+    assert_eq!(
+        render("b = blk(); b[2] = 260; size(b); b[2]; a = blk(\"n\"); c = a; c[0] = 7; a[0]"),
+        "3\n4\n7"
+    );
+    assert_eq!(
+        render("define g(p) { *p = 100; } z = 5; x = g(&z); z; isptr(&z); isptr(z)"),
+        "100\n2\n0"
+    );
+    assert_eq!(
+        render("a = list(1,2,3); p = &a[0]; s = 0; for (i = 0; i < 3; i++) s += *p++; s"),
+        "6"
+    );
+    assert_eq!(
+        render("b = blk() = {1,2}; p = &b[0]; isptr(p); *(p + 1) = 9; b[1]; x = swap(b[0], b[1]); b[0]"),
+        "1\n9\n9"
+    );
+    assert_eq!(render("12 \\ 10"), "4");
+}
+
+#[test]
+fn test_more_calc_error_values() {
+    let symbol = |expr: &str| render(&format!("x = {expr}; errsym(x)"));
+    assert_eq!(symbol("2 ^ \"2\""), "\"E_POWI_2\"");
+    assert_eq!(symbol("inverse(\"x\")"), "\"E_INV\"");
+    assert_eq!(symbol("abs(2+3i, 0)"), "\"E_ABS_2\"");
+    assert_eq!(symbol("tan(2e9i)"), "\"E_TAN_5\"");
+    assert_eq!(
+        render("x = error(10001); y = errno(7); y; errno(); strerror(newerror())"),
+        "10001\n7\n\"???\""
+    );
+}
+
+#[test]
+fn test_calc_rand_from_a_table() {
+    // Expected values are calc's for the same table.
+    let setup = "mat m[100]; for (i = 0; i < 100; i++) m[i] = i + 1; x = srand(m);";
+    assert_eq!(
+        render(&format!(
+            "{setup} rand(); rand(100); randbit(-3); isrand(srand())"
+        )),
+        "18446744073709551579\n0\n3\n1"
+    );
+    assert_eq!(
+        render(&format!(
+            "{setup} s = srand(); a = rand(); x = srand(s); rand() == a"
+        )),
         "1"
     );
 }
