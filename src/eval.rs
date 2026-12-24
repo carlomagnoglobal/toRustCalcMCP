@@ -135,6 +135,19 @@ fn writable(e: &Expr) -> bool {
     matches!(e, Expr::Var(_) | Expr::Assign(..)) || is_place(e)
 }
 
+/// The conversion letter of each argument a `printf` format takes.
+fn conversions(format: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let letter = chars.find(|c| c.is_ascii_alphabetic() || *c == '%');
+            out.extend(letter.filter(|c| *c != '%'));
+        }
+    }
+    out
+}
+
 fn octet_index(step: &Access) -> Result<usize, String> {
     let at = match step {
         Access::Flat(i) => *i,
@@ -1190,6 +1203,7 @@ impl Interp {
                     true => self.catching(eval_args)?,
                     false => eval_args(self)?,
                 };
+                let mut argv = argv;
                 // Check if it's a user-defined function first
                 if let Some(Value::Function(params, body)) = self.get_var(name) {
                     return self.apply_with_references(&params, &body, args, &argv);
@@ -1198,6 +1212,9 @@ impl Interp {
                 let Some(f) = self.builtins.get(name).copied() else {
                     return Err(format!("undefined function: {name}()"));
                 };
+                if let Some(value) = self.octet_call(name, args, &mut argv) {
+                    return Ok(value);
+                }
                 builtins::call(self, name, f, &argv).or_else(|message| {
                     // An error value passed in comes back out.
                     match argv.iter().find(|v| matches!(v, Value::Error(_))) {
@@ -1472,6 +1489,56 @@ impl Interp {
             *slot = fill[usize::from(diagonal)].clone();
         }
         Ok(Value::Null)
+    }
+
+    /// Where `B[i]` reads from, when `B` is a block: calc's octet, which some
+    /// builtins treat differently from the number it holds. The index must be
+    /// a constant or a variable, so that reading it twice does nothing.
+    fn octet_at(&mut self, e: &Expr) -> Option<(crate::block::Block, usize)> {
+        let (base, index) = match e {
+            Expr::Index(base, index) if index.len() == 1 => (base, &index[0]),
+            _ => return None,
+        };
+        let (Expr::Var(name), Expr::Number(_) | Expr::Var(_)) = (&**base, index) else {
+            return None;
+        };
+        let Some(Value::Block(block)) = self.get_var(name) else {
+            return None;
+        };
+        let at = self.eval(index).ok()?.as_number().ok()?.to_integer();
+        Some((*block, at.try_into().ok()?))
+    }
+
+    /// Answer a type test of an octet, or give `printf` the text that starts
+    /// there, as calc does.
+    fn octet_call(&mut self, name: &str, args: &[Expr], argv: &mut [Value]) -> Option<Value> {
+        let answer = match name {
+            "isoctet" => true,
+            "isint" | "isnum" | "isreal" | "iseven" | "isodd" | "size" => false,
+            "printf" | "strprintf" | "fprintf" => {
+                let format = usize::from(name == "fprintf");
+                let conversions = match argv.get(format) {
+                    Some(Value::Str(text)) => conversions(text),
+                    _ => return None,
+                };
+                let values = args.iter().zip(argv).skip(format + 1);
+                for ((arg, value), conversion) in values.zip(conversions) {
+                    // `%c` takes the one octet.
+                    if conversion == 'c' {
+                        continue;
+                    }
+                    if let Some((block, at)) = self.octet_at(arg) {
+                        *value = Value::Str(block.text_from(at));
+                    }
+                }
+                return None;
+            }
+            _ => return None,
+        };
+        match args {
+            [arg] if self.octet_at(arg).is_some() => Some(Value::boolean(answer)),
+            _ => None,
+        }
     }
 
     /// calc's `config("quo")` or `config("mod")`, for `//` and `%`.

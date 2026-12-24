@@ -3957,7 +3957,7 @@ fn test_braced_recursion_and_else_after_semicolon() {
 #[test]
 fn test_locals_and_globals() {
     let src = "x = 1; y = 1; define f() { local x = 5; y = 7; } f(); x; y";
-    assert_eq!(render(src), "7\n1\n7");
+    assert_eq!(render(src), "1\n7");
 }
 
 #[test]
@@ -4711,4 +4711,20 @@ fn test_angle_parts_and_exact_conversions() {
 fn test_rounding_settings() {
     assert_eq!(render("x = config(\"mod\", 1); -7 % 2"), "1");
     assert_eq!(render("config(\"sqrt\")"), "24");
+}
+
+#[test]
+fn test_braced_functions_need_return() {
+    assert_eq!(render("define f(x) { x + 1; } isnull(f(1))"), "1");
+    assert_eq!(render("define g(x) = x + 1; g(1)"), "2");
+}
+
+#[test]
+fn test_octets_of_a_block() {
+    let setup = "B = blk(); copy(\"AB\", B);";
+    assert_eq!(render(&format!("{setup} isoctet(B[0])")), "1");
+    assert_eq!(
+        render(&format!("{setup} strprintf(\"%s|%c\", B[0], B[0])")),
+        "\"AB|A\""
+    );
 }

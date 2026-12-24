@@ -681,8 +681,9 @@ impl Parser {
         }
         self.expect(Tok::RParen)?;
         let outer = std::mem::take(&mut self.statics);
+        // As in calc, a braced body gives nothing unless it says `return`.
         let body = if self.peek() == Some(&Tok::LBrace) {
-            self.parse_block()?
+            Expr::Block(vec![self.parse_block()?, Expr::Return(None)])
         } else {
             self.expect(Tok::Equal)?;
             self.parse_assignment()?

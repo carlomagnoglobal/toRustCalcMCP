@@ -1954,6 +1954,8 @@ regress.cal:6829
 regress.cal:6831
 regress.cal:6834
 regress.cal:6836
+regress.cal:6838
+regress.cal:6840
 regress.cal:6844
 regress.cal:6846
 regress.cal:6849
@@ -1964,10 +1966,14 @@ regress.cal:6860
 regress.cal:6863
 regress.cal:6866
 regress.cal:7005
+regress.cal:7006
+regress.cal:7007
 regress.cal:7008
 regress.cal:7009
 regress.cal:701
 regress.cal:7010
+regress.cal:7011
+regress.cal:7012
 regress.cal:7013
 regress.cal:7014
 regress.cal:702
@@ -2054,6 +2060,8 @@ regress.cal:749
 regress.cal:750
 regress.cal:7501
 regress.cal:7502
+regress.cal:7504
+regress.cal:7505
 regress.cal:7506
 regress.cal:7507
 regress.cal:7508
