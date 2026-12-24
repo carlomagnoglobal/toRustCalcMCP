@@ -24,7 +24,7 @@ pub fn tools_list_result() -> J {
                         },
                         "mode": {
                             "type": "string",
-                            "enum": ["real", "frac", "int"],
+                            "enum": ["real", "frac", "int", "hex", "oct", "bin", "sci", "eng"],
                             "description": "Output rendering (default: real)"
                         },
                         "digits": {
@@ -63,7 +63,7 @@ pub fn tools_list_result() -> J {
                             "enum": ["get", "set"],
                             "description": "'get' returns current config; 'set' updates fields"
                         },
-                        "mode":    { "type": "string", "enum": ["real", "frac", "int"] },
+                        "mode":    { "type": "string", "enum": ["real", "frac", "int", "hex", "oct", "bin", "sci", "eng"] },
                         "digits":  { "type": "integer", "minimum": 1, "maximum": 10000 },
                         "epsilon": { "type": "string" },
                         "ibase":   { "type": "integer", "minimum": 2, "maximum": 36, "description": "Input base (2-36)" },

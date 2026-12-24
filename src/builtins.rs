@@ -1,5 +1,6 @@
 //! Builtin functions (~40 of them).
 
+use crate::config::Mode;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
@@ -600,38 +601,50 @@ fn f_e(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Get or set input/output base
-fn f_base(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        // No arguments: return current obase
-        Ok(Value::Number(Num::from_integer(BigInt::from(it.cfg.obase))))
-    } else if a.len() == 1 {
-        // One argument: set both ibase and obase
-        let base_val = int(a, 0)?;
-        let base_u32 = base_val.to_u32().ok_or("base out of range")?;
-        if !(2..=36).contains(&base_u32) {
-            return Err("base must be between 2 and 36".to_string());
-        }
-        it.cfg.ibase = base_u32;
-        it.cfg.obase = base_u32;
-        Ok(Value::Number(Num::from_integer(BigInt::from(base_u32))))
-    } else if a.len() == 2 {
-        // Two arguments: set ibase and obase separately
-        let ibase_val = int(a, 0)?;
-        let obase_val = int(a, 1)?;
-        let ibase_u32 = ibase_val.to_u32().ok_or("ibase out of range")?;
-        let obase_u32 = obase_val.to_u32().ok_or("obase out of range")?;
-        if !(2..=36).contains(&ibase_u32) {
-            return Err("ibase must be between 2 and 36".to_string());
-        }
-        if !(2..=36).contains(&obase_u32) {
-            return Err("obase must be between 2 and 36".to_string());
-        }
-        it.cfg.ibase = ibase_u32;
-        it.cfg.obase = obase_u32;
-        Ok(Value::Number(Num::from_integer(BigInt::from(obase_u32))))
-    } else {
-        Err("base() expects 0, 1, or 2 arguments".to_string())
+/// The number `base()` uses for a mode.
+fn mode_number(mode: Mode) -> Num {
+    let whole = |n: i64| Num::from_integer(BigInt::from(n));
+    match mode {
+        Mode::Real => whole(10),
+        Mode::Int => whole(-10),
+        Mode::Hex => whole(16),
+        Mode::Oct => whole(8),
+        Mode::Bin => whole(2),
+        Mode::Eng => whole(1000),
+        Mode::Frac => Num::new(1.into(), 3.into()),
+        Mode::Sci => Num::from_integer(BigInt::from(10).pow(20)),
     }
+}
+
+/// The mode calc's `base()` selects with `x`.
+fn number_mode(name: &str, x: &Num) -> Result<Mode, String> {
+    if !x.is_integer() {
+        return Ok(Mode::Frac);
+    }
+    if x.numer() >= &(BigInt::from(1) << 64) || *x == mode_number(Mode::Sci) {
+        return Ok(Mode::Sci);
+    }
+    [
+        Mode::Real,
+        Mode::Int,
+        Mode::Hex,
+        Mode::Oct,
+        Mode::Bin,
+        Mode::Eng,
+    ]
+    .into_iter()
+    .find(|&mode| mode_number(mode) == *x)
+    .ok_or_else(|| format!("{name}: unsupported base"))
+}
+
+fn f_base(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("base", a, 0, 1)?;
+    let old = mode_number(it.cfg.mode);
+    if !a.is_empty() {
+        it.cfg.mode = number_mode("base", n(a, 0)?)?;
+        it.cfg.obase = 10;
+    }
+    Ok(Value::Number(old))
 }
 
 // Exponential
@@ -1215,7 +1228,8 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
     let name = str_arg("config", a, 0)?.to_string();
     let old = match name.as_str() {
-        "mode" => Value::Str(it.cfg.mode.as_str().to_string()),
+        "mode" => Value::Str(it.cfg.mode.calc_name().to_string()),
+        "mode2" => Value::Str(it.cfg.mode2.map_or("off", |m| m.calc_name()).to_string()),
         "display" => Value::Number(Num::from_integer(BigInt::from(it.cfg.display as i64))),
         "epsilon" => Value::Number(it.cfg.epsilon.clone()),
         "ibase" => Value::Number(Num::from_integer(BigInt::from(it.cfg.ibase as i64))),
@@ -1226,8 +1240,15 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         match name.as_str() {
             "mode" => {
                 let m = str_arg("config", a, 1)?;
-                it.cfg.mode = crate::config::Mode::parse(m)
-                    .ok_or_else(|| format!("config: invalid mode {}", m))?;
+                it.cfg.mode =
+                    Mode::parse(m).ok_or_else(|| format!("config: invalid mode {}", m))?;
+            }
+            "mode2" => {
+                let m = str_arg("config", a, 1)?;
+                it.cfg.mode2 = match m {
+                    "off" => None,
+                    _ => Some(Mode::parse(m).ok_or_else(|| format!("config: invalid mode {}", m))?),
+                };
             }
             "display" => {
                 it.cfg.display = int(a, 1)?
@@ -1315,13 +1336,18 @@ fn f_places(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // base2([b]): secondary display base — not supported by this renderer
-fn f_base2(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_base2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("base2", a, 0, 1)?;
-    if a.is_empty() {
-        // 0 means "no secondary base configured", matching calc's default
-        return Ok(Value::Number(Num::zero()));
+    // 0 means off.
+    let old = it.cfg.mode2.map_or_else(Num::zero, mode_number);
+    if !a.is_empty() {
+        let x = n(a, 0)?;
+        it.cfg.mode2 = match x.is_zero() {
+            true => None,
+            false => Some(number_mode("base2", x)?),
+        };
     }
-    Err("base2: secondary display base not supported".to_string())
+    Ok(Value::Number(old))
 }
 
 // hash(...): stable FNV-1a hash of the rendered arguments
@@ -5196,19 +5222,10 @@ fn f_substr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Convert value to string
 fn f_str(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("str", a, 1)?;
-    let s = match &a[0] {
+    Ok(Value::Str(match &a[0] {
         Value::Str(s) => s.clone(),
-        Value::Number(n) => number::to_decimal_string(n, it.cfg.display),
-        Value::Complex(r, i) => format!(
-            "{}+{}i",
-            number::to_decimal_string(r, it.cfg.display),
-            number::to_decimal_string(i, it.cfg.display)
-        ),
-        Value::List(_) => format!("{:?}", a[0]),
-        Value::Null => String::new(),
-        _ => format!("{:?}", a[0]),
-    };
-    Ok(Value::Str(s))
+        other => other.render(&it.cfg),
+    }))
 }
 
 // Replace all occurrences of substring

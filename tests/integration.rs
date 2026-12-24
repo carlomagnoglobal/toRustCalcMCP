@@ -64,7 +64,7 @@ fn test_int_mode() {
     let mut it = Interp::new();
     it.cfg.mode = torustcalcmcp::config::Mode::Int;
     let result = it.eval_render("7 / 2").unwrap();
-    assert_eq!(result, "3");
+    assert_eq!(result, "~4"); // rounded to even and marked, as calc
 }
 
 #[test]
@@ -369,51 +369,32 @@ fn test_complex_division() {
 }
 
 #[test]
-fn test_base_hex() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(16); 255").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "ff");
-}
-
-#[test]
-fn test_base_binary() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(2); 255").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "11111111");
-}
-
-#[test]
-fn test_base_octal() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(8); 64").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "100");
-}
-
-#[test]
-fn test_base_fractional() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(16); 1/2").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "0.8");
-}
-
-#[test]
-fn test_base_returns_obase() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(16)").unwrap();
-    // 16 in hex is 10
-    assert_eq!(result, "10");
-}
-
-#[test]
-fn test_base_two_args() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(10, 16); 255").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "ff");
+fn test_base_output_modes() {
+    // Expected values are calc's output. base() returns the previous mode.
+    for (src, expected) in [
+        ("c = base(16); 255; -5; 1/2; 10i", "0xff\n-5\n1/2\n0xai"),
+        ("c = base(2); 255; 1", "0b11111111\n1"),
+        ("c = base(8); 64; 7", "0100\n7"),
+        ("c = base(-10); 7/2; -1.5", "~4\n~-2"),
+        ("c = base(1/3); 1.5", "3/2"),
+        (
+            "c = base(1e20); 23209; 1/7",
+            "2.3209e4\n~1.42857142857142857143e-1",
+        ),
+        ("c = base(1000); .0001; 12345", "100e-6\n12.345e3"),
+        ("base(); c = base(16); base()", "10\n0x10"),
+        (
+            "c = base2(16); 255; str(23209)",
+            "255 /* 0xff */\n23209 /* 0x5aa9 */",
+        ),
+        // Earlier results keep the mode they were computed in.
+        ("255; c = base(16); 255", "255\n0xff"),
+        ("c = config(\"mode\", \"oct\"); config(\"mode\")", "octal"),
+    ] {
+        assert_eq!(render(src), expected, "{src}");
+    }
+    assert!(Interp::new().eval_str("base(7)").is_err());
+    assert!(Interp::new().eval_str("base(10, 16)").is_err());
 }
 
 #[test]

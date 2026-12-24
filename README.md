@@ -44,7 +44,7 @@ echo '3*4' | rcalc -p        # pipe mode
 rcalc                        # interactive REPL (Ctrl-D to exit)
 ```
 
-Flags: `-p` pipe mode, `-q` quiet, `-m real|frac|int`, `-v` version, `-h` help.
+Flags: `-p` pipe mode, `-q` quiet, `-m real|frac|int|hex|oct|bin|sci|eng`, `-v` version, `-h` help.
 Several classic calc flags (`-c -C -d -e -i -O -s -u`) are accepted and ignored.
 
 ## Web REPL usage

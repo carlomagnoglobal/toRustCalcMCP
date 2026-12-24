@@ -137,19 +137,14 @@ impl Interp {
     }
 
     pub fn eval_all(&mut self, src: &str) -> Result<Vec<Value>, String> {
-        Ok(self.run(src)?.into_iter().map(|(value, _)| value).collect())
-    }
-
-    /// The values a calculator shows for `src`: assignments are left out.
-    pub fn eval_shown(&mut self, src: &str) -> Result<Vec<Value>, String> {
-        let values = self.run(src)?.into_iter();
-        Ok(values.filter_map(|(v, shown)| shown.then_some(v)).collect())
+        let mut out = Vec::new();
+        self.run(src, |_, value, _| out.push(value))?;
+        Ok(out)
     }
 
     /// Evaluate each statement, noting whether its value is to be shown.
-    fn run(&mut self, src: &str) -> Result<Vec<(Value, bool)>, String> {
+    fn run(&mut self, src: &str, mut each: impl FnMut(&Self, Value, bool)) -> Result<(), String> {
         let stmts = crate::parser::parse(src)?;
-        let mut out = Vec::with_capacity(stmts.len());
         let mut last = None;
         for s in stmts {
             let value = self.eval(&s);
@@ -162,20 +157,26 @@ impl Interp {
             if shown && !matches!(value, Value::Null) {
                 last = Some(value.clone());
             }
-            out.push((value, shown));
+            each(self, value, shown);
         }
         // As in calc, `.` changes once the whole line has run.
         if let Some(value) = last {
             self.global_vars.insert(".".to_string(), value);
         }
-        Ok(out)
+        Ok(())
     }
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
         self.output.clear();
-        let vals = self.eval_shown(src)?;
+        // Each value is written in the mode in force when it was computed.
+        let mut values = Vec::new();
+        self.run(src, |it, value, shown| {
+            if shown {
+                values.push(value.render(&it.cfg));
+            }
+        })?;
         let mut lines = std::mem::take(&mut self.output);
-        lines.extend(vals.iter().map(|v| v.render(&self.cfg)));
+        lines.extend(values);
         let lines: Vec<String> = lines.into_iter().filter(|s| !s.is_empty()).collect();
         Ok(lines.join("\n"))
     }

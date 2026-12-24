@@ -1,10 +1,10 @@
 //! Values: numbers, strings, null, or functions.
 
-use crate::config::Config;
+use crate::config::{Config, Mode};
 use crate::number::{self, Num};
 use crate::parser::Expr;
 use num_bigint::BigInt;
-use num_traits::{Signed, Zero};
+use num_traits::{One, Signed, Zero};
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
@@ -53,49 +53,23 @@ impl Value {
 
     pub fn render(&self, cfg: &Config) -> String {
         match self {
-            Value::Number(n) => match cfg.mode {
-                crate::config::Mode::Real => {
-                    if cfg.obase != 10 {
-                        number::to_string_in_base(n, cfg.obase, cfg.display)
-                    } else {
-                        number::to_decimal_string(n, cfg.display)
-                    }
+            Value::Number(_) | Value::Complex(..) => match cfg.mode2 {
+                Some(mode) => {
+                    let second = self.render_in(cfg, mode);
+                    format!("{} /* {second} */", self.render_in(cfg, cfg.mode))
                 }
-                crate::config::Mode::Frac => {
-                    if n.is_integer() {
-                        if cfg.obase != 10 {
-                            number::to_base(n.numer(), cfg.obase)
-                        } else {
-                            n.numer().to_string()
-                        }
-                    } else {
-                        format!(
-                            "{}/{}",
-                            number::to_base(n.numer(), cfg.obase),
-                            number::to_base(n.denom(), cfg.obase)
-                        )
-                    }
-                }
-                crate::config::Mode::Int => {
-                    let int_val = number::trunc(n).numer().clone();
-                    if cfg.obase != 10 {
-                        number::to_base(&int_val, cfg.obase)
-                    } else {
-                        int_val.to_string()
-                    }
-                }
+                None => self.render_in(cfg, cfg.mode),
             },
+            _ => self.render_in(cfg, cfg.mode),
+        }
+    }
+
+    fn render_in(&self, cfg: &Config, mode: Mode) -> String {
+        match self {
+            Value::Number(n) => number_text(n, cfg, mode),
             Value::Complex(r, i) => {
-                let real_str = if cfg.obase != 10 {
-                    number::to_string_in_base(r, cfg.obase, cfg.display)
-                } else {
-                    number::to_decimal_string(r, cfg.display)
-                };
-                let imag_str = if cfg.obase != 10 {
-                    number::to_string_in_base(i, cfg.obase, cfg.display)
-                } else {
-                    number::to_decimal_string(i, cfg.display)
-                };
+                let real_str = number_text(r, cfg, mode);
+                let imag_str = number_text(i, cfg, mode);
                 // Remove ~ prefix for imaginary part if present
                 let imag_clean = imag_str.trim_start_matches('~');
                 if i.is_zero() {
@@ -125,5 +99,87 @@ impl Value {
                 format!("{{{}}}", items.join(", "))
             }
         }
+    }
+}
+
+/// One real number in the given display mode.
+fn number_text(n: &Num, cfg: &Config, mode: Mode) -> String {
+    let decimal = |x: &Num| number::to_decimal_string(x, cfg.display);
+    match mode {
+        Mode::Real if cfg.obase != 10 => number::to_string_in_base(n, cfg.obase, cfg.display),
+        Mode::Real => decimal(n),
+        Mode::Frac if n.is_integer() => number::to_base(n.numer(), cfg.obase),
+        Mode::Frac => format!(
+            "{}/{}",
+            number::to_base(n.numer(), cfg.obase),
+            number::to_base(n.denom(), cfg.obase)
+        ),
+        Mode::Int => {
+            // Rounded to even, with `~` when something was dropped.
+            let whole = number::appr(n, &Num::one(), 24);
+            let mark = if n.is_integer() { "" } else { "~" };
+            format!("{mark}{}", number::to_base(whole.numer(), cfg.obase))
+        }
+        Mode::Hex => radix_fraction(n, 16, "0x", 10),
+        Mode::Oct => radix_fraction(n, 8, "0", 8),
+        Mode::Bin => radix_fraction(n, 2, "0b", 2),
+        Mode::Sci => scientific(n, cfg.display, 1),
+        Mode::Eng => scientific(n, cfg.display, 3),
+    }
+}
+
+/// calc's hexadecimal, octal and binary modes write exact fractions, with a
+/// prefix on each part that needs more than one plain decimal digit.
+fn radix_fraction(n: &Num, base: u32, prefix: &str, plain_below: u32) -> String {
+    let part = |x: &BigInt| {
+        let size = x.magnitude();
+        let sign = if x.is_negative() { "-" } else { "" };
+        let prefix = match *size < plain_below.into() {
+            true => "",
+            false => prefix,
+        };
+        format!("{sign}{prefix}{}", size.to_str_radix(base))
+    };
+    if n.is_integer() {
+        part(n.numer())
+    } else {
+        format!("{}/{}", part(n.numer()), part(n.denom()))
+    }
+}
+
+/// A mantissa and a power of ten that is a multiple of `step`.
+fn scientific(n: &Num, digits: usize, step: i64) -> String {
+    if n.is_zero() {
+        return "0".to_string();
+    }
+    let ten = Num::from_integer(BigInt::from(10));
+    let size = n.abs();
+    // Estimate the exponent from the lengths, then correct it.
+    let length = |x: &BigInt| x.magnitude().to_str_radix(10).len() as i64;
+    let mut exponent = length(size.numer()) - length(size.denom());
+    let power = |e: i64| {
+        let p = Num::from_integer(BigInt::from(10).pow(e.unsigned_abs() as u32));
+        match e < 0 {
+            true => Num::one() / p,
+            false => p,
+        }
+    };
+    if size < power(exponent) {
+        exponent -= 1;
+    }
+    exponent -= exponent.rem_euclid(step);
+    let mut mantissa = n / power(exponent);
+    let mut text = number::to_decimal_string(&mantissa, digits);
+    // Rounding may carry the mantissa up to the next power.
+    let limit = ten.pow(step as i32);
+    let shown = number::parse_number(text.trim_start_matches('~').trim_start_matches('-'));
+    if shown.is_some_and(|v| v >= limit) {
+        mantissa /= &limit;
+        exponent += step;
+        text = number::to_decimal_string(&mantissa, digits);
+    }
+    match exponent {
+        0 => text,
+        _ => format!("{text}e{exponent}"),
     }
 }
