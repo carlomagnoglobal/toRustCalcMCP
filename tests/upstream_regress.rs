@@ -395,7 +395,13 @@ fn upstream_cases_in_baseline_still_pass() {
         return;
     }
     let text = std::fs::read_to_string(&path).expect("tests/upstream/passing.txt");
-    let baseline: BTreeSet<&str> = text.lines().collect();
+    let mut baseline: BTreeSet<&str> = text.lines().collect();
+    // calc's script runs these only if it can open /dev/full, which macOS
+    // lacks; each case runs on its own here, so the guard has to be repeated.
+    if !Path::new("/dev/full").exists() {
+        baseline.remove("regress.cal:7133");
+        baseline.remove("regress.cal:7134");
+    }
     let regressed: Vec<_> = baseline.difference(&passing).collect();
     let gained = passing
         .difference(&baseline)
