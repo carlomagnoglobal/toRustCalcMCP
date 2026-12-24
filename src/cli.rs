@@ -89,7 +89,7 @@ pub fn run(cfg: CliConfig, exprs: Vec<String>) -> Result<(), String> {
     if let Some(filename) = &cfg.file {
         let contents = std::fs::read_to_string(filename)
             .map_err(|e| format!("cannot read file '{}': {}", filename, e))?;
-        match interp.eval_all(&contents) {
+        match interp.eval_shown(&contents) {
             Ok(vals) => {
                 if !cfg.quiet {
                     for v in vals {

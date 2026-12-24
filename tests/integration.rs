@@ -3964,15 +3964,12 @@ fn test_braced_recursion_and_else_after_semicolon() {
 #[test]
 fn test_locals_and_globals() {
     let src = "x = 1; y = 1; define f() { local x = 5; y = 7; } f(); x; y";
-    assert_eq!(render(src), "1\n1\n7\n1\n7");
+    assert_eq!(render(src), "7\n1\n7");
 }
 
 #[test]
 fn test_increment_and_double_sign() {
-    assert_eq!(
-        render("x = 5; x++; x; ++x; x--; 2--3; 2++3"),
-        "5\n5\n6\n7\n7\n5\n5"
-    );
+    assert_eq!(render("x = 5; x++; x; ++x; x--; 2--3; 2++3"), "6\n5\n5");
 }
 
 #[test]
@@ -3993,7 +3990,7 @@ fn test_runaway_recursion_is_an_error() {
 #[test]
 fn test_isdefined_kinds() {
     let src = "x = 1; define f() = 1; isdefined(\"abs\"); isdefined(\"f\"); isdefined(\"x\")";
-    assert_eq!(render(src), "1\n1\n2\n0");
+    assert_eq!(render(src), "1\n2\n0");
 }
 
 #[test]
@@ -4032,7 +4029,7 @@ fn test_mod_and_integer_division() {
 #[test]
 fn test_comma_operator() {
     assert_eq!(render("for (s = 0, i = 0; i < 5; i++) s += i; s"), "10");
-    assert_eq!(render("a = 1, b = 2; (a, b)"), "2\n2");
+    assert_eq!(render("a = 1, b = 2; (a, b)"), "2");
 }
 
 #[test]
@@ -4088,7 +4085,7 @@ fn test_fclose_keeps_other_descriptors() {
 fn test_file_is_not_a_number() {
     let path = scratch("type");
     let src = format!("f = fopen(\"{path}\", \"w\"); isint(f); isnum(f); isfile(f); isfile(3)");
-    assert_eq!(render(&src), "file(3)\n0\n0\n1\n0");
+    assert_eq!(render(&src), "0\n0\n1\n0");
     let _ = std::fs::remove_file(path);
 }
 
@@ -4178,19 +4175,16 @@ fn test_assign_to_expression() {
         render("a=1; b=2; print ++(b = a), a, b").lines().last(),
         Some("2 1 2")
     );
-    assert_eq!(render("a=5; (a += 2) *= 3").lines().last(), Some("21"));
+    assert_eq!(render("a=5; (a += 2) *= 3; a"), "21");
     assert!(Interp::new().eval_str("a=1; a++ = 9").is_err());
 }
 
 #[test]
 fn test_bit_and_power_compound_assignment() {
-    let src = "a=12; a &= 10; a |= 1; a <<= 3; a >>= 2; a **= 2; a %= 7; a ^= 3; a //= 3";
-    assert_eq!(render(src).lines().last(), Some("2"));
+    let src = "a=12; a &= 10; a |= 1; a <<= 3; a >>= 2; a **= 2; a %= 7; a ^= 3; a //= 3; a";
+    assert_eq!(render(src), "2");
     // `+=` and friends group to the left, as in calc.
-    assert_eq!(
-        render("a=5; b=3; a <<= b <<= 1; b").lines().last(),
-        Some("3")
-    );
+    assert_eq!(render("a=5; b=3; a <<= b <<= 1; b"), "3");
 }
 
 #[test]
@@ -4355,4 +4349,14 @@ fn test_print_lists_and_nul_strings() {
         "[4]\n[3, 2, 1]"
     );
     assert_eq!(render("strlen(char(0)); strlen(str(null()))"), "0\n0");
+}
+
+#[test]
+fn test_assignments_print_nothing() {
+    // As in calc.
+    assert_eq!(render("a = 5; b = (a = 3); a += 1; a++; ++a; (a = 7)"), "");
+    assert_eq!(
+        render("x = 2, x = 3; if (1) x = 4; print x = 2; x = 1; x"),
+        "2\n1"
+    );
 }

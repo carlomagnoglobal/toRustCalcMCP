@@ -80,11 +80,15 @@ impl Default for Interp {
     }
 }
 
-/// Whether a statement only assigns, so its value does not become `.`.
+/// Whether a statement only assigns. As in calc, such a statement prints
+/// nothing and its value does not become `.`.
 fn is_assignment(expr: &Expr) -> bool {
     match expr {
-        Expr::Assign(..) => true,
+        Expr::Assign(..) | Expr::Step(..) => true,
         Expr::Block(items) => items.last().is_some_and(is_assignment),
+        Expr::If(_, then, other) => {
+            is_assignment(then) && other.as_deref().is_none_or(is_assignment)
+        }
         _ => false,
     }
 }
@@ -133,6 +137,17 @@ impl Interp {
     }
 
     pub fn eval_all(&mut self, src: &str) -> Result<Vec<Value>, String> {
+        Ok(self.run(src)?.into_iter().map(|(value, _)| value).collect())
+    }
+
+    /// The values a calculator shows for `src`: assignments are left out.
+    pub fn eval_shown(&mut self, src: &str) -> Result<Vec<Value>, String> {
+        let values = self.run(src)?.into_iter();
+        Ok(values.filter_map(|(v, shown)| shown.then_some(v)).collect())
+    }
+
+    /// Evaluate each statement, noting whether its value is to be shown.
+    fn run(&mut self, src: &str) -> Result<Vec<(Value, bool)>, String> {
         let stmts = crate::parser::parse(src)?;
         let mut out = Vec::with_capacity(stmts.len());
         let mut last = None;
@@ -143,10 +158,11 @@ impl Interp {
                 Some(Flow::Return(v)) => value.map(|_| v),
                 _ => value,
             }?;
-            if !matches!(value, Value::Null) && !is_assignment(&s) {
+            let shown = !is_assignment(&s);
+            if shown && !matches!(value, Value::Null) {
                 last = Some(value.clone());
             }
-            out.push(value);
+            out.push((value, shown));
         }
         // As in calc, `.` changes once the whole line has run.
         if let Some(value) = last {
@@ -157,7 +173,7 @@ impl Interp {
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
         self.output.clear();
-        let vals = self.eval_all(src)?;
+        let vals = self.eval_shown(src)?;
         let mut lines = std::mem::take(&mut self.output);
         lines.extend(vals.iter().map(|v| v.render(&self.cfg)));
         let lines: Vec<String> = lines.into_iter().filter(|s| !s.is_empty()).collect();

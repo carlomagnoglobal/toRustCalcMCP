@@ -95,7 +95,7 @@ operator precedence (`-7^2` is `-49`).
 
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
-- Variables and assignment: `x = 7; x^2`.
+- Variables and assignment: `x = 7; x^2` (an assignment prints nothing, as in calc).
 - User-defined functions: `define f(x) = x^2; f(5)` → `25`.
 - Control flow: `if`/`else`, `while`, `for` loops, blocks with `{}`.
 - `;`-separated statements; the value of each is printed (calc behaviour).
