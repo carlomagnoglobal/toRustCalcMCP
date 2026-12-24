@@ -4453,3 +4453,47 @@ fn test_read_files() {
     assert_eq!(render("read = 3; read + 1"), "4");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn test_conditional_and_blank_arguments() {
+    assert_eq!(
+        render("print 1 ? 2 : 3, 0 ? 2 : 0 ? 3 : 4, (1 ? 2 ? 3 : 4 : 5)"),
+        "2 4 3"
+    );
+    assert_eq!(render("x = 5; print x > 3 ? \"big\" : \"small\""), "big");
+    assert_eq!(
+        render("L = list(0,1,2,0,1,2); print search(L,0,,), rsearch(L,0), search(L,9), 1"),
+        "0 3  1"
+    );
+}
+
+#[test]
+fn test_general_powers() {
+    // calc's results at the default epsilon.
+    assert_eq!(
+        render("2^0.5; 2.5^3.5; (-8)^(1/3); 4^0.5; (1+1i)^-2; power(-4, 0.5)"),
+        "1.4142135623730950488\n24.70529422006546353124\n1+1.73205080756887729353i\n2\n-0.5i\n2i"
+    );
+}
+
+#[test]
+fn test_searching_and_sizes() {
+    assert_eq!(
+        render("print search(\"abbcbc\",\"bc\",3), rsearch(\"abcabc\",\"b\")"),
+        "4 4"
+    );
+    assert_eq!(
+        render(
+            "define accept(v,b) = v > b; print search(list(1,5,2,9), 4), rsearch(list(1,5,2,9), 4)"
+        ),
+        "1 3"
+    );
+    assert_eq!(
+        render("print size(5), size(\"abc\"), size(null()), size(2+3i)"),
+        "1 3 0 1"
+    );
+    assert_eq!(
+        render("print cmp(3,4i), cmp(\"b\",\"a\"), hnrmod(10^40,17,51,1), poly(2,3,5,10), isprime(2^32+1,-1), nextprime(3.5,-1), prevprime(1,-1)"),
+        "1-1i 1 33827019788296445 235 -1 -1 0"
+    );
+}

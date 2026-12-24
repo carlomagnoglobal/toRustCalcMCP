@@ -560,25 +560,6 @@ fn sorted(it: &mut Interp, m: &Matrix) -> Result<Matrix, String> {
     })
 }
 
-/// `search` and `rsearch` over `data[start..end]`, by equality.
-fn find(data: &[Value], args: &[Value], backwards: bool) -> Result<Value, String> {
-    let bound = |v: Option<&Value>, default: usize| -> Result<usize, String> {
-        let Some(v) = v else { return Ok(default) };
-        let n = v.as_number()?.to_integer();
-        let n = n.to_i64().ok_or("search: index out of range")?;
-        let n = if n < 0 { n + data.len() as i64 } else { n };
-        Ok(n.clamp(0, data.len() as i64) as usize)
-    };
-    let start = bound(args.get(2), 0)?;
-    let end = bound(args.get(3), data.len())?.max(start);
-    let hit = |i: &usize| data[*i] == args[1];
-    let found = match backwards {
-        true => (start..end).rev().find(hit),
-        false => (start..end).find(hit),
-    };
-    Ok(found.map_or(Value::Null, |i| number(i as i64)))
-}
-
 /// A builtin applied to a matrix; `None` leaves it to the ordinary one.
 fn matrix_builtin(
     it: &mut Interp,
@@ -640,8 +621,6 @@ fn matrix_builtin(
             data: m.data.iter().rev().cloned().collect(),
         })),
         ("sort", 1) => sorted(it, m).map(wrap),
-        ("search", 2..=4) => find(&m.data, args, false),
-        ("rsearch", 2..=4) => find(&m.data, args, true),
         ("dp", 2) => match &args[1] {
             Value::Matrix(b) if m.data.len() == b.data.len() => {
                 sum_products(it, m.data.iter().zip(&b.data))

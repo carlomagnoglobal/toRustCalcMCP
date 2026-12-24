@@ -477,6 +477,7 @@ impl Parser {
                 | Tok::Pipe
                 | Tok::Shl
                 | Tok::Shr
+                | Tok::Question
                 | Tok::OrOr,
             ) => {
                 self.pos = start;
@@ -633,7 +634,7 @@ impl Parser {
     }
 
     fn parse_assignment(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_logical_or()?;
+        let mut expr = self.parse_conditional()?;
         loop {
             let op = match self.peek() {
                 Some(Tok::Equal) => None,
@@ -684,6 +685,19 @@ impl Parser {
             };
             expr = after_target(expr, Expr::Assign(name, Box::new(value)));
         }
+    }
+
+    /// `cond ? a : b`, grouping to the right.
+    fn parse_conditional(&mut self) -> Result<Expr, String> {
+        let cond = self.parse_logical_or()?;
+        if self.peek() != Some(&Tok::Question) {
+            return Ok(cond);
+        }
+        self.advance();
+        let yes = self.parse_assignment()?;
+        self.expect(Tok::Colon)?;
+        let no = self.parse_assignment()?;
+        Ok(Expr::If(Box::new(cond), Box::new(yes), Some(Box::new(no))))
     }
 
     fn parse_logical_or(&mut self) -> Result<Expr, String> {
@@ -937,19 +951,22 @@ impl Parser {
         }
     }
 
+    /// Arguments of a call; as in calc, a blank one is null.
     fn parse_args(&mut self) -> Result<Vec<Expr>, String> {
         let mut args = Vec::new();
-        if self.peek() != Some(&Tok::RParen) {
-            loop {
-                args.push(self.parse_expr()?);
-                if self.peek() == Some(&Tok::Comma) {
-                    self.advance();
-                } else {
-                    break;
-                }
-            }
+        if self.peek() == Some(&Tok::RParen) {
+            return Ok(args);
         }
-        Ok(args)
+        loop {
+            args.push(match self.peek() {
+                Some(Tok::Comma | Tok::RParen) => Expr::Block(Vec::new()),
+                _ => self.parse_expr()?,
+            });
+            if self.peek() != Some(&Tok::Comma) {
+                return Ok(args);
+            }
+            self.advance();
+        }
     }
 }
 

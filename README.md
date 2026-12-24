@@ -91,7 +91,8 @@ changes them for the session.
 Functions may have braced bodies with `return`, `local`, `global`, `if`/`else`,
 `while`, `for (;;)`, `break` and `continue`. `!`, `&&`, `||`, `++`, `--` and
 `+= -= *= /=` behave as in calc, as do `&`, `|`, `<<`, `>>`, `%`, `//` and
-operator precedence (`-7^2` is `-49`).
+operator precedence (`-7^2` is `-49`), and `c ? a : b`. `^` with a fractional or
+complex exponent gives the principal value to within epsilon.
 
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
@@ -154,7 +155,8 @@ rather than shipping fake stubs:
   negative indices for lists only.
 - `static` variables are reinitialised on each call, `read $var` is not
   supported, and `blk()` returns a number rather than a block.
-- Lists print as `[1, 2, 3]`, not as `calc`'s listing.
+- Lists print as `[1, 2, 3]`, not as `calc`'s listing, and a string on its own
+  prints without quotes.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
 ### Full language features
@@ -173,7 +175,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,210
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,364
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

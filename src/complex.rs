@@ -3,7 +3,7 @@
 
 use crate::number::{self, Num};
 use num_bigint::BigInt;
-use num_traits::{One, Signed, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 
 /// A complex number as (real, imaginary).
 type C = (Num, Num);
@@ -232,4 +232,34 @@ pub fn apply(name: &str, re: &Num, im: &Num, eps: &Num) -> Option<Result<C, Stri
         })
     })())
     .filter(|result| !matches!(result, Err(e) if e.is_empty()))
+}
+
+/// Most decimal digits carried to keep a large power accurate.
+const MAX_POWER_DIGITS: f64 = 2000.0;
+
+/// The principal value of `x^y`, to the nearest multiple of `eps`, where
+/// either may be complex.
+pub fn power(x: C, y: C, eps: &Num) -> Result<C, String> {
+    if x.0.is_zero() && x.1.is_zero() {
+        return match y.0.is_positive() || (y.0.is_zero() && y.1.is_zero()) {
+            true => Ok((Num::zero(), Num::zero())),
+            false => Err("zero to a negative power".to_string()),
+        };
+    }
+    // Digits of the result before the point, which `eps` must allow for.
+    let float = |n: &Num| n.to_f64().unwrap_or(f64::MAX);
+    let size = float(&x.0).hypot(float(&x.1)).ln().abs() + std::f64::consts::PI;
+    let digits = (float(&y.0).hypot(float(&y.1)) * size / std::f64::consts::LN_10).ceil();
+    if digits.is_nan() || digits > MAX_POWER_DIGITS {
+        return Err("power: result too large".to_string());
+    }
+    let guard = Num::from_integer(BigInt::from(10).pow(digits as u32 + 10));
+    let ctx = Ctx { eps: eps / guard };
+    let log = ctx.ln(&x)?;
+    let product = (&y.0 * &log.0 - &y.1 * &log.1, &y.0 * &log.1 + &y.1 * &log.0);
+    let (re, im) = ctx.exp(&ctx.round(product))?;
+    Ok((
+        number::round_to_epsilon(&re, eps),
+        number::round_to_epsilon(&im, eps),
+    ))
 }

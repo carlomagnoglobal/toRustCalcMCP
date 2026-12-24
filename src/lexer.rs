@@ -40,6 +40,7 @@ pub enum Tok {
     Semicolon,
     Equal,
     Colon,
+    Question,
     Dot, // member access, as in `p.x`
     // Logic, factorial and in-place updates
     Bang,
@@ -88,6 +89,7 @@ impl fmt::Display for Tok {
             Tok::Semicolon => write!(f, ";"),
             Tok::Equal => write!(f, "="),
             Tok::Colon => write!(f, ":"),
+            Tok::Question => write!(f, "?"),
             Tok::Dot => write!(f, "."),
             Tok::Bang => write!(f, "!"),
             Tok::AndAnd => write!(f, "&&"),
@@ -281,6 +283,10 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             ';' => {
                 chars.next();
                 toks.push(Tok::Semicolon);
+            }
+            '?' => {
+                chars.next();
+                toks.push(Tok::Question);
             }
             ':' => {
                 chars.next();

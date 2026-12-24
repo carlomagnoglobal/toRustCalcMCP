@@ -794,7 +794,9 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `src/matrix.rs`: matrix arithmetic, printing and builtins; object operators through `type_op` functions
    - ✅ Places: `a[i,j]`, `a[[n]]`, `p.x` can be assigned, compounded and stepped; `{..}` initialisers
    - ✅ `read [-once]` along `CALCPATH`; `factor` as calc, `factors` for the list
-   - ⬜ Persistent `static`, `read $var`, `blk()` objects
+   - ✅ `c ? a : b`, blank call arguments, non-integer and complex powers
+   - ✅ `search rsearch size cmp poly hnrmod isprime nextprime prevprime error(0)` follow calc
+   - ⬜ Persistent `static`, `read $var`, `blk()` objects, pointers, error values
 
 ## 100% Coverage Achieved
 

@@ -1,6 +1,7 @@
 //! Tree-walking evaluator.
 
 use crate::builtins;
+use crate::complex;
 use crate::config::Config;
 use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
@@ -910,8 +911,9 @@ impl Interp {
                     .map(|(a, spaced)| Ok((self.eval(a)?, *spaced)))
                     .collect::<Result<_, String>>()?;
                 let mut output = String::new();
-                for (v, spaced) in values.iter().filter(|(v, _)| !matches!(v, Value::Null)) {
-                    if *spaced && !output.is_empty() {
+                // As in calc, a null prints as nothing but keeps its space.
+                for (v, spaced) in &values {
+                    if *spaced {
                         output.push(' ');
                     }
                     output.push_str(&self.show(v)?);
@@ -1056,17 +1058,7 @@ impl Interp {
                 let imag = (&li * &rr - &lr * &ri) / &denom;
                 Value::Complex(real, imag)
             }
-            BinOp::Pow => {
-                // For now, only support integer/real powers, not general complex powers
-                if !ri.is_zero() || !rr.is_integer() {
-                    return Err("complex exponentiation not supported".to_string());
-                }
-                if li.is_zero() {
-                    Value::Number(number::pow(&lr, &rr)?)
-                } else {
-                    return Err("complex base exponentiation not supported".to_string());
-                }
-            }
+            BinOp::Pow => return self.power_of((lr, li), (rr, ri)),
             BinOp::And | BinOp::Or | BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => {
                 unreachable!("handled above")
             }
@@ -1116,9 +1108,54 @@ impl Interp {
         }
     }
 
+    /// `x^y` of real or complex numbers: exact for integer powers, otherwise
+    /// the principal value to within epsilon.
+    pub fn power_of(&mut self, x: (Num, Num), y: (Num, Num)) -> Result<Value, String> {
+        let real = y.1.is_zero();
+        let (re, im) = if real && y.0.is_integer() && x.1.is_zero() {
+            return Ok(Value::Number(number::pow(&x.0, &y.0)?));
+        } else if real && y.0.is_integer() {
+            complex_pow(x, &y.0)?
+        } else {
+            complex::power(x, y, &self.cfg.epsilon)?
+        };
+        Ok(match im.is_zero() {
+            true => Value::Number(re),
+            false => Value::Complex(re, im),
+        })
+    }
+
     pub fn epsilon(&self) -> Num {
         self.cfg.epsilon.clone()
     }
+}
+
+/// An integer power of a complex number, exactly, by repeated squaring.
+fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
+    let n = exponent
+        .to_integer()
+        .to_i64()
+        .filter(|n| n.unsigned_abs() <= 100_000)
+        .ok_or("exponent too large for a complex base")?;
+    let times =
+        |a: &(Num, Num), b: &(Num, Num)| (&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0);
+    let mut square = base;
+    let mut result = (Num::from_integer(1.into()), Num::zero());
+    let mut left = n.unsigned_abs();
+    while left > 0 {
+        if left & 1 == 1 {
+            result = times(&result, &square);
+        }
+        left >>= 1;
+        if left > 0 {
+            square = times(&square, &square);
+        }
+    }
+    if n < 0 {
+        let size = &result.0 * &result.0 + &result.1 * &result.1;
+        result = (&result.0 / &size, -&result.1 / &size);
+    }
+    Ok(result)
 }
 
 /// `//` and `%` with calc's default rounding: the quotient truncates toward
