@@ -217,6 +217,9 @@ fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         3 => n(a, 2)?.abs(),
         _ => it.epsilon(),
     };
+    if eps.is_zero() {
+        return Err("root: eps must not be zero".to_string());
+    }
     if !x.is_negative() || degree < 2 {
         return Ok(Value::Number(number::root(x, degree, &eps)?));
     }

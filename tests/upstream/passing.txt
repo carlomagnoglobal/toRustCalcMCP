@@ -1804,7 +1804,6 @@ regress.cal:996
 regress.cal:997
 regress.cal:998
 regress.cal:999
-regress.cal:L3005
 regress.cal:L3007
 regress.cal:L3009
 regress.cal:L3018

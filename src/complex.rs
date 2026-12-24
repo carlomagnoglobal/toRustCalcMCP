@@ -29,6 +29,9 @@ struct Ctx {
     eps: Num,
 }
 
+/// The largest real part `exp` accepts.
+const MAX_EXPONENT: i64 = 10_000;
+
 impl Ctx {
     fn round(&self, z: C) -> C {
         (
@@ -56,6 +59,10 @@ impl Ctx {
     }
 
     fn exp(&self, z: &C) -> Result<C, String> {
+        // e^x with a huge x would take practically for ever to sum.
+        if z.0.abs() > int(MAX_EXPONENT) {
+            return Err("argument too large".to_string());
+        }
         let size = number::exp(&z.0, &self.eps)?;
         let (cos, sin) = (number::cos(&z.1, &self.eps)?, number::sin(&z.1, &self.eps)?);
         Ok(self.round((&size * cos, size * sin)))

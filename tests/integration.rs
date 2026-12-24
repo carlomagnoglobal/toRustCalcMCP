@@ -4356,3 +4356,15 @@ fn test_sha1_states() {
     assert_eq!(render("sha1()"), "sha1 hash state");
     assert!(Interp::new().eval_str("sha1(1)").is_err());
 }
+
+#[test]
+fn test_values_that_used_to_hang_are_errors() {
+    for src in [
+        "root(3, 2, 0)",
+        "root(-3, 3, 0)",
+        "tan(2e9i)",
+        "exp(2e9 + 1i)",
+    ] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
+}
