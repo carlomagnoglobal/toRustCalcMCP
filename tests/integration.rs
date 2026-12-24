@@ -4679,3 +4679,21 @@ fn test_more_calc_error_values() {
         "10001\n7\n\"???\""
     );
 }
+
+#[test]
+fn test_calc_rand_from_a_table() {
+    // Expected values are calc's for the same table.
+    let setup = "mat m[100]; for (i = 0; i < 100; i++) m[i] = i + 1; x = srand(m);";
+    assert_eq!(
+        render(&format!(
+            "{setup} rand(); rand(100); randbit(-3); isrand(srand())"
+        )),
+        "18446744073709551579\n0\n3\n1"
+    );
+    assert_eq!(
+        render(&format!(
+            "{setup} s = srand(); a = rand(); x = srand(s); rand() == a"
+        )),
+        "1"
+    );
+}

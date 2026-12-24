@@ -7,11 +7,13 @@ use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::parser::BinOp;
+use crate::rand;
 use crate::value::Value;
 use crate::value::{Assoc, Atom};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::rc::Rc;
 
 fn argc(name: &str, args: &[Value], expected: usize) -> Result<(), String> {
     if args.len() != expected {
@@ -1231,13 +1233,68 @@ fn f_zeta(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(number::zeta(n(a, 0)?, &eps)?))
 }
 
-// Random integer
-fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("rand", a, 0)?;
-    let r = number::rand(&mut it.rng_seed);
-    Ok(Value::Number(Num::from_integer(BigInt::from(r))))
+/// Whether `rand`, `srand` and `randbit` are calc's: a digits file is named, or
+/// `srand` has been given a table.
+fn uses_calc_rand(it: &Interp) -> bool {
+    it.calc_rand.is_some() || std::env::var_os(rand::DIGITS_VARIABLE).is_some()
 }
 
+fn rand_defaults(it: &mut Interp) -> Result<Rc<rand::Defaults>, String> {
+    if it.rand_defaults.is_none() {
+        it.rand_defaults = Some(Rc::new(rand::Defaults::load()?));
+    }
+    it.rand_defaults
+        .clone()
+        .ok_or_else(|| "rand: no table".to_string())
+}
+
+/// The generator in use, starting it as `srand(0)` would.
+fn calc_rand(it: &mut Interp) -> Result<&mut rand::Generator, String> {
+    if it.calc_rand.is_none() {
+        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0])?);
+    }
+    it.calc_rand
+        .as_mut()
+        .ok_or_else(|| "rand: no generator".to_string())
+}
+
+/// `count` random bits as a number, highest first.
+fn random_bits(generator: &mut rand::Generator, count: u64) -> BigInt {
+    let mut bits = BigInt::from(0);
+    generator.take(count, |part, n| {
+        bits = (std::mem::take(&mut bits) << n) | BigInt::from(part)
+    });
+    bits
+}
+
+/// `rand([[min, ] beyond])` with calc's generator; else a 32-bit integer.
+fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if !uses_calc_rand(it) {
+        argc("rand", a, 0)?;
+        let r = number::rand(&mut it.rng_seed);
+        return Ok(Value::Number(Num::from_integer(BigInt::from(r))));
+    }
+    argc_range("rand", a, 0, 2)?;
+    let (low, beyond) = match a.len() {
+        0 => (BigInt::from(0), BigInt::from(1) << 64u32),
+        1 => (BigInt::from(0), int(a, 0)?),
+        _ => (int(a, 0)?, int(a, 1)?),
+    };
+    let span = beyond - &low;
+    if !span.is_positive() || span.bits() > 1_000_000 {
+        return Err("rand: range out of bounds".to_string());
+    }
+    let generator = calc_rand(it)?;
+    // As many bits as the largest offset has, until one is in range.
+    let width = (&span - 1u32).bits();
+    let offset = loop {
+        let offset = random_bits(generator, width);
+        if offset < span {
+            break offset;
+        }
+    };
+    Ok(integer(low + offset))
+}
 // Random float [0, 1)
 fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("random", a, 0)?;
@@ -1258,18 +1315,16 @@ fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if count.unsigned_abs() > 1_000_000 {
         return Err("randbit: count too large".to_string());
     }
-    let mut bits = BigInt::from(0);
-    for _ in 0..count.unsigned_abs() {
-        bits = (bits << 1u32) | BigInt::from(number::randbit(&mut it.rng_seed));
-    }
-    let result = if count > 0 {
-        bits
+    let size = count.unsigned_abs();
+    let bits = if uses_calc_rand(it) {
+        random_bits(calc_rand(it)?, size)
     } else {
-        BigInt::from(count.unsigned_abs())
+        (0..size).fold(BigInt::from(0), |bits, _| {
+            (bits << 1u32) | BigInt::from(number::randbit(&mut it.rng_seed))
+        })
     };
-    Ok(Value::Number(Num::from_integer(result)))
+    Ok(integer(if count > 0 { bits } else { BigInt::from(size) }))
 }
-
 // Set random seed
 fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("seed", a, 1)?;
@@ -1278,11 +1333,43 @@ fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(BigInt::from(s as i64))))
 }
 
-// Set random seed (alias)
+/// calc's `srand([seed, table or state])`, returning the state before. An
+/// integer seed without a digits file seeds the port's own generator.
 fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    f_seed(it, a)
+    argc_range("srand", a, 0, 1)?;
+    let table = |items: &[Value]| {
+        let low = |v: &Value| match v {
+            Value::Number(n) if n.is_integer() => {
+                let modulus = BigInt::from(1) << 64u32;
+                let low = ((n.numer() % &modulus) + &modulus) % &modulus;
+                low.to_u64().ok_or("srand: value out of range")
+            }
+            _ => Err("srand: the table holds integers"),
+        };
+        items.iter().map(low).collect::<Result<Vec<_>, _>>()
+    };
+    let next = match a.first() {
+        None => return Ok(Value::Rand(Box::new(calc_rand(it)?.clone()))),
+        Some(Value::Rand(state)) => (**state).clone(),
+        Some(Value::List(items)) => rand::Generator::new(&table(items)?)?,
+        Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?)?,
+        Some(_) if !uses_calc_rand(it) => return f_seed(it, a),
+        Some(_) => {
+            let seed = int(a, 0)?;
+            if seed.is_negative() {
+                return Err("srand: negative seeds are reserved".to_string());
+            }
+            let chunks = seed.magnitude().to_u64_digits();
+            rand_defaults(it)?.seeded(&chunks)?
+        }
+    };
+    // Without a digits file there may be no state before this one.
+    if uses_calc_rand(it) {
+        calc_rand(it)?;
+    }
+    let old = it.calc_rand.replace(next);
+    Ok(old.map_or(Value::Null, |state| Value::Rand(Box::new(state))))
 }
-
 // Set random seed (alias)
 fn f_srandom(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     f_seed(it, a)
@@ -4624,6 +4711,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Settings(_) => "config",
         Value::Block(_) => "block",
         Value::Pointer(_) => "pointer",
+        Value::Rand(_) => "rand",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -4849,7 +4937,7 @@ fn f_isfile(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // one of those types here, so these correctly return 0.
 fn f_isrand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isrand", a, 1)?;
-    Ok(Value::boolean(false))
+    Ok(Value::boolean(matches!(a[0], Value::Rand(_))))
 }
 fn f_israndom(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("israndom", a, 1)?;
@@ -5498,7 +5586,11 @@ fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let size = match &a[0] {
         Value::Null => 0,
         Value::Block(b) => b.len(),
-        Value::Number(_) | Value::Complex(..) | Value::Sha1(_) | Value::Pointer(_) => 1,
+        Value::Number(_)
+        | Value::Complex(..)
+        | Value::Sha1(_)
+        | Value::Pointer(_)
+        | Value::Rand(_) => 1,
         Value::Str(s) => s.split('\0').next().map_or(0, str::len),
         Value::List(items) => items.len(),
         Value::Hash(map) => map.len(),
@@ -6284,7 +6376,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(h) => !h.is_empty(),
         Value::Settings(_) => true,
         Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
-        Value::Pointer(_) => true,
+        Value::Pointer(_) | Value::Rand(_) => true,
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
@@ -6483,6 +6575,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Settings(_) => "config",
         Value::Block(_) => "block",
         Value::Pointer(_) => "pointer",
+        Value::Rand(_) => "rand",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -6526,7 +6619,7 @@ fn storage_size(v: &Value) -> u64 {
         Value::Hash(map) | Value::Settings(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
         Value::Block(b) => b.capacity() as u64,
-        Value::Pointer(_) => 1,
+        Value::Pointer(_) | Value::Rand(_) => 1,
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
             0
@@ -9065,7 +9158,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("random", "random()", "random float [0,1)"),
         ("randbit", "randbit()", "random bit (0 or 1)"),
         ("seed", "seed(s)", "set random seed"),
-        ("srand", "srand(s)", "set random seed (alias)"),
+        (
+            "srand",
+            "srand([seed|table|state])",
+            "seed rand(), returning the state before",
+        ),
         ("srandom", "srandom(s)", "set random seed (alias)"),
         ("randint", "randint(a,b)", "random integer in [a,b]"),
         (

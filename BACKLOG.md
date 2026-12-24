@@ -6,7 +6,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 - Upstream: **2,814 of 3,753** pass in release, 937 fail, 2 are skipped.
 - `calc-compat-11` is merged (PR #14). Branch `calc-compat-12` (local) adds
-  blocks, pointers and more error values.
+  blocks, pointers, more error values and `calc`'s `rand()`.
 - `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
   operators the library files needed. CI on `main` passed for it, macOS
   included.
@@ -32,11 +32,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Needs your decision
 
-- **`rand()` like `calc`:** can be written from `calc help rand` and `srand`, but
-  the 100-entry table comes from RAND's *A Million Random Digits*, which its site
-  would not serve to a script. The book is copyright RAND and no terms were
-  found that clearly allow its digits in an MIT project, so it was not added.
-  Options: ask RAND, or read a copy of the digits file that the user supplies.
+- **`rand()` with `calc`'s default table:** works from the user's own copy of
+  RAND's digits file (`RCALC_RAND_DIGITS`), untried against the real file.
+  Check `srand(0); rand() == 0x1fe5b46fba7e069d`, then the seeded cases
+  (`regress.cal` 1521 on); the two seed constants are picked from the file by
+  the rules in `help rand`.
 - **`random()` like `calc`:** its default modulus is only in `calc`'s LGPL source,
   so it cannot be reproduced under the port's MIT license.
 - **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,

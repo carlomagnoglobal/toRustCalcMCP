@@ -122,6 +122,7 @@ complex exponent gives the principal value to within epsilon.
 - Blocks: `blk()`, named blocks, `blkcpy` and `copy` between blocks, files,
   strings and matrices. `peek`, `poke`, `blksize` and `memread` take a block.
 - Pointers: `&x`, `*p` and pointer arithmetic; `a \\ b` and `#x`.
+- `calc`'s `rand()`, `randbit` and `srand`: see [calc's generator](#calcs-random-generator).
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -164,6 +165,25 @@ rather than shipping fake stubs:
 `access`, `calc_tty`, `calclevel`, `calcpath`, `custom`, `dp`, `estr`,
 `inputlevel`, `memsize`, `name`, `prompt`, `protect`, `saveval`,
 `stoponerror`
+
+### calc's random generator
+
+`srand(table)` with a list or matrix of 100 or more integers switches `rand`,
+`randbit` and `srand` to `calc`'s subtractive 100 shuffle generator; its output
+matches `calc`'s for the same table.
+
+`calc`'s own starting table comes from RAND's *A Million Random Digits*, which
+is not part of this project. To use it, put your own copy of the digits file on
+disk and name it:
+
+```bash
+export RCALC_RAND_DIGITS=/path/to/digits.txt
+rcalc 'x = srand(0); rand() == 0x1fe5b46fba7e069d'   # 1 if it matches calc
+```
+
+This path has not been tried against the real file, so run that check first.
+Seeding with a non-zero integer also takes two constants from the file.
+Without either, `rand()` is the port's own 32-bit generator.
 
 ### Known deviations from upstream
 

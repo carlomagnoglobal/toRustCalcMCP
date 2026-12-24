@@ -231,6 +231,10 @@ pub struct Interp {
     statics: HashMap<StaticKey, Value>,           // Kept between calls
     file_statics: HashMap<String, Value>,         // Hide globals until `global`
     pub builtins: HashMap<String, BuiltinFn>,
+    /// calc's `rand()`, once a digits file or `srand(table)` provides it.
+    pub calc_rand: Option<crate::rand::Generator>,
+    /// The digits file's table, read once.
+    pub rand_defaults: Option<Rc<crate::rand::Defaults>>,
     pub rng_seed: u64,                        // Seed for RNG (LCG-style)
     pub error_count: i64,                     // Number of errors occurred
     pub error_max: i64,                       // Max errors before stopping (0 = unlimited)
@@ -264,6 +268,8 @@ impl Default for Interp {
             statics: HashMap::new(),
             file_statics: HashMap::new(),
             builtins: HashMap::new(),
+            calc_rand: None,
+            rand_defaults: None,
             rng_seed: 1, // Default seed
             error_count: 0,
             error_max: 0, // 0 = unlimited
