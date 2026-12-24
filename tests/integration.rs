@@ -2444,14 +2444,14 @@ fn test_mkdir_already_exists() {
 fn test_substr_basic() {
     let mut it = Interp::new();
     let result = it.eval_render("substr(\"hello\", 1, 3)").unwrap();
-    assert_eq!(result.trim(), "ell");
+    assert_eq!(result.trim(), "hel"); // positions start at 1, as calc
 }
 
 #[test]
 fn test_substr_no_length() {
     let mut it = Interp::new();
     let result = it.eval_render("substr(\"hello\", 2)").unwrap();
-    assert_eq!(result.trim(), "llo");
+    assert_eq!(result.trim(), "ello");
 }
 
 #[test]
@@ -3770,9 +3770,8 @@ fn test_fgetfield_fgetstr_fgetfile() {
         .unwrap();
     assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "hello");
     assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "world");
-    // position is just before the newline: remainder of the current line is empty
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "");
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "second line");
+    // without a NUL, fgetstr reads the rest of the file
+    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "\nsecond line\n");
     assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "");
     assert_eq!(it.eval_render("ftell(fd)").unwrap(), "24");
     assert_eq!(it.eval_render("ferror(fd)").unwrap(), "0");
@@ -3795,7 +3794,7 @@ fn test_files_and_freopen() {
     assert!(name.contains("torustcalc_b7_f1.txt"));
     it.eval_render(&format!("freopen(fd, \"r\", \"{}\")", p2.to_str().unwrap()))
         .unwrap();
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "two");
+    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "two\n");
     std::fs::remove_file(&p1).ok();
     std::fs::remove_file(&p2).ok();
 }
@@ -4346,4 +4345,14 @@ fn test_log2_of_huge_and_tiny_values() {
         render("log2(2^500); log2(1/2^23209); log2(1)"),
         "500\n-23209\n0"
     );
+}
+
+#[test]
+fn test_print_lists_and_nul_strings() {
+    assert_eq!(render("print list(1, list(2, \"a\")), 5"), "[1, [2, a]] 5");
+    assert_eq!(
+        render("segment(list(1,2,3,4,5), 3); segment(list(1,2,3), 2, 0)"),
+        "[4]\n[3, 2, 1]"
+    );
+    assert_eq!(render("strlen(char(0)); strlen(str(null()))"), "0\n0");
 }

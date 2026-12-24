@@ -465,15 +465,8 @@ impl Interp {
                     .map(|a| self.eval(a))
                     .collect::<Result<_, _>>()?;
                 let mut output = Vec::new();
-                for v in &values {
-                    match v {
-                        Value::Str(s) => output.push(s.clone()),
-                        Value::Number(n) => {
-                            output.push(number::to_decimal_string(n, self.cfg.display))
-                        }
-                        Value::Null => {}
-                        _ => output.push(format!("{:?}", v)),
-                    }
+                for v in values.iter().filter(|v| !matches!(v, Value::Null)) {
+                    output.push(v.render(&self.cfg));
                 }
                 Ok(Value::Str(output.join(" ")))
             }

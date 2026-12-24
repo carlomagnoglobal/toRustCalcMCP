@@ -2368,6 +2368,17 @@ fn f_ferror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // fgetstr(fd): next line without the newline, advancing the position
+fn f_fputstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let mut args = a.to_vec();
+    for value in args.iter_mut().skip(1) {
+        match value {
+            Value::Str(s) => s.push('\0'),
+            _ => return Err("fputstr: expects strings".to_string()),
+        }
+    }
+    f_fputs(it, &args)
+}
+
 fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetstr", a, 1)?;
     let fd = fd_arg("fgetstr", a)?;
@@ -2379,6 +2390,27 @@ fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if rest.is_empty() {
         return Ok(Value::Null);
     }
+    // A string ends at a NUL, which fputstr writes, or at end of file.
+    let (line, advance) = match rest.find('\0') {
+        Some(nl) => (&rest[..nl], nl + 1),
+        None => (rest, rest.len()),
+    };
+    it.open_files[idx].1 = pos + advance as u64;
+    Ok(Value::Str(line.to_string()))
+}
+
+fn f_fgetline(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("fgetline", a, 1)?;
+    let fd = fd_arg("fgetline", a)?;
+    let idx = fd_index("fgetline", it, fd)?;
+    let (path, pos) = it.open_files[idx].clone();
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("fgetline: cannot read {}: {}", path, e))?;
+    let rest = content.get(pos as usize..).unwrap_or("");
+    if rest.is_empty() {
+        return Ok(Value::Null);
+    }
+    // The next line, without its newline.
     let (line, advance) = match rest.find('\n') {
         Some(nl) => (&rest[..nl], nl + 1),
         None => (rest, rest.len()),
@@ -3913,7 +3945,8 @@ fn f_catalan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_strlen(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("strlen", a, 1)?;
     let len = match &a[0] {
-        Value::Str(s) => s.len() as i64,
+        // A NUL ends a string in calc, so char(0) is empty.
+        Value::Str(s) => s.find('\0').unwrap_or(s.len()) as i64,
         _ => return Err("strlen: argument must be a string".to_string()),
     };
     Ok(Value::Number(Num::from_integer(BigInt::from(len))))
@@ -5146,22 +5179,18 @@ fn f_slice(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_substr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("substr", a, 2, 3)?;
     let s = match &a[0] {
-        Value::Str(s) => s.clone(),
+        Value::Str(s) => s,
         _ => return Err("substr: first argument must be string".to_string()),
     };
+    // Positions start at 1, as in calc; 0 means the same as 1.
     let start = int(a, 1)?.to_usize().ok_or("substr: start out of range")?;
-    let len = if a.len() > 2 {
-        int(a, 2)?.to_usize().ok_or("substr: length out of range")?
-    } else {
-        s.len()
+    let len = match a.len() {
+        3 => int(a, 2)?.to_usize().ok_or("substr: length out of range")?,
+        _ => usize::MAX,
     };
-
-    if start > s.len() {
-        Ok(Value::Str(String::new()))
-    } else {
-        let end = std::cmp::min(start + len, s.len());
-        Ok(Value::Str(s[start..end].to_string()))
-    }
+    Ok(Value::Str(
+        s.chars().skip(start.saturating_sub(1)).take(len).collect(),
+    ))
 }
 
 // Convert value to string
@@ -5176,7 +5205,7 @@ fn f_str(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             number::to_decimal_string(i, it.cfg.display)
         ),
         Value::List(_) => format!("{:?}", a[0]),
-        Value::Null => "null".to_string(),
+        Value::Null => String::new(),
         _ => format!("{:?}", a[0]),
     };
     Ok(Value::Str(s))
@@ -5581,17 +5610,27 @@ fn f_tail(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_segment(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("segment", a, 2, 3)?;
     let items = list_arg("segment", a, 0)?;
-    let start = int(a, 1)?.to_usize().ok_or("segment: start out of range")?;
-    let end = if a.len() == 3 {
-        int(a, 2)?.to_usize().ok_or("segment: end out of range")?
-    } else {
-        items.len().saturating_sub(1)
+    // segment(x, n [, m]): elements n to m, reversed when n > m.
+    let first = int(a, 1)?;
+    let last = match a.len() {
+        3 => int(a, 2)?,
+        _ => first.clone(),
     };
-    if start >= items.len() || end < start {
+    let len = BigInt::from(items.len());
+    let (low, high) = (
+        first.clone().min(last.clone()),
+        first.clone().max(last.clone()),
+    );
+    if high.is_negative() || low >= len {
         return Ok(Value::List(Vec::new()));
     }
-    let end = end.min(items.len() - 1);
-    Ok(Value::List(items[start..=end].to_vec()))
+    let low = low.to_usize().unwrap_or(0);
+    let high = high.min(len - 1).to_usize().unwrap_or(0);
+    let mut part = items[low..=high].to_vec();
+    if first > last {
+        part.reverse();
+    }
+    Ok(Value::List(part))
 }
 
 // makelist(n): list of n nulls
@@ -7468,7 +7507,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("fgetstr".to_string(), f_fgetstr as BuiltinFn);
     builtins.insert("fgetfield".to_string(), f_fgetfield as BuiltinFn);
     builtins.insert("fgetfile".to_string(), f_fgetfile as BuiltinFn);
-    builtins.insert("fgetline".to_string(), f_fgetstr as BuiltinFn);
+    builtins.insert("fgetline".to_string(), f_fgetline as BuiltinFn);
     builtins.insert("fpathopen".to_string(), f_fpathopen as BuiltinFn);
     builtins.insert("freopen".to_string(), f_freopen as BuiltinFn);
     builtins.insert("files".to_string(), f_files as BuiltinFn);
@@ -7478,7 +7517,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("rm".to_string(), f_remove as BuiltinFn);
     builtins.insert("feof".to_string(), f_eof as BuiltinFn);
     builtins.insert("ftell".to_string(), f_tell as BuiltinFn);
-    builtins.insert("fputstr".to_string(), f_fputs as BuiltinFn);
+    builtins.insert("fputstr".to_string(), f_fputstr as BuiltinFn);
     builtins.insert("head".to_string(), f_head as BuiltinFn);
     builtins.insert("tail".to_string(), f_tail as BuiltinFn);
     builtins.insert("segment".to_string(), f_segment as BuiltinFn);
@@ -8036,7 +8075,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "fgetfile(fd)",
             "rest of the file from current position",
         ),
-        ("fgetline", "fgetline(fd)", "alias for fgetstr"),
+        (
+            "fgetline",
+            "fgetline(fd)",
+            "read a line without its newline",
+        ),
         (
             "fpathopen",
             "fpathopen(name,mode[,path])",
@@ -8062,7 +8105,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "ftell(fd)",
             "current file position (alias for tell)",
         ),
-        ("fputstr", "fputstr(fd,s)", "write string (alias for fputs)"),
+        (
+            "fputstr",
+            "fputstr(fd,s,...)",
+            "write strings, each ending in NUL",
+        ),
         ("head", "head(list,n)", "first n elements"),
         ("tail", "tail(list,n)", "last n elements"),
         (
