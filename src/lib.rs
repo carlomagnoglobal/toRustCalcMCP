@@ -7,6 +7,7 @@ pub mod config;
 pub mod eval;
 pub mod help;
 pub mod lexer;
+pub mod matrix;
 pub mod mcp;
 pub mod number;
 pub mod parser;

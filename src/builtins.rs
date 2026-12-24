@@ -4,6 +4,7 @@ use crate::config::Mode;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
+use crate::parser::BinOp;
 use crate::value::Value;
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -86,13 +87,31 @@ fn f_sgn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer part (truncate toward zero)
 fn f_int(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("int", a, 1)?;
-    Ok(Value::Number(number::trunc(n(a, 0)?)))
+    Ok(match &a[0] {
+        Value::Complex(re, im) => {
+            let (re, im) = (number::trunc(re), number::trunc(im));
+            match im.is_zero() {
+                true => Value::Number(re),
+                false => Value::Complex(re, im),
+            }
+        }
+        _ => Value::Number(number::trunc(n(a, 0)?)),
+    })
 }
 
 // Fractional part
 fn f_frac(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("frac", a, 1)?;
-    Ok(Value::Number(number::frac(n(a, 0)?)))
+    Ok(match &a[0] {
+        Value::Complex(re, im) => {
+            let (re, im) = (number::frac(re), number::frac(im));
+            match im.is_zero() {
+                true => Value::Number(re),
+                false => Value::Complex(re, im),
+            }
+        }
+        _ => Value::Number(number::frac(n(a, 0)?)),
+    })
 }
 
 // Floor
@@ -366,8 +385,31 @@ fn f_fib(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Is prime
+/// calc's optional `err` argument: returned when the number is outside what
+/// its prime functions handle, which is 32 bits.
+fn prime_err(name: &str, a: &[Value]) -> Result<Option<Value>, String> {
+    let [value, err] = a else {
+        return Ok(None);
+    };
+    let x = value.as_number()?;
+    let big = x.numer().magnitude() >= &(1u64 << 32).into();
+    let outside = match name {
+        "isprime" => big && x.numer().is_odd(),
+        "nextprime" => !x.is_integer() || big,
+        _ => !x.is_integer() || big || x.numer().magnitude() <= &2u32.into(),
+    };
+    // Below 2 there is no previous prime, and calc answers 0.
+    if name == "prevprime" && x.is_integer() && !big && outside {
+        return Ok(Some(Value::Number(Num::zero())));
+    }
+    Ok(outside.then(|| err.clone()))
+}
+
 fn f_isprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("isprime", a, 1)?;
+    argc_range("isprime", a, 1, 2)?;
+    if let Some(err) = prime_err("isprime", a)? {
+        return Ok(err);
+    }
     let n = int(a, 0)?;
     // As in calc, the sign is ignored.
     if let Some(n_u64) = n.magnitude().to_u64() {
@@ -384,7 +426,10 @@ fn f_isprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Next prime
 fn f_nextprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("nextprime", a, 1)?;
+    argc_range("nextprime", a, 1, 2)?;
+    if let Some(err) = prime_err("nextprime", a)? {
+        return Ok(err);
+    }
     // As in calc, the sign is ignored.
     let n = int(a, 0)?.abs();
     if let Some(mut n_u64) = n.to_u64() {
@@ -403,7 +448,10 @@ fn f_nextprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Previous prime
 fn f_prevprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("prevprime", a, 1)?;
+    argc_range("prevprime", a, 1, 2)?;
+    if let Some(err) = prime_err("prevprime", a)? {
+        return Ok(err);
+    }
     let n = int(a, 0)?
         .abs()
         .to_i64()
@@ -506,16 +554,119 @@ fn f_btrunc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(number::btrunc(x, places)))
 }
 
-// Prime factorization
-fn f_factor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("factor", a, 1)?;
-    let n = int(a, 0)?.to_i64().ok_or("factor: number too large")?;
+// Every prime factor with multiplicity (an extension; see `factor`)
+fn f_factors(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("factors", a, 1)?;
+    let n = int(a, 0)?.to_i64().ok_or("factors: number too large")?;
     let factors = number::factor(n)?;
     let result_list: Vec<Value> = factors
         .iter()
         .map(|f| Value::Number(Num::from_integer(f.clone())))
         .collect();
     Ok(Value::List(result_list))
+}
+
+// calc's factor(n[, limit[, err]]): the smallest prime factor of |n| that is
+// below |n| and not above |limit|, else 1.
+fn f_factor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("factor", a, 1, 3)?;
+    let x = int(a, 0)?.abs();
+    let limit = match a.len() {
+        1 => BigInt::from(u32::MAX),
+        _ => int(a, 1)?.abs(),
+    };
+    let Some(limit) = limit.to_u64().filter(|&l| l <= u64::from(u32::MAX)) else {
+        return a
+            .get(2)
+            .cloned()
+            .ok_or("factor: limit must be below 2^32".to_string());
+    };
+    smallest_factor(&x, limit).map(|f| integer(f.into()))
+}
+
+/// Miller-Rabin with the first twenty primes as bases, exact below 2^64.
+/// For odd `x > 71`.
+fn probably_prime(x: &BigInt) -> bool {
+    let one = BigInt::one();
+    let less = x - &one;
+    let twos = less.trailing_zeros().unwrap_or(0);
+    let odd = &less >> twos;
+    [
+        2u32, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71,
+    ]
+    .iter()
+    .all(|&base| {
+        let mut y = BigInt::from(base).modpow(&odd, x);
+        if y == one || y == less {
+            return true;
+        }
+        (1..twos).any(|_| {
+            y = &y * &y % x;
+            y == less
+        })
+    })
+}
+
+/// Trial divisors tried one by one before other methods.
+const TRIAL_LIMIT: u64 = 1 << 24;
+
+fn smallest_factor(x: &BigInt, limit: u64) -> Result<u64, String> {
+    if x.is_zero() {
+        // Zero is divisible by everything.
+        return Ok(if limit < 2 { 1 } else { 2 });
+    }
+    // Machine words where possible: most numbers fit, and it is far quicker.
+    let word = x.to_u64();
+    let divides = |d: u64| match word {
+        Some(x) => x % d == 0,
+        None => (x % d).is_zero(),
+    };
+    // Whether `d` may be a proper factor and is still wanted.
+    let fits = |d: u64| d <= limit && word.is_none_or(|x| d < x);
+    let past_root = |d: u64| word.is_some_and(|x| d.saturating_mul(d) > x);
+    if fits(2) && divides(2) {
+        return Ok(2);
+    }
+    let mut d = 3u64;
+    while d <= TRIAL_LIMIT && fits(d) && !past_root(d) {
+        if divides(d) {
+            return Ok(d);
+        }
+        d += 2;
+    }
+    // No factor is left below the square root, or all of those allowed are
+    // ruled out, or the rest is prime.
+    if !fits(d) || past_root(d) || probably_prime(x) {
+        return Ok(1);
+    }
+    // Past here the factor is large. A composite this small then has exactly
+    // two prime factors, so finding either one gives the smaller.
+    let small = x.to_u64().ok_or("factor: search limit too large")?;
+    let one = pollard_rho(small);
+    let least = one.min(small / one);
+    Ok(if least <= limit { least } else { 1 })
+}
+
+/// A proper factor of an odd composite `n`.
+fn pollard_rho(n: u64) -> u64 {
+    let step =
+        |x: u64, c: u64| ((u128::from(x) * u128::from(x) + u128::from(c)) % u128::from(n)) as u64;
+    for c in 1.. {
+        let (mut slow, mut fast, mut divisor) = (2u64, 2u64, 1u64);
+        while divisor == 1 {
+            slow = step(slow, c);
+            fast = step(step(fast, c), c);
+            let (mut a, mut b) = (slow.abs_diff(fast), n);
+            while a != 0 {
+                (a, b) = (b % a, a);
+            }
+            divisor = b;
+        }
+        if divisor != n {
+            return divisor;
+        }
+    }
+    unreachable!("some constant splits a composite")
 }
 
 // Largest prime factor
@@ -1722,6 +1873,27 @@ fn f_rem(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_hnrmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    // calc's hnrmod(v, h, n, r): v mod h*2^n+r.
+    if a.len() == 4 {
+        let (v, h, shift, r) = (int(a, 0)?, int(a, 1)?, int(a, 2)?, int(a, 3)?);
+        let shift = shift
+            .to_u64()
+            .filter(|&s| s > 0 && s <= 1 << 24)
+            .ok_or("hnrmod: n out of range")?;
+        if !h.is_positive() || r.abs() > BigInt::one() {
+            return Err("hnrmod: h must be positive and r -1, 0 or 1".to_string());
+        }
+        let modulus = (h << shift) + r;
+        if modulus.is_zero() {
+            return Err("hnrmod: zero modulus".to_string());
+        }
+        let rem = &v % &modulus;
+        return Ok(integer(if rem.is_negative() {
+            rem + modulus
+        } else {
+            rem
+        }));
+    }
     argc("hnrmod", a, 2)?;
     let x = n(a, 0)?;
     let y = n(a, 1)?;
@@ -2268,6 +2440,11 @@ fn f_errsym(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Raise an error
 fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("error", a, 1)?;
+    // calc's error(0) clears the last error number.
+    if matches!(&a[0], Value::Number(n) if n.is_zero()) {
+        it.last_errno = 0;
+        return Ok(Value::Null);
+    }
     let msg = match &a[0] {
         Value::Str(s) => s.clone(),
         _ => return Err("error: argument must be a string".to_string()),
@@ -4298,6 +4475,8 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
+        Value::Matrix(_) => "matrix",
+        Value::Object(_) => "object",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -4494,9 +4673,10 @@ fn f_issimple(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Same-type test
 fn f_istype(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("istype", a, 2)?;
-    Ok(Value::boolean(
-        std::mem::discriminant(&a[0]) == std::mem::discriminant(&a[1]),
-    ))
+    Ok(Value::boolean(match (&a[0], &a[1]) {
+        (Value::Object(x), Value::Object(y)) => x.kind.name == y.kind.name,
+        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+    }))
 }
 
 // Open-file-descriptor test
@@ -4523,11 +4703,12 @@ fn f_isconfig(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 fn f_isobj(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isobj", a, 1)?;
-    Ok(Value::boolean(false))
+    Ok(Value::boolean(matches!(a[0], Value::Object(_))))
 }
-fn f_isobjtype(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_isobjtype(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isobjtype", a, 1)?;
-    Ok(Value::boolean(false))
+    let name = str_arg("isobjtype", a, 0)?;
+    Ok(Value::boolean(it.obj_types.contains_key(name)))
 }
 fn f_isptr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isptr", a, 1)?;
@@ -4824,43 +5005,56 @@ fn f_mne(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // power(x, y [, eps]): x^y; non-integer exponents via exp(y ln x) to epsilon
 fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("power", a, 2, 3)?;
-    let x = n(a, 0)?;
-    let y = n(a, 1)?;
-    let eps = if a.len() == 3 {
-        n(a, 2)?.abs()
-    } else {
-        it.epsilon()
+    let parts = |v: &Value| match v {
+        Value::Number(n) => Ok((n.clone(), Num::zero())),
+        Value::Complex(r, i) => Ok((r.clone(), i.clone())),
+        _ => Err("power: not a number".to_string()),
     };
-    if y.is_integer() {
-        let exact = number::pow_int(x, &y.to_integer())?;
-        return Ok(Value::Number(number::round_to_epsilon(&exact, &eps)));
+    let eps = match a.get(2) {
+        Some(_) => n(a, 2)?.abs(),
+        None => it.epsilon(),
+    };
+    if eps.is_zero() {
+        return Err("power: eps must not be zero".to_string());
     }
-    if x.is_zero() {
-        return Ok(Value::Number(Num::zero()));
-    }
-    if x.is_negative() {
-        return Err("power: negative base with non-integer exponent".to_string());
-    }
-    let ln_x = number::ln(x, &eps)?;
-    let result = number::exp(&(y * &ln_x), &eps)?;
-    Ok(Value::Number(number::round_to_epsilon(&result, &eps)))
+    let (x, y) = (parts(&a[0])?, parts(&a[1])?);
+    let saved = std::mem::replace(&mut it.cfg.epsilon, eps.clone());
+    let result = it.power_of(x, y);
+    it.cfg.epsilon = saved;
+    let round = |x: &Num| number::round_to_epsilon(x, &eps);
+    Ok(match result? {
+        Value::Number(v) => Value::Number(round(&v)),
+        Value::Complex(r, i) => Value::Complex(round(&r), round(&i)),
+        other => other,
+    })
 }
 
 // poly: poly(coeff_list, x) evaluates sum(c[i]*x^i);
 // poly(a_n, ..., a_0, x) evaluates with a_n the highest-order coefficient
 fn f_poly(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("poly", a, 2, 100)?;
-    if matches!(&a[0], Value::List(_)) {
-        argc("poly", a, 2)?;
-        return f_polyval(it, a);
+    argc_range("poly", a, 1, 1024)?;
+    // calc's poly(list, x): the list holds the constant term first.
+    if let (Value::List(items), [_, x]) = (&a[0], a) {
+        let mut sum = Value::Number(Num::zero());
+        for c in items.iter().rev() {
+            sum = it.binary_values(BinOp::Mul, sum, x.clone())?;
+            sum = it.binary_values(BinOp::Add, sum, c.clone())?;
+        }
+        return Ok(sum);
     }
-    let x = n(a, a.len() - 1)?.clone();
-    let mut result = n(a, 0)?.clone();
-    for item in &a[1..a.len() - 1] {
-        let c = item.as_number()?;
-        result = &(&result * &x) + c;
+    // poly(a_0, ..., a_n, x), with a_0 the highest-order coefficient.
+    let Some((x, coefficients)) = a.split_last() else {
+        return Err("poly: expected coefficients and x".to_string());
+    };
+    let Some((first, rest)) = coefficients.split_first() else {
+        return Ok(x.clone());
+    };
+    let mut sum = first.clone();
+    for c in rest {
+        sum = it.binary_values(BinOp::Mul, sum, x.clone())?;
+        sum = it.binary_values(BinOp::Add, sum, c.clone())?;
     }
-    Ok(Value::Number(result))
+    Ok(sum)
 }
 
 // polar(r, theta [, eps]): complex value r*cos(theta) + r*sin(theta)*i
@@ -5125,12 +5319,24 @@ fn f_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Get size of a list
-fn f_size(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("size", a, 1)?;
-    match &a[0] {
-        Value::List(items) => Ok(Value::Number(Num::from_integer(BigInt::from(items.len())))),
-        _ => Err("size() requires a list".to_string()),
-    }
+    let size = match &a[0] {
+        Value::Null => 0,
+        Value::Number(_) | Value::Complex(..) | Value::Sha1(_) => 1,
+        Value::Str(s) => s.split('\0').next().map_or(0, str::len),
+        Value::List(items) => items.len(),
+        Value::Hash(map) => map.len(),
+        Value::File(_) => {
+            let idx = fd_index("size", it, fd_arg("size", a)?)?;
+            std::fs::metadata(&it.open_files[idx].0)
+                .map_err(|e| format!("size: {e}"))?
+                .len() as usize
+        }
+        // Matrices and objects are handled before the call gets here.
+        _ => return Err("size: unsupported value".to_string()),
+    };
+    Ok(integer(BigInt::from(size)))
 }
 
 // Append item(s) to a list (mutates in-place and returns the list)
@@ -5713,41 +5919,128 @@ fn f_modify(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::List(out))
 }
 
-// search(list, value [, start]): index of first match at/after start, or null
-fn f_search(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("search", a, 2, 3)?;
-    let items = list_arg("search", a, 0)?;
-    let start = if a.len() == 3 {
-        int(a, 2)?.to_usize().ok_or("search: start out of range")?
-    } else {
-        0
-    };
-    for (i, item) in items.iter().enumerate().skip(start) {
-        if item == &a[1] {
-            return Ok(Value::Number(Num::from_integer(BigInt::from(i as i64))));
-        }
-    }
-    Ok(Value::Null)
+// search(a, b[, c[, d]]): the first index in [c, d) where b is found
+fn f_search(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    search(it, "search", a, false)
 }
 
-// rsearch(list, value [, start]): index of last match at/before start, or null
-fn f_rsearch(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("rsearch", a, 2, 3)?;
-    let items = list_arg("rsearch", a, 0)?;
-    if items.is_empty() {
-        return Ok(Value::Null);
+// rsearch(a, b[, c[, d]]): the last such index
+fn f_rsearch(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    search(it, "rsearch", a, true)
+}
+
+/// A search bound argument; calc counts a negative one from the end.
+fn search_bound(name: &str, v: Option<&Value>) -> Result<Option<i64>, String> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) if n.is_integer() => n
+            .numer()
+            .to_i64()
+            .map(Some)
+            .ok_or(format!("{name}: index out of range")),
+        _ => Err(format!("{name}: index must be an integer")),
     }
-    let last = if a.len() == 3 {
-        int(a, 2)?.to_usize().ok_or("rsearch: start out of range")?
-    } else {
-        items.len() - 1
+}
+
+/// calc's `search` and `rsearch` over a list, matrix, association, string or
+/// file. A user function `accept(item, b)` replaces the equality test.
+fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<Value, String> {
+    argc_range(name, a, 2, 4)?;
+    let c = search_bound(name, a.get(2))?;
+    let d = search_bound(name, a.get(3))?;
+    let file = match a[0] {
+        Value::File(_) => Some(fd_index(name, it, fd_arg(name, a)?)?),
+        _ => None,
     };
-    for i in (0..=last.min(items.len() - 1)).rev() {
-        if items.get(i) == Some(&a[1]) {
-            return Ok(Value::Number(Num::from_integer(BigInt::from(i as i64))));
+    // Text is searched for a substring, anything else for an element.
+    let text = match (&a[0], file) {
+        (_, Some(idx)) => {
+            Some(std::fs::read(&it.open_files[idx].0).map_err(|e| format!("{name}: {e}"))?)
+        }
+        (Value::Str(s), None) => Some(s.clone().into_bytes()),
+        _ => None,
+    };
+    let items: Vec<Value> = match &a[0] {
+        Value::List(items) => items.clone(),
+        Value::Matrix(m) => m.data.clone(),
+        Value::Hash(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            keys.iter().map(|k| map[*k].clone()).collect()
+        }
+        _ if text.is_some() => Vec::new(),
+        _ => return Err(format!("{name}: argument 1 cannot be searched")),
+    };
+    let size = text.as_ref().map_or(items.len(), Vec::len) as i64;
+    let needle = match (&text, &a[1]) {
+        (Some(_), Value::Str(s)) => s.as_bytes(),
+        (Some(_), _) => return Err(format!("{name}: argument 2 must be a string")),
+        _ => &[],
+    };
+    // The first position past the last at which a match could start.
+    let width = if text.is_some() {
+        needle.len() as i64
+    } else {
+        1
+    };
+    let position = file.map(|idx| it.open_files[idx].1 as i64);
+    let adjust = |i: i64| if i < 0 { (i + size).max(0) } else { i };
+    // rsearch with no `d` looks at `c` and below.
+    let downward = backwards && a.len() < 4;
+    let low = match c {
+        Some(c) if !downward => adjust(c),
+        None if !downward && (a.len() == 2 || d.is_some()) => position.unwrap_or(0),
+        _ => 0,
+    };
+    let end = match d {
+        Some(d) if d <= 0 => (d + size).max(0),
+        Some(d) => d,
+        None if a.len() == 4 => position.unwrap_or(size),
+        None => size,
+    };
+    let high = if downward {
+        let start = match c {
+            Some(c) => adjust(c),
+            None if a.len() == 2 => position.unwrap_or(size),
+            None => size,
+        };
+        start.min(size - width)
+    } else {
+        end.min(size) - width
+    };
+    let accept = it.function("accept").filter(|_| text.is_none());
+    let mut found = None;
+    let mut at = if backwards { high } else { low };
+    while at >= low && at <= high {
+        let i = at as usize;
+        let hit = match (&text, &accept) {
+            (Some(text), _) => text[i..].starts_with(needle),
+            (None, Some(f)) => {
+                let result = it.call_value(f, &[items[i].clone(), a[1].clone()])?;
+                crate::matrix::is_true(&result)
+            }
+            (None, None) => items[i] == a[1],
+        };
+        if hit {
+            found = Some(at);
+            break;
+        }
+        at += if backwards { -1 } else { 1 };
+    }
+    // Leave a file where calc would: after or at the end of a match.
+    if let Some(idx) = file {
+        let next = match found {
+            Some(at) if backwards => Some((at + width - 1).max(0)),
+            Some(at) => Some(at + width),
+            None if low > high => None,
+            None if backwards => Some(low),
+            None => Some(high + 1),
+        };
+        if let Some(next) = next {
+            it.open_files[idx].1 = next as u64;
         }
     }
-    Ok(Value::Null)
+    Ok(found.map_or(Value::Null, |i| integer(i.into())))
 }
 
 // copy(src, dst): dst with the leading elements replaced by src's elements
@@ -5773,8 +6066,24 @@ fn f_copy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // cmp(a, b): -1/0/1 for numbers and strings; lists compare lexicographically
 fn f_cmp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("cmp", a, 2)?;
-    let ord = cmp_values(&a[0], &a[1])?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(ord))))
+    let sign = |x: &Num, y: &Num| Num::from_integer(BigInt::from(x.cmp(y) as i64));
+    let parts = |v: &Value| match v {
+        Value::Number(n) => Some((n.clone(), Num::zero())),
+        Value::Complex(r, i) => Some((r.clone(), i.clone())),
+        _ => None,
+    };
+    if let (Some((xr, xi)), Some((yr, yi))) = (parts(&a[0]), parts(&a[1])) {
+        let (re, im) = (sign(&xr, &yr), sign(&xi, &yi));
+        return Ok(match im.is_zero() {
+            true => Value::Number(re),
+            false => Value::Complex(re, im),
+        });
+    }
+    // calc gives null for values that have no order.
+    match cmp_values(&a[0], &a[1]) {
+        Ok(ord) => Ok(Value::Number(Num::from_integer(BigInt::from(ord)))),
+        Err(_) => Ok(Value::Null),
+    }
 }
 
 fn cmp_values(x: &Value, y: &Value) -> Result<i64, String> {
@@ -5820,6 +6129,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
+        Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
     }))
 }
@@ -6014,6 +6324,8 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
+        Value::Matrix(_) => "matrix",
+        Value::Object(_) => "object",
         Value::Null => "null",
     };
     Ok(Value::Str(type_str.to_string()))
@@ -6050,6 +6362,8 @@ fn storage_size(v: &Value) -> u64 {
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
         Value::List(items) => items.iter().map(storage_size).sum(),
         Value::Hash(map) => map.values().map(storage_size).sum(),
+        Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
+        Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => 0,
     }
 }
@@ -7453,6 +7767,13 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
 /// Call a builtin. With calc's trailing `eps` argument, the function runs at a
 /// finer precision and its result is rounded to a multiple of `eps`.
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if a.iter()
+        .any(|v| matches!(v, Value::Matrix(_) | Value::Object(_)))
+    {
+        if let Some(result) = crate::matrix::builtin(it, name, a) {
+            return result;
+        }
+    }
     let arity = arity_before_eps(name);
     if arity.map(|arity| arity + 1) != Some(a.len()) {
         return call_plain(it, name, f, a);
@@ -7652,6 +7973,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("bround".to_string(), f_bround as BuiltinFn);
     builtins.insert("btrunc".to_string(), f_btrunc as BuiltinFn);
     builtins.insert("factor".to_string(), f_factor as BuiltinFn);
+    builtins.insert("factors".to_string(), f_factors as BuiltinFn);
     builtins.insert("lfactor".to_string(), f_lfactor as BuiltinFn);
     builtins.insert("ptest".to_string(), f_ptest as BuiltinFn);
     builtins.insert("euler".to_string(), f_euler as BuiltinFn);
@@ -8393,7 +8715,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "isconfig(x)",
             "1 if x is a config value (always 0 here)",
         ),
-        ("isobj", "isobj(x)", "1 if x is an object (always 0 here)"),
+        ("isobj", "isobj(x)", "1 if x is an object made by obj"),
         (
             "isobjtype",
             "isobjtype(x)",
@@ -8435,7 +8757,16 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "btrunc(x[,places])",
             "truncate x to given number of binary places",
         ),
-        ("factor", "factor(n)", "prime factorization (returns list)"),
+        (
+            "factor",
+            "factor(n[,limit[,err]])",
+            "smallest prime factor up to limit, else 1",
+        ),
+        (
+            "factors",
+            "factors(n)",
+            "prime factorization (returns list)",
+        ),
         (
             "lfactor",
             "lfactor(x[,count])",

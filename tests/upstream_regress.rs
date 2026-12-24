@@ -323,6 +323,8 @@ fn results() -> &'static BTreeMap<String, Outcome> {
         let sandbox = std::env::temp_dir().join(format!("rcalc-upstream-{}", std::process::id()));
         std::fs::create_dir_all(&sandbox).expect("sandbox");
         std::env::set_current_dir(&sandbox).expect("enter sandbox");
+        // `read` may only find the vendored files, never an installed calc's.
+        std::env::set_var("CALCPATH", root.join("tests/upstream/cal"));
         let mut results = BTreeMap::new();
         for group in groups {
             run_group(Arc::new(group), &mut results);

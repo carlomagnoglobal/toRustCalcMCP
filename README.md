@@ -91,7 +91,8 @@ changes them for the session.
 Functions may have braced bodies with `return`, `local`, `global`, `if`/`else`,
 `while`, `for (;;)`, `break` and `continue`. `!`, `&&`, `||`, `++`, `--` and
 `+= -= *= /=` behave as in calc, as do `&`, `|`, `<<`, `>>`, `%`, `//` and
-operator precedence (`-7^2` is `-49`).
+operator precedence (`-7^2` is `-49`), and `c ? a : b`. `^` with a fractional or
+complex exponent gives the principal value to within epsilon.
 
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
@@ -101,6 +102,15 @@ operator precedence (`-7^2` is `-49`).
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
+- Matrices: `mat A[2,2] = {1,2,3,4}; A^-1; det(A)`, up to 4 dimensions, with
+  any index range (`mat v[-1:1]`) and nesting (`mat m[2][3]`). Elements are
+  written `A[i,j]` or `A[[n]]` and can be assigned.
+- Objects: `obj point {x,y}; obj point p = {1,2}; p.x += 3`. Functions such as
+  `point_add`, `point_mul`, `point_cmp` and `point_print` define operators and
+  printing.
+- `read [-once] file` runs a calc script, found beside the script reading it, in
+  the current directory or along `CALCPATH` (`.cal` is added if missing). This
+  works over MCP too, which can already run `system()`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
 - **483 builtin names** (full parity with calc's 350, minus 15 documented interpreter internals, plus extensions) — see implementation status below.
@@ -141,6 +151,12 @@ rather than shipping fake stubs:
   (builtins receive values, not references).
 - `base()` and `base2()` select the output mode, as in `calc`; neither changes
   the input base. `sha1` hashes strings only.
+- The matrix builtins also accept lists of lists, and lists and matrices keep
+  negative indices for lists only.
+- `static` variables are reinitialised on each call, `read $var` is not
+  supported, and `blk()` returns a number rather than a block.
+- Lists print as `[1, 2, 3]`, not as `calc`'s listing, and a string on its own
+  prints without quotes.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
 ### Full language features
@@ -159,7 +175,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 1,749
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,364
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

@@ -1,12 +1,93 @@
 //! Tree-walking evaluator.
 
 use crate::builtins;
+use crate::complex;
 use crate::config::Config;
+use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
-use crate::parser::{BinOp, Expr, UnOp};
+use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
 use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+/// Deepest allowed nesting of `read`.
+const MAX_READ_DEPTH: usize = 32;
+
+/// Where `read` looks when `CALCPATH` is not set, after the current directory.
+const DEFAULT_CALCPATH: &str = "/usr/local/lib/calc:/usr/share/calc";
+
+/// One step from a variable to an element or member inside it.
+enum Access {
+    Index(Vec<i64>),
+    Flat(i64),
+    Member(String),
+}
+
+/// The child of `value` that the first of `steps` selects, and how many of its
+/// indices remain for the next level: calc lets `a[i][j]` be written `a[i,j]`.
+fn child<'a>(
+    value: &'a mut Value,
+    step: &Access,
+    used: usize,
+) -> Result<(&'a mut Value, usize), String> {
+    let out_of_bounds = || "index out of bounds".to_string();
+    // A negative list index counts from the end.
+    let from_end = |i: i64, len: usize| -> Result<usize, String> {
+        let at = if i < 0 { i + len as i64 } else { i };
+        usize::try_from(at)
+            .ok()
+            .filter(|&at| at < len)
+            .ok_or_else(out_of_bounds)
+    };
+    match (value, step) {
+        (Value::Matrix(m), Access::Index(all)) => {
+            let indices = &all[used..];
+            let take = m.dims.len().min(indices.len());
+            let at = m.offset(&indices[..take])?;
+            let used = used + take;
+            Ok((&mut m.data[at], if used == all.len() { 0 } else { used }))
+        }
+        (Value::Matrix(m), Access::Flat(i)) => {
+            let at = usize::try_from(*i).map_err(|_| out_of_bounds())?;
+            Ok((m.data.get_mut(at).ok_or_else(out_of_bounds)?, 0))
+        }
+        (Value::List(items), Access::Index(all)) => {
+            let at = from_end(all[used], items.len())?;
+            let used = used + 1;
+            Ok((&mut items[at], if used == all.len() { 0 } else { used }))
+        }
+        (Value::List(items), Access::Flat(i)) => {
+            let at = from_end(*i, items.len())?;
+            Ok((&mut items[at], 0))
+        }
+        (Value::Object(o), Access::Flat(i)) => {
+            let at = usize::try_from(*i).map_err(|_| out_of_bounds())?;
+            Ok((o.values.get_mut(at).ok_or_else(out_of_bounds)?, 0))
+        }
+        (Value::Object(o), Access::Member(name)) => {
+            let at = o.kind.fields.iter().position(|f| f == name);
+            let at = at.ok_or_else(|| format!("obj {} has no member {name}", o.kind.name))?;
+            Ok((&mut o.values[at], 0))
+        }
+        (_, Access::Member(name)) => Err(format!("no member {name}: not an object")),
+        _ => Err("cannot index non-list value".to_string()),
+    }
+}
+
+fn walk<'a>(mut value: &'a mut Value, path: &[Access]) -> Result<&'a mut Value, String> {
+    for step in path {
+        let mut used = 0;
+        loop {
+            (value, used) = child(value, step, used)?;
+            if used == 0 {
+                break;
+            }
+        }
+    }
+    Ok(value)
+}
 
 /// What an `fopen` mode allows.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +131,9 @@ pub struct Interp {
     pub current_cmd: String,                  // Current command buffer
     pub flow: Option<Flow>,                   // Pending return/break/continue
     pub output: Vec<String>,                  // Text printed inside blocks
+    pub obj_types: HashMap<String, Rc<ObjType>>,
+    read_done: HashSet<PathBuf>, // Files already read, for `read -once`
+    read_stack: Vec<PathBuf>,    // Directories of the files being read
 }
 
 impl Default for Interp {
@@ -74,6 +158,9 @@ impl Default for Interp {
             current_cmd: String::new(),
             flow: None,
             output: Vec::new(),
+            obj_types: HashMap::new(),
+            read_done: HashSet::new(),
+            read_stack: Vec::new(),
         };
         builtins::register(&mut it.builtins);
         it
@@ -84,7 +171,13 @@ impl Default for Interp {
 /// nothing and its value does not become `.`.
 fn is_assignment(expr: &Expr) -> bool {
     match expr {
-        Expr::Assign(..) | Expr::Step(..) => true,
+        Expr::Assign(..)
+        | Expr::Step(..)
+        | Expr::Store(..)
+        | Expr::PlaceStep(..)
+        | Expr::Init(..)
+        | Expr::Decl(..)
+        | Expr::ObjDef(..) => true,
         Expr::Block(items) => items.last().is_some_and(is_assignment),
         Expr::If(_, then, other) => {
             is_assignment(then) && other.as_deref().is_none_or(is_assignment)
@@ -143,22 +236,9 @@ impl Interp {
     }
 
     /// Evaluate each statement, noting whether its value is to be shown.
-    fn run(&mut self, src: &str, mut each: impl FnMut(&Self, Value, bool)) -> Result<(), String> {
+    fn run(&mut self, src: &str, each: impl FnMut(&mut Self, Value, bool)) -> Result<(), String> {
         let stmts = crate::parser::parse(src)?;
-        let mut last = None;
-        for s in stmts {
-            let value = self.eval(&s);
-            // A `return` outside a function ends that statement only.
-            let value = match self.flow.take() {
-                Some(Flow::Return(v)) => value.map(|_| v),
-                _ => value,
-            }?;
-            let shown = !is_assignment(&s);
-            if shown && !matches!(value, Value::Null) {
-                last = Some(value.clone());
-            }
-            each(self, value, shown);
-        }
+        let last = self.run_statements(&stmts, each)?;
         // As in calc, `.` changes once the whole line has run.
         if let Some(value) = last {
             self.global_vars.insert(".".to_string(), value);
@@ -166,19 +246,72 @@ impl Interp {
         Ok(())
     }
 
+    /// Run statements, returning the last value that was shown.
+    fn run_statements(
+        &mut self,
+        stmts: &[Expr],
+        mut each: impl FnMut(&mut Self, Value, bool),
+    ) -> Result<Option<Value>, String> {
+        let mut last = None;
+        for s in stmts {
+            let value = self.eval(s);
+            // A `return` outside a function ends that statement only.
+            let value = match self.flow.take() {
+                Some(Flow::Return(v)) => value.map(|_| v),
+                _ => value,
+            }?;
+            let shown = !is_assignment(s);
+            if shown && !matches!(value, Value::Null) {
+                last = Some(value.clone());
+            }
+            each(self, value, shown);
+        }
+        Ok(last)
+    }
+
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
         self.output.clear();
         // Each value is written in the mode in force when it was computed.
         let mut values = Vec::new();
+        let mut failed = None;
         self.run(src, |it, value, shown| {
             if shown {
-                values.push(value.render(&it.cfg));
+                match it.show(&value) {
+                    Ok(text) => values.push(text),
+                    Err(e) => failed = failed.take().or(Some(e)),
+                }
             }
         })?;
+        if let Some(e) = failed {
+            return Err(e);
+        }
         let mut lines = std::mem::take(&mut self.output);
         lines.extend(values);
         let lines: Vec<String> = lines.into_iter().filter(|s| !s.is_empty()).collect();
         Ok(lines.join("\n"))
+    }
+
+    /// The user function of this name, if one is defined.
+    pub fn function(&self, name: &str) -> Option<Value> {
+        self.get_var(name)
+            .filter(|v| matches!(v, Value::Function(..)))
+    }
+
+    /// The text of a value; an object with a `type_print` function prints itself.
+    pub fn show(&mut self, value: &Value) -> Result<String, String> {
+        if matches!(value, Value::Object(_)) {
+            let before = std::mem::take(&mut self.output);
+            let result = matrix::user_op(self, "print", std::slice::from_ref(value));
+            let printed = std::mem::replace(&mut self.output, before);
+            if let Some(result) = result {
+                let result = result?;
+                return Ok(match result {
+                    Value::Str(text) if printed.is_empty() => text,
+                    _ => printed.join(""),
+                });
+            }
+        }
+        Ok(value.render(&self.cfg))
     }
 
     /// Call a function value (user-defined) with the given arguments.
@@ -279,7 +412,230 @@ impl Interp {
     }
 
     fn truthy(&mut self, cond: &Expr) -> Result<bool, String> {
-        Ok(is_true(&self.eval(cond)?))
+        let value = self.eval(cond)?;
+        self.test_value(&value)
+    }
+
+    /// Truth of a value, asking `type_test` about an object.
+    fn test_value(&mut self, value: &Value) -> Result<bool, String> {
+        match value {
+            Value::Object(_) => match matrix::user_op(self, "test", std::slice::from_ref(value)) {
+                Some(result) => Ok(is_true(&result?)),
+                None => Ok(is_true(value)),
+            },
+            _ => Ok(is_true(value)),
+        }
+    }
+
+    /// Variable holding `name`, for changing it in place.
+    fn var_mut(&mut self, name: &str) -> Option<&mut Value> {
+        let local = self
+            .scope_stack
+            .last()
+            .is_some_and(|s| s.contains_key(name));
+        match self.scope_stack.last_mut() {
+            Some(scope) if local => scope.get_mut(name),
+            _ => self.global_vars.get_mut(name),
+        }
+    }
+
+    fn index_value(&mut self, e: &Expr) -> Result<i64, String> {
+        let value = self.eval(e)?;
+        let n = value.as_number()?;
+        if !n.is_integer() {
+            return Err("index must be an integer".to_string());
+        }
+        n.numer().to_i64().ok_or("index out of range".to_string())
+    }
+
+    /// Split a place into its variable and the steps from there, evaluating the
+    /// indices once.
+    fn resolve(&mut self, e: &Expr) -> Result<(String, Vec<Access>), String> {
+        let (base, step) = match e {
+            Expr::Var(name) => return Ok((name.clone(), Vec::new())),
+            Expr::Index(base, indices) => {
+                let mut values = Vec::new();
+                for i in indices {
+                    values.push(self.index_value(i)?);
+                }
+                if values.is_empty() {
+                    // `m[]` is the element of a matrix without dimensions.
+                    (base, Access::Flat(0))
+                } else {
+                    (base, Access::Index(values))
+                }
+            }
+            Expr::Flat(base, index) => (base, Access::Flat(self.index_value(index)?)),
+            Expr::Member(base, name) => (base, Access::Member(name.clone())),
+            _ => return Err("not something that can be assigned to".to_string()),
+        };
+        let (name, mut path) = self.resolve(base)?;
+        path.push(step);
+        Ok((name, path))
+    }
+
+    /// The element or member at a resolved place, for reading or writing.
+    fn at(&mut self, name: &str, path: &[Access]) -> Result<&mut Value, String> {
+        let value = self
+            .var_mut(name)
+            .ok_or_else(|| format!("undefined variable: {name}"))?;
+        walk(value, path)
+    }
+
+    /// Read `a[i]`, `a[[n]]` or `p.x`.
+    fn element(&mut self, e: &Expr) -> Result<Value, String> {
+        if is_place(e) {
+            let (name, path) = self.resolve(e)?;
+            return Ok(self.at(&name, &path)?.clone());
+        }
+        // An element of a temporary value, as in `f()[0]`.
+        let (base, rest): (&Expr, Expr) = match e {
+            Expr::Index(base, i) => (
+                base,
+                Expr::Index(Box::new(Expr::Var(String::new())), i.clone()),
+            ),
+            Expr::Flat(base, i) => (
+                base,
+                Expr::Flat(Box::new(Expr::Var(String::new())), i.clone()),
+            ),
+            Expr::Member(base, m) => (
+                base,
+                Expr::Member(Box::new(Expr::Var(String::new())), m.clone()),
+            ),
+            _ => return Err("not an element".to_string()),
+        };
+        let mut value = self.eval(base)?;
+        let (_, path) = self.resolve(&rest)?;
+        Ok(walk(&mut value, &path)?.clone())
+    }
+
+    /// `value` with successive elements replaced by the initialiser's items.
+    fn initialise(&mut self, mut value: Value, items: &[Option<Expr>]) -> Result<Value, String> {
+        let slots = match &mut value {
+            Value::Matrix(m) => &mut m.data,
+            Value::Object(o) => &mut o.values,
+            Value::List(list) => list,
+            _ => return Err("only a matrix, object or list takes {..}".to_string()),
+        };
+        if items.len() > slots.len() {
+            return Err("too many initialiser values".to_string());
+        }
+        for (slot, item) in slots.iter_mut().zip(items) {
+            match item {
+                Some(Expr::InitList(inner)) => {
+                    let old = std::mem::replace(slot, Value::Null);
+                    *slot = self.initialise(old, inner)?;
+                }
+                Some(e) => *slot = self.eval(e)?,
+                None => {}
+            }
+        }
+        Ok(value)
+    }
+
+    /// A new matrix from `mat[..][..]`, every number in it zero.
+    fn new_matrix(&mut self, levels: &[Vec<(Expr, Option<Expr>)>]) -> Result<Value, String> {
+        let mut shapes = Vec::new();
+        let mut total = 1usize;
+        for ranges in levels {
+            if ranges.len() > matrix::MAX_DIMENSIONS {
+                return Err("too many matrix dimensions".to_string());
+            }
+            let mut dims = Vec::new();
+            for (low, high) in ranges {
+                let low = self.index_value(low)?;
+                let (low, high) = match high {
+                    Some(high) => {
+                        let high = self.index_value(high)?;
+                        (low.min(high), low.max(high))
+                    }
+                    None if low > 0 => (0, low - 1),
+                    None if low < 0 => (low + 1, 0),
+                    None => return Err("matrix dimension of zero size".to_string()),
+                };
+                let size = high
+                    .checked_sub(low)
+                    .and_then(|s| usize::try_from(s).ok())
+                    .and_then(|s| s.checked_add(1));
+                total = size
+                    .and_then(|s| total.checked_mul(s))
+                    .filter(|&t| t <= matrix::MAX_ELEMENTS)
+                    .ok_or("matrix too large")?;
+                dims.push((low, high));
+            }
+            shapes.push(dims);
+        }
+        let mut value = Value::Number(Num::zero());
+        for dims in shapes.into_iter().rev() {
+            let size = dims.iter().map(|&(l, h)| (h - l + 1) as usize).product();
+            value = Value::Matrix(Box::new(Matrix {
+                dims,
+                data: vec![value; size],
+            }));
+        }
+        Ok(value)
+    }
+
+    fn new_object(&mut self, kind: &str) -> Result<Value, String> {
+        let kind = self
+            .obj_types
+            .get(kind)
+            .cloned()
+            .ok_or_else(|| format!("undefined object type: {kind}"))?;
+        let values = vec![Value::Number(Num::zero()); kind.fields.len()];
+        Ok(Value::Object(Box::new(Object { kind, values })))
+    }
+
+    /// Find the file `read name` means: as given or with `.cal`, beside the
+    /// file being read, in the current directory, then along `CALCPATH`.
+    fn find_file(&self, name: &str) -> Option<PathBuf> {
+        let calcpath = std::env::var("CALCPATH").unwrap_or_else(|_| DEFAULT_CALCPATH.to_string());
+        let dirs = self
+            .read_stack
+            .last()
+            .cloned()
+            .into_iter()
+            .chain([PathBuf::new()])
+            .chain(
+                calcpath
+                    .split(':')
+                    .filter(|d| !d.is_empty())
+                    .map(PathBuf::from),
+            );
+        for dir in dirs {
+            for file in [name.to_string(), format!("{name}.cal")] {
+                let path = dir.join(file);
+                if path.is_file() {
+                    return path.canonicalize().ok();
+                }
+            }
+        }
+        None
+    }
+
+    fn read_file(&mut self, name: &str, once: bool) -> Result<(), String> {
+        let path = self
+            .find_file(name)
+            .ok_or_else(|| format!("read: cannot find {name}"))?;
+        if !self.read_done.insert(path.clone()) && once {
+            return Ok(());
+        }
+        if self.read_stack.len() >= MAX_READ_DEPTH {
+            return Err("read: files nested too deeply".to_string());
+        }
+        let fail = |e: String| format!("read {name}: {e}");
+        let source = std::fs::read_to_string(&path).map_err(|e| fail(e.to_string()))?;
+        let stmts = crate::parser::parse(&source).map_err(fail)?;
+        self.read_stack
+            .push(path.parent().map(PathBuf::from).unwrap_or_default());
+        let result = self.run_statements(&stmts, |it, value, shown| {
+            if shown && !matches!(value, Value::Null) && it.output.len() < MAX_OUTPUT_LINES {
+                let text = value.render(&it.cfg);
+                it.output.push(text);
+            }
+        });
+        self.read_stack.pop();
+        result.map(|_| ())
     }
 
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
@@ -316,25 +672,99 @@ impl Interp {
             }
             Expr::Unary(op, inner) => {
                 let v = self.eval(inner)?;
-                Ok(match op {
-                    UnOp::Not => Value::boolean(!is_true(&v)),
-                    UnOp::Neg => match v {
-                        Value::Number(n) => Value::Number(-n),
-                        Value::Complex(r, i) => Value::Complex(-r, -i),
-                        _ => return Err("not a number".to_string()),
-                    },
-                    UnOp::Pos => match v {
-                        Value::Number(n) => Value::Number(n),
-                        Value::Complex(r, i) => Value::Complex(r, i),
-                        _ => return Err("not a number".to_string()),
-                    },
-                })
+                self.unary_value(*op, v)
+            }
+            Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
+            Expr::Store(place, op, rhs) => {
+                let (name, path) = self.resolve(place)?;
+                let old = self.at(&name, &path)?.clone();
+                let mut new = match &**rhs {
+                    Expr::InitList(items) => self.initialise(old.clone(), items)?,
+                    other => self.eval(other)?,
+                };
+                if let Some(op) = op {
+                    new = self.binary_values(*op, old, new)?;
+                }
+                *self.at(&name, &path)? = new.clone();
+                Ok(new)
+            }
+            Expr::PlaceStep(place, delta, prefix) => {
+                let (name, path) = self.resolve(place)?;
+                let old = self.at(&name, &path)?.clone();
+                let new = self.step_value(old.clone(), *delta)?;
+                *self.at(&name, &path)? = new.clone();
+                Ok(if *prefix { new } else { old })
+            }
+            Expr::InitList(_) => Err("{..} is only allowed after =".to_string()),
+            Expr::Init(base, items) => {
+                let Expr::InitList(items) = &**items else {
+                    return Err("expected an initialiser".to_string());
+                };
+                // `mat[] = {..}` takes its size from the list.
+                let value = match &**base {
+                    Expr::MatNew(levels) if matches!(&levels[..], [ranges] if ranges.is_empty()) => {
+                        let zero = Value::Number(Num::zero());
+                        let data = vec![zero; items.len().max(1)];
+                        Value::Matrix(Box::new(Matrix::vector(data)))
+                    }
+                    other => self.eval(other)?,
+                };
+                self.initialise(value, items)
+            }
+            Expr::MatNew(levels) => self.new_matrix(levels),
+            Expr::ObjNew(kind) => self.new_object(kind),
+            Expr::ObjDef(name, fields) => {
+                match self.obj_types.get(name) {
+                    Some(old) if old.fields != *fields => {
+                        return Err(format!("object type {name} is already defined"));
+                    }
+                    Some(_) => {}
+                    None => {
+                        let kind = ObjType {
+                            name: name.clone(),
+                            fields: fields.clone(),
+                        };
+                        self.obj_types.insert(name.clone(), Rc::new(kind));
+                    }
+                }
+                Ok(Value::Null)
+            }
+            Expr::Decl(scope, vars) => {
+                for (name, init) in vars {
+                    let value = self.eval(init)?;
+                    match (scope, self.scope_stack.last_mut()) {
+                        (Scope::Current, _) => self.set_var(name.clone(), value),
+                        (Scope::Local, Some(locals)) => {
+                            locals.insert(name.clone(), value);
+                        }
+                        _ => {
+                            self.global_vars.insert(name.clone(), value);
+                        }
+                    }
+                }
+                Ok(Value::Null)
+            }
+            Expr::Read(file, once) => {
+                let Value::Str(name) = self.eval(file)? else {
+                    return Err("read: expected a file name".to_string());
+                };
+                self.read_file(&name, *once)?;
+                Ok(Value::Null)
             }
             Expr::Binary(op, l, r) => self.eval_binary(*op, l, r),
             Expr::Call(name, args)
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
             {
                 self.quomod_into(args)
+            }
+            // `matfill(m, x[, diagonal])` changes the matrix it is given.
+            Expr::Call(name, args)
+                if name == "matfill"
+                    && matches!(args.len(), 2 | 3)
+                    && (matches!(args[0], Expr::Var(_)) || is_place(&args[0]))
+                    && matches!(self.eval(&args[0])?, Value::Matrix(_)) =>
+            {
+                self.matfill_into(args)
             }
             Expr::Call(name, args) => {
                 let argv: Vec<Value> = args
@@ -471,63 +901,108 @@ impl Interp {
                 let old = self
                     .get_var(name)
                     .ok_or_else(|| format!("undefined variable: {name}"))?;
-                let step = Num::from_integer(num_bigint::BigInt::from(*delta));
-                let new = Value::Number(old.as_number()? + step);
+                let new = self.step_value(old.clone(), *delta)?;
                 self.set_var(name.clone(), new.clone());
                 Ok(if *prefix { new } else { old })
             }
             Expr::Print(args) => {
-                let values: Vec<Value> = args
+                let values: Vec<(Value, bool)> = args
                     .iter()
-                    .map(|a| self.eval(a))
-                    .collect::<Result<_, _>>()?;
-                let mut output = Vec::new();
-                for v in values.iter().filter(|v| !matches!(v, Value::Null)) {
-                    output.push(v.render(&self.cfg));
-                }
-                Ok(Value::Str(output.join(" ")))
-            }
-            Expr::Index(list_expr, index_expr) => {
-                let list_val = self.eval(list_expr)?;
-                let index_val = self.eval(index_expr)?;
-
-                match list_val {
-                    Value::List(items) => {
-                        let idx_num = index_val.as_number()?;
-                        if !idx_num.is_integer() {
-                            return Err("index must be an integer".to_string());
-                        }
-                        let idx = idx_num.numer();
-                        let idx_i64 = idx.to_i64().ok_or("index out of range".to_string())?;
-                        let idx_usize = if idx_i64 < 0 {
-                            // Negative indexing: -1 is last element
-                            let len = items.len() as i64;
-                            (len + idx_i64) as usize
-                        } else {
-                            idx_i64 as usize
-                        };
-
-                        items
-                            .get(idx_usize)
-                            .cloned()
-                            .ok_or("index out of bounds".to_string())
+                    .map(|(a, spaced)| Ok((self.eval(a)?, *spaced)))
+                    .collect::<Result<_, String>>()?;
+                let mut output = String::new();
+                // As in calc, a null prints as nothing but keeps its space.
+                for (v, spaced) in &values {
+                    if *spaced {
+                        output.push(' ');
                     }
-                    _ => Err("cannot index non-list value".to_string()),
+                    output.push_str(&self.show(v)?);
                 }
+                Ok(Value::Str(output))
             }
         }
+    }
+
+    fn step_value(&mut self, old: Value, delta: i8) -> Result<Value, String> {
+        let step = Value::Number(Num::from_integer(num_bigint::BigInt::from(delta)));
+        if matches!(old, Value::Object(_)) {
+            let op = if delta > 0 { "inc" } else { "dec" };
+            if let Some(result) = matrix::user_op(self, op, std::slice::from_ref(&old)) {
+                return result;
+            }
+        }
+        self.binary_values(BinOp::Add, old, step)
+    }
+
+    fn matfill_into(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let mut fill = Vec::new();
+        for a in &args[1..] {
+            fill.push(self.eval(a)?);
+        }
+        let (name, path) = self.resolve(&args[0])?;
+        let Value::Matrix(m) = self.at(&name, &path)? else {
+            return Err("matfill: not a matrix".to_string());
+        };
+        let side = match m.dims[..] {
+            [(a, b), (c, d)] if b - a == d - c => Some((b - a + 1) as usize),
+            _ => None,
+        };
+        for (at, slot) in m.data.iter_mut().enumerate() {
+            let diagonal = fill.len() == 2 && side.is_some_and(|s| at / s == at % s);
+            *slot = fill[usize::from(diagonal)].clone();
+        }
+        Ok(Value::Null)
+    }
+
+    pub fn unary_value(&mut self, op: UnOp, v: Value) -> Result<Value, String> {
+        Ok(match (op, v) {
+            (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
+            (UnOp::Neg, Value::Number(n)) => Value::Number(-n),
+            (UnOp::Neg, Value::Complex(r, i)) => Value::Complex(-r, -i),
+            (UnOp::Neg, Value::Matrix(mut m)) => {
+                for slot in &mut m.data {
+                    let old = std::mem::replace(slot, Value::Null);
+                    *slot = self.unary_value(op, old)?;
+                }
+                Value::Matrix(m)
+            }
+            (UnOp::Neg | UnOp::Pos, v @ Value::Object(_)) => {
+                let name = if op == UnOp::Neg { "neg" } else { "plus" };
+                match matrix::user_op(self, name, std::slice::from_ref(&v)) {
+                    Some(result) => result?,
+                    None if op == UnOp::Pos => v,
+                    None => return Err("no function for negating this object".to_string()),
+                }
+            }
+            (UnOp::Pos, v @ (Value::Number(_) | Value::Complex(..) | Value::Matrix(_))) => v,
+            _ => return Err("not a number".to_string()),
+        })
     }
 
     fn eval_binary(&mut self, op: BinOp, l: &Expr, r: &Expr) -> Result<Value, String> {
         let lv = self.eval(l)?;
         // As in calc, `||` and `&&` short-circuit and yield an operand.
-        match op {
-            BinOp::Or if is_true(&lv) => return Ok(lv),
-            BinOp::And if !is_true(&lv) => return Ok(lv),
-            BinOp::Or | BinOp::And => return self.eval(r),
-            _ => {}
+        if matches!(op, BinOp::Or | BinOp::And) {
+            return match self.test_value(&lv)? == (op == BinOp::Or) {
+                true => Ok(lv),
+                false => self.eval(r),
+            };
         }
         let rv = self.eval(r)?;
+        self.binary_values(op, lv, rv)
+    }
+
+    /// Apply an operator other than `&&` and `||` to two values.
+    pub fn binary_values(&mut self, op: BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        if matches!(lv, Value::Object(_)) || matches!(rv, Value::Object(_)) {
+            // A matrix combined with an object works on each element.
+            if !matches!(lv, Value::Matrix(_)) && !matches!(rv, Value::Matrix(_)) {
+                return matrix::object_binary(self, op, lv, rv);
+            }
+        }
+        if matches!(lv, Value::Matrix(_)) || matches!(rv, Value::Matrix(_)) {
+            return matrix::matrix_binary(self, op, lv, rv);
+        }
 
         if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr) {
             return bit_op(op, &lv, &rv);
@@ -583,17 +1058,7 @@ impl Interp {
                 let imag = (&li * &rr - &lr * &ri) / &denom;
                 Value::Complex(real, imag)
             }
-            BinOp::Pow => {
-                // For now, only support integer/real powers, not general complex powers
-                if !ri.is_zero() || !rr.is_integer() {
-                    return Err("complex exponentiation not supported".to_string());
-                }
-                if li.is_zero() {
-                    Value::Number(number::pow(&lr, &rr)?)
-                } else {
-                    return Err("complex base exponentiation not supported".to_string());
-                }
-            }
+            BinOp::Pow => return self.power_of((lr, li), (rr, ri)),
             BinOp::And | BinOp::Or | BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => {
                 unreachable!("handled above")
             }
@@ -643,9 +1108,54 @@ impl Interp {
         }
     }
 
+    /// `x^y` of real or complex numbers: exact for integer powers, otherwise
+    /// the principal value to within epsilon.
+    pub fn power_of(&mut self, x: (Num, Num), y: (Num, Num)) -> Result<Value, String> {
+        let real = y.1.is_zero();
+        let (re, im) = if real && y.0.is_integer() && x.1.is_zero() {
+            return Ok(Value::Number(number::pow(&x.0, &y.0)?));
+        } else if real && y.0.is_integer() {
+            complex_pow(x, &y.0)?
+        } else {
+            complex::power(x, y, &self.cfg.epsilon)?
+        };
+        Ok(match im.is_zero() {
+            true => Value::Number(re),
+            false => Value::Complex(re, im),
+        })
+    }
+
     pub fn epsilon(&self) -> Num {
         self.cfg.epsilon.clone()
     }
+}
+
+/// An integer power of a complex number, exactly, by repeated squaring.
+fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
+    let n = exponent
+        .to_integer()
+        .to_i64()
+        .filter(|n| n.unsigned_abs() <= 100_000)
+        .ok_or("exponent too large for a complex base")?;
+    let times =
+        |a: &(Num, Num), b: &(Num, Num)| (&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0);
+    let mut square = base;
+    let mut result = (Num::from_integer(1.into()), Num::zero());
+    let mut left = n.unsigned_abs();
+    while left > 0 {
+        if left & 1 == 1 {
+            result = times(&result, &square);
+        }
+        left >>= 1;
+        if left > 0 {
+            square = times(&square, &square);
+        }
+    }
+    if n < 0 {
+        let size = &result.0 * &result.0 + &result.1 * &result.1;
+        result = (&result.0 / &size, -&result.1 / &size);
+    }
+    Ok(result)
 }
 
 /// `//` and `%` with calc's default rounding: the quotient truncates toward
@@ -701,12 +1211,4 @@ fn bit_op(op: BinOp, l: &Value, r: &Value) -> Result<Value, String> {
         }
     };
     Ok(Value::Number(Num::from_integer(result)))
-}
-
-fn is_true(value: &Value) -> bool {
-    match value {
-        Value::Number(n) => !n.is_zero(),
-        Value::Null => false,
-        _ => true,
-    }
 }

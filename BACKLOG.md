@@ -1,11 +1,12 @@
 # Backlog
 
-Last updated: 2026-12-23. Goal: pass the upstream `calc` tests in `tests/upstream/`.
+Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstream/`.
 
 ## Where things stand
 
-- Upstream: **2,053 of 3,753** pass in release, 1,698 fail, 2 are skipped.
-- Branch `calc-compat-7` holds this work; it is not pushed.
+- Upstream: **2,364 of 3,753** pass in release, 1,387 fail, 2 are skipped.
+- `calc-compat-7` is merged (PR #10). Branch `calc-compat-8` adds `mat`, `obj`,
+  `read` and `calc`'s `factor`.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
 ## Start here
@@ -21,9 +22,10 @@ Last updated: 2026-12-23. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 | # | Task | Notes |
 |---|------|-------|
-| 1 | `mat`, `obj`, `read` | design in `docs/DESIGN_MAT_OBJ_READ.md`; answer its open questions first |
+| 1 | Finish `mat`/`obj` | `static` kept between calls, `copy`/`swap` into matrices, `read $var` |
 | 2 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
 | 3 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
+| 5 | Pointers (`&x`, `*p`) and `error()` values | many of the remaining failures |
 | 4 | Compare more functions with `calc` | numbers and output modes are done; lists, strings and files are partly done |
 
 ## Needs your decision
@@ -35,11 +37,17 @@ Last updated: 2026-12-23. Goal: pass the upstream `calc` tests in `tests/upstrea
   so it cannot be reproduced under the port's MIT license.
 - **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
   which is not documented. Only strings are hashed.
-- **`factor(n)`:** `calc` returns the smallest factor; the port returns all of them.
+- **String results:** `calc` shows `"abc"` for a bare string value; the port
+  shows `abc`. Changing it changes every string result over MCP.
+- **Vendoring `calc`'s library files** (`surd.cal` and the like, LGPL, beside the
+  vendored tests): several upstream cases `read` them.
+- **List printing:** `calc` prints `list (3 elements, 3 nonzero):` and one line
+  per item; the port prints `[1, 2, 3]`. Changing it breaks MCP clients that
+  read the current form.
 - **"Full parity" wording** in `README.md` and `CLAUDE.md` holds for builtin names,
   not behaviour. Reword or keep.
 
-## Behaviour changes on `calc-compat-7`
+## Behaviour changes since `v0.8.0`
 
 For the release notes:
 
@@ -54,6 +62,15 @@ For the release notes:
   negative and fractional arguments.
 - `fputstr` writes a NUL; `fgetstr` reads to one.
 - File modes `r+ w+ a+ b`; `fgetc` returns a character.
+- `factor(n)` returns the smallest prime factor; `factors(n)` returns the list.
+- `^` and `power()` with fractional or complex exponents are now accurate to
+  epsilon (they used floating point or failed).
+- `search`/`rsearch` take `calc`'s arguments and search strings and files too;
+  `rsearch(list, x, c)` and `size()` of non-lists follow `calc`.
+- `cmp` of complex numbers returns a complex sign, and of unordered values null.
+- `print` keeps the space for a null value.
+- `mat`, `obj`, `static`, `read`: `mat`, `obj` and `read` followed by a name are
+  now statements.
 
 ## Earlier behaviour changes not yet reviewed
 

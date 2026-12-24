@@ -781,14 +781,22 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.10 Number functions matching calc — DONE
    - ✅ `mod quo round` use calc's rounding modes; `gcd lcm` of rationals; `max min sum` of any arguments
    - ✅ `pmod(x,n,m) fcnt(x,f) lfactor(x,count)`; `comb perm fib norm inverse ilog root logn` as calc
-   - ⬜ `factor(n)` still returns all factors (calc returns the smallest)
+   - ✅ `factor(n)` returns the smallest factor, as calc (see §17.12)
 
 ### 17.11 Output modes, silent assignments, hash states — DONE
    - ✅ Assignments print nothing; each value is written in the mode in force when computed
    - ✅ `base()`/`base2()` select calc's output modes (`hex oct bin sci eng` added)
    - ✅ `sha1` uses calc's HASH states (strings only)
    - ✅ `substr segment fputstr fgetstr fgetline` and list printing match calc
-   - ⬜ `mat obj read`: design in `docs/DESIGN_MAT_OBJ_READ.md`
+   - ✅ `mat obj read`: see §17.12
+
+### 17.12 Matrices, objects, `read` — DONE
+   - ✅ `src/matrix.rs`: matrix arithmetic, printing and builtins; object operators through `type_op` functions
+   - ✅ Places: `a[i,j]`, `a[[n]]`, `p.x` can be assigned, compounded and stepped; `{..}` initialisers
+   - ✅ `read [-once]` along `CALCPATH`; `factor` as calc, `factors` for the list
+   - ✅ `c ? a : b`, blank call arguments, non-integer and complex powers
+   - ✅ `search rsearch size cmp poly hnrmod isprime nextprime prevprime error(0)` follow calc
+   - ⬜ Persistent `static`, `read $var`, `blk()` objects, pointers, error values
 
 ## 100% Coverage Achieved
 

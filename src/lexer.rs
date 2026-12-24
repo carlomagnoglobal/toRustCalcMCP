@@ -39,6 +39,9 @@ pub enum Tok {
     Comma,
     Semicolon,
     Equal,
+    Colon,
+    Question,
+    Dot, // member access, as in `p.x`
     // Logic, factorial and in-place updates
     Bang,
     AndAnd,
@@ -85,6 +88,9 @@ impl fmt::Display for Tok {
             Tok::Comma => write!(f, ","),
             Tok::Semicolon => write!(f, ";"),
             Tok::Equal => write!(f, "="),
+            Tok::Colon => write!(f, ":"),
+            Tok::Question => write!(f, "?"),
+            Tok::Dot => write!(f, "."),
             Tok::Bang => write!(f, "!"),
             Tok::AndAnd => write!(f, "&&"),
             Tok::OrOr => write!(f, "||"),
@@ -102,8 +108,12 @@ impl fmt::Display for Tok {
 pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
     let mut toks = Vec::new();
     let mut chars = src.chars().peekable();
+    // Whether the last token touches the next character, for `p.x`.
+    let mut spaced = false;
 
     while let Some(&ch) = chars.peek() {
+        let attached = !spaced;
+        spaced = matches!(ch, ' ' | '\t' | '\n' | '\r' | '#');
         match ch {
             // Whitespace
             ' ' | '\t' | '\n' | '\r' => {
@@ -274,6 +284,14 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 toks.push(Tok::Semicolon);
             }
+            '?' => {
+                chars.next();
+                toks.push(Tok::Question);
+            }
+            ':' => {
+                chars.next();
+                toks.push(Tok::Colon);
+            }
             '"' | '\'' => {
                 chars.next();
                 let mut s = String::new();
@@ -311,7 +329,19 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             }
             '.' => {
                 chars.next();
-                toks.push(Tok::Ident(".".to_string()));
+                let after_value = match toks.last() {
+                    Some(Tok::Ident(name)) => name != ".",
+                    Some(Tok::RBracket | Tok::RParen) => true,
+                    _ => false,
+                };
+                let before_name = chars
+                    .peek()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_');
+                if attached && after_value && before_name {
+                    toks.push(Tok::Dot);
+                } else {
+                    toks.push(Tok::Ident(".".to_string()));
+                }
             }
             _ if ch.is_ascii_alphabetic() || ch == '_' => {
                 let tok = lex_ident(&mut chars);
