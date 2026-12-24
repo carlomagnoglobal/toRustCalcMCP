@@ -262,7 +262,10 @@ fn test_file_content_parsing() {
 fn test_list_creation() {
     let mut it = Interp::new();
     let result = it.eval_render("list(1, 2, 3)").unwrap();
-    assert_eq!(result, "[1, 2, 3]");
+    assert_eq!(
+        result,
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 1\n\t[[1]] = 2\n\t[[2]] = 3"
+    );
 }
 
 #[test]
@@ -305,7 +308,10 @@ fn test_list_first_last() {
 fn test_list_slice() {
     let mut it = Interp::new();
     let result = it.eval_render("slice(list(1, 2, 3, 4, 5), 1, 4)").unwrap();
-    assert_eq!(result, "[2, 3, 4]");
+    assert_eq!(
+        result,
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 2\n\t[[1]] = 3\n\t[[2]] = 4"
+    );
 }
 
 #[test]
@@ -385,11 +391,14 @@ fn test_base_output_modes() {
         ("base(); c = base(16); base()", "10\n0x10"),
         (
             "c = base2(16); 255; str(23209)",
-            "255 /* 0xff */\n23209 /* 0x5aa9 */",
+            "255 /* 0xff */\n\"23209 /* 0x5aa9 */\"",
         ),
         // Earlier results keep the mode they were computed in.
         ("255; c = base(16); 255", "255\n0xff"),
-        ("c = config(\"mode\", \"oct\"); config(\"mode\")", "octal"),
+        (
+            "c = config(\"mode\", \"oct\"); config(\"mode\")",
+            "\"octal\"",
+        ),
     ] {
         assert_eq!(render(src), expected, "{src}");
     }
@@ -636,28 +645,28 @@ fn test_isspace_false() {
 fn test_typeof_number() {
     let mut it = Interp::new();
     let result = it.eval_render("typeof(42)").unwrap();
-    assert_eq!(result, "number");
+    assert_eq!(result, "\"number\"");
 }
 
 #[test]
 fn test_typeof_string() {
     let mut it = Interp::new();
     let result = it.eval_render(r#"typeof("hello")"#).unwrap();
-    assert_eq!(result, "string");
+    assert_eq!(result, "\"string\"");
 }
 
 #[test]
 fn test_typeof_complex() {
     let mut it = Interp::new();
     let result = it.eval_render("typeof(sqrt(-1))").unwrap();
-    assert_eq!(result, "complex");
+    assert_eq!(result, "\"complex\"");
 }
 
 #[test]
 fn test_typeof_list() {
     let mut it = Interp::new();
     let result = it.eval_render("typeof(list(1,2,3))").unwrap();
-    assert_eq!(result, "list");
+    assert_eq!(result, "\"list\"");
 }
 
 #[test]
@@ -937,7 +946,10 @@ fn test_prevprime() {
 fn test_factor() {
     // calc's smallest factor; `factors` lists them all.
     assert_eq!(render("factor(12)"), "2");
-    assert_eq!(render("factors(12)"), "[2, 2, 3]");
+    assert_eq!(
+        render("factors(12)"),
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 2\n\t[[1]] = 2\n\t[[2]] = 3"
+    );
     assert_eq!(
         render("print factor(1), factor(0), factor(-35), factor(35, 4), factor(2^32+1)"),
         "1 2 5 1 641"
@@ -1141,10 +1153,7 @@ fn test_randperm() {
     it.eval_render("seed(1)").unwrap();
     let result = it.eval_render("randperm(5)").unwrap();
     // Should produce a list with 5 elements
-    assert!(result.contains('[') && result.contains(']'));
-    // Count elements (rough check)
-    let comma_count = result.matches(',').count();
-    assert!(comma_count == 4); // 5 elements = 4 commas
+    assert!(result.starts_with("list (5 elements"), "{result}");
 }
 
 // Phase 4.6: Environment & System Functions
@@ -1184,7 +1193,7 @@ fn test_getenv() {
     // Set an environment variable
     std::env::set_var("TEST_VAR", "test_value");
     let result = it.eval_render("getenv(\"TEST_VAR\")").unwrap();
-    assert_eq!(result, "test_value");
+    assert_eq!(result, "\"test_value\"");
 }
 
 #[test]
@@ -1193,7 +1202,7 @@ fn test_putenv() {
     let result = it
         .eval_render("putenv(\"NEW_VAR\", \"new_value\")")
         .unwrap();
-    assert_eq!(result, "new_value");
+    assert_eq!(result, "\"new_value\"");
     // Verify it was set
     let check = std::env::var("NEW_VAR").unwrap_or_default();
     assert_eq!(check, "new_value");
@@ -1292,25 +1301,25 @@ fn test_isascii() {
 #[test]
 fn test_toupper() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("toupper(\"hello\")").unwrap(), "HELLO");
-    assert_eq!(it.eval_render("toupper(\"HELLO\")").unwrap(), "HELLO");
-    assert_eq!(it.eval_render("toupper(\"HeLLo\")").unwrap(), "HELLO");
+    assert_eq!(it.eval_render("toupper(\"hello\")").unwrap(), "\"HELLO\"");
+    assert_eq!(it.eval_render("toupper(\"HELLO\")").unwrap(), "\"HELLO\"");
+    assert_eq!(it.eval_render("toupper(\"HeLLo\")").unwrap(), "\"HELLO\"");
 }
 
 #[test]
 fn test_tolower() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("tolower(\"HELLO\")").unwrap(), "hello");
-    assert_eq!(it.eval_render("tolower(\"hello\")").unwrap(), "hello");
-    assert_eq!(it.eval_render("tolower(\"HeLLo\")").unwrap(), "hello");
+    assert_eq!(it.eval_render("tolower(\"HELLO\")").unwrap(), "\"hello\"");
+    assert_eq!(it.eval_render("tolower(\"hello\")").unwrap(), "\"hello\"");
+    assert_eq!(it.eval_render("tolower(\"HeLLo\")").unwrap(), "\"hello\"");
 }
 
 #[test]
 fn test_strrev() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("strrev(\"hello\")").unwrap(), "olleh");
-    assert_eq!(it.eval_render("strrev(\"abc\")").unwrap(), "cba");
-    assert_eq!(it.eval_render("strrev(\"a\")").unwrap(), "a");
+    assert_eq!(it.eval_render("strrev(\"hello\")").unwrap(), "\"olleh\"");
+    assert_eq!(it.eval_render("strrev(\"abc\")").unwrap(), "\"cba\"");
+    assert_eq!(it.eval_render("strrev(\"a\")").unwrap(), "\"a\"");
 }
 
 #[test]
@@ -1489,7 +1498,7 @@ fn test_assoc_create() {
     // create a hash with two key-value pairs
     let result = it.eval_render("assoc(\"a\", 1, \"b\", 2)").unwrap();
     // Should contain hash braces and pairs
-    assert!(result.contains("{") && result.contains("}"));
+    assert!(result.starts_with("  assoc (2 elements):"));
 }
 
 #[test]
@@ -1497,7 +1506,7 @@ fn test_assoc_empty() {
     let mut it = Interp::new();
     // create an empty hash
     let result = it.eval_render("assoc()").unwrap();
-    assert_eq!(result.trim(), "{}");
+    assert_eq!(result.trim(), "assoc (0 elements):");
 }
 
 #[test]
@@ -1595,7 +1604,7 @@ fn test_errsym_known_error() {
     let mut it = Interp::new();
     // get error message for known error code
     let result = it.eval_render("errsym(1)").unwrap();
-    assert_eq!(result.trim(), "syntax error");
+    assert_eq!(result.trim(), "\"syntax error\"");
 }
 
 #[test]
@@ -1603,7 +1612,7 @@ fn test_errsym_unknown_error() {
     let mut it = Interp::new();
     // get error message for unknown error code
     let result = it.eval_render("errsym(999)").unwrap();
-    assert_eq!(result.trim(), "unknown error");
+    assert_eq!(result.trim(), "\"unknown error\"");
 }
 
 #[test]
@@ -1621,7 +1630,7 @@ fn test_newerror_and_lookup() {
     it.eval_render("newerror(200, \"my custom error\")")
         .unwrap();
     let result = it.eval_render("errsym(200)").unwrap();
-    assert_eq!(result.trim(), "my custom error");
+    assert_eq!(result.trim(), "\"my custom error\"");
 }
 
 // Phase 6.1: File I/O
@@ -1838,7 +1847,7 @@ fn test_cmdbuf_initial() {
     let mut it = Interp::new();
     // Initial command buffer should be empty
     let result = it.eval_render("cmdbuf()").unwrap();
-    assert_eq!(result.trim(), "");
+    assert_eq!(result.trim(), "\"\"");
 }
 
 #[test]
@@ -2037,7 +2046,7 @@ fn test_md5_empty() {
     // MD5 of empty string
     let result = it.eval_render("md5(\"\")").unwrap();
     // MD5 of "" is d41d8cd98f00b204e9800998ecf8427e
-    assert_eq!(result.trim(), "d41d8cd98f00b204e9800998ecf8427e");
+    assert_eq!(result.trim(), "\"d41d8cd98f00b204e9800998ecf8427e\"");
 }
 
 #[test]
@@ -2046,7 +2055,7 @@ fn test_md5_hello() {
     // MD5 of "hello"
     let result = it.eval_render("md5(\"hello\")").unwrap();
     // MD5 of "hello" is 5d41402abc4b2a76b9719d911017c592
-    assert_eq!(result.trim(), "5d41402abc4b2a76b9719d911017c592");
+    assert_eq!(result.trim(), "\"5d41402abc4b2a76b9719d911017c592\"");
 }
 
 #[test]
@@ -2247,7 +2256,7 @@ fn test_fread_write() {
     it.eval_render("fopen(\"/tmp/test_freadwrite.txt\", \"r\")")
         .ok();
     let result = it.eval_render("fread(3, 4)").unwrap();
-    assert_eq!(result.trim(), "test");
+    assert_eq!(result.trim(), "\"test\"");
 }
 
 #[test]
@@ -2434,14 +2443,14 @@ fn test_mkdir_already_exists() {
 fn test_substr_basic() {
     let mut it = Interp::new();
     let result = it.eval_render("substr(\"hello\", 1, 3)").unwrap();
-    assert_eq!(result.trim(), "hel"); // positions start at 1, as calc
+    assert_eq!(result.trim(), "\"hel\""); // positions start at 1, as calc
 }
 
 #[test]
 fn test_substr_no_length() {
     let mut it = Interp::new();
     let result = it.eval_render("substr(\"hello\", 2)").unwrap();
-    assert_eq!(result.trim(), "ello");
+    assert_eq!(result.trim(), "\"ello\"");
 }
 
 #[test]
@@ -2457,7 +2466,7 @@ fn test_replace_string() {
     let result = it
         .eval_render("replace(\"hello hello\", \"hello\", \"hi\")")
         .unwrap();
-    assert_eq!(result.trim(), "hi hi");
+    assert_eq!(result.trim(), "\"hi hi\"");
 }
 
 #[test]
@@ -2473,28 +2482,28 @@ fn test_split_by_separator() {
 fn test_ltrim_whitespace() {
     let mut it = Interp::new();
     let result = it.eval_render("ltrim(\"  hello\")").unwrap();
-    assert_eq!(result.trim(), "hello");
+    assert_eq!(result.trim(), "\"hello\"");
 }
 
 #[test]
 fn test_rtrim_whitespace() {
     let mut it = Interp::new();
     let result = it.eval_render("rtrim(\"hello  \")").unwrap();
-    assert_eq!(result.trim(), "hello");
+    assert_eq!(result.trim(), "\"hello\"");
 }
 
 #[test]
 fn test_trim_both_sides() {
     let mut it = Interp::new();
     let result = it.eval_render("trim(\"  hello  \")").unwrap();
-    assert_eq!(result.trim(), "hello");
+    assert_eq!(result.trim(), "\"hello\"");
 }
 
 #[test]
 fn test_repeat_string() {
     let mut it = Interp::new();
     let result = it.eval_render("repeat(\"ab\", 3)").unwrap();
-    assert_eq!(result.trim(), "ababab");
+    assert_eq!(result.trim(), "\"ababab\"");
 }
 
 #[test]
@@ -2554,21 +2563,21 @@ fn test_chr_code() {
     let mut it = Interp::new();
     // ASCII 65 is 'A'
     let result = it.eval_render("chr(65)").unwrap();
-    assert_eq!(result.trim(), "A");
+    assert_eq!(result.trim(), "\"A\"");
 }
 
 #[test]
 fn test_swapcase_string() {
     let mut it = Interp::new();
     let result = it.eval_render("swapcase(\"HeLLo\")").unwrap();
-    assert_eq!(result.trim(), "hEllO");
+    assert_eq!(result.trim(), "\"hEllO\"");
 }
 
 #[test]
 fn test_title_case() {
     let mut it = Interp::new();
     let result = it.eval_render("title(\"hello world\")").unwrap();
-    assert_eq!(result.trim(), "Hello World");
+    assert_eq!(result.trim(), "\"Hello World\"");
 }
 
 // Phase 8: List Operations
@@ -2751,21 +2760,21 @@ fn test_del_alias() {
 fn test_type_number() {
     let mut it = Interp::new();
     let result = it.eval_render("type(42)").unwrap();
-    assert_eq!(result.trim(), "number");
+    assert_eq!(result.trim(), "\"number\"");
 }
 
 #[test]
 fn test_type_string() {
     let mut it = Interp::new();
     let result = it.eval_render("type(\"hello\")").unwrap();
-    assert_eq!(result.trim(), "string");
+    assert_eq!(result.trim(), "\"string\"");
 }
 
 #[test]
 fn test_type_list() {
     let mut it = Interp::new();
     let result = it.eval_render("type(list(1, 2))").unwrap();
-    assert_eq!(result.trim(), "list");
+    assert_eq!(result.trim(), "\"list\"");
 }
 
 #[test]
@@ -3492,7 +3501,7 @@ fn test_strcat_strcmp() {
     let mut it = Interp::new();
     assert_eq!(
         it.eval_render("strcat(\"foo\", \"bar\")").unwrap(),
-        "foobar"
+        "\"foobar\""
     );
     assert_eq!(it.eval_render("strcmp(\"a\", \"b\")").unwrap(), "-1");
     assert_eq!(it.eval_render("strcmp(\"b\", \"a\")").unwrap(), "1");
@@ -3512,10 +3521,13 @@ fn test_strcat_strcmp() {
 #[test]
 fn test_strcpy_strncpy() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("strcpy(\"x\", \"hello\")").unwrap(), "hello");
+    assert_eq!(
+        it.eval_render("strcpy(\"x\", \"hello\")").unwrap(),
+        "\"hello\""
+    );
     assert_eq!(
         it.eval_render("strncpy(\"x\", \"hello\", 3)").unwrap(),
-        "hel"
+        "\"hel\""
     );
 }
 
@@ -3533,8 +3545,8 @@ fn test_strpos_one_based() {
 #[test]
 fn test_char_and_digit() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("char(65)").unwrap(), "A");
-    assert_eq!(it.eval_render("char(\"hello\")").unwrap(), "h");
+    assert_eq!(it.eval_render("char(65)").unwrap(), "\"A\"");
+    assert_eq!(it.eval_render("char(\"hello\")").unwrap(), "\"h\"");
     // 1234: digit at 10^2 place is 2
     assert_eq!(it.eval_render("digit(1234, 2)").unwrap(), "2");
     // 3.14159: digit at 10^-2 place is 4
@@ -3549,17 +3561,23 @@ fn test_strscan_formats() {
     assert_eq!(
         it.eval_render("strscan(\"42 hello 3.5\", \"%d %s %f\")")
             .unwrap(),
-        "[42, hello, 3.5]"
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 42\n\t[[1]] = \"hello\"\n\t[[2]] = 3.5"
     );
-    assert_eq!(it.eval_render("strscan(\"ff\", \"%x\")").unwrap(), "[255]");
+    assert_eq!(
+        it.eval_render("strscan(\"ff\", \"%x\")").unwrap(),
+        "list (1 element, 1 nonzero):\n\t[[0]] = 255"
+    );
 }
 
 #[test]
 fn test_str_aliases() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("strtolower(\"ABC\")").unwrap(), "abc");
-    assert_eq!(it.eval_render("strtoupper(\"abc\")").unwrap(), "ABC");
-    assert_eq!(it.eval_render("strprintf(\"%d-%d\", 1, 2)").unwrap(), "1-2");
+    assert_eq!(it.eval_render("strtolower(\"ABC\")").unwrap(), "\"abc\"");
+    assert_eq!(it.eval_render("strtoupper(\"abc\")").unwrap(), "\"ABC\"");
+    assert_eq!(
+        it.eval_render("strprintf(\"%d-%d\", 1, 2)").unwrap(),
+        "\"1-2\""
+    );
 }
 
 // ---- Upstream parity B3: inverse rare-trig variants ----
@@ -3612,8 +3630,14 @@ fn test_inverse_exsec_chord() {
 #[test]
 fn test_d2dm_d2dms() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("d2dm(390.5)").unwrap(), "[30, 30]");
-    assert_eq!(it.eval_render("d2dms(30.755)").unwrap(), "[30, 45, 18]");
+    assert_eq!(
+        it.eval_render("d2dm(390.5)").unwrap(),
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 30\n\t[[1]] = 30"
+    );
+    assert_eq!(
+        it.eval_render("d2dms(30.755)").unwrap(),
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 30\n\t[[1]] = 45\n\t[[2]] = 18"
+    );
     assert_eq!(it.eval_render("dms2d(30, 45, 18)").unwrap(), "30.755");
     assert_eq!(it.eval_render("dm2d(30, 30)").unwrap(), "30.5");
 }
@@ -3621,9 +3645,15 @@ fn test_d2dm_d2dms() {
 #[test]
 fn test_gradian_hour_conversions() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("g2gm(401.25)").unwrap(), "[1, 15]");
+    assert_eq!(
+        it.eval_render("g2gm(401.25)").unwrap(),
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 1\n\t[[1]] = 15"
+    );
     assert_eq!(it.eval_render("gms2g(1, 15, 0)").unwrap(), "1.25");
-    assert_eq!(it.eval_render("h2hms(25.5)").unwrap(), "[1, 30, 0]");
+    assert_eq!(
+        it.eval_render("h2hms(25.5)").unwrap(),
+        "list (3 elements, 2 nonzero):\n\t[[0]] = 1\n\t[[1]] = 30\n\t[[2]] = 0"
+    );
     assert_eq!(it.eval_render("hms2h(1, 30, 0)").unwrap(), "1.5");
 }
 
@@ -3692,11 +3722,17 @@ fn test_ssq_setbit_randombit() {
 #[test]
 fn test_head_tail_segment() {
     let mut it = Interp::new();
-    assert_eq!(it.eval_render("head(list(1,2,3,4), 2)").unwrap(), "[1, 2]");
-    assert_eq!(it.eval_render("tail(list(1,2,3,4), 2)").unwrap(), "[3, 4]");
+    assert_eq!(
+        it.eval_render("head(list(1,2,3,4), 2)").unwrap(),
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 1\n\t[[1]] = 2"
+    );
+    assert_eq!(
+        it.eval_render("tail(list(1,2,3,4), 2)").unwrap(),
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 3\n\t[[1]] = 4"
+    );
     assert_eq!(
         it.eval_render("segment(list(1,2,3,4,5), 1, 3)").unwrap(),
-        "[2, 3, 4]"
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 2\n\t[[1]] = 3\n\t[[2]] = 4"
     );
     assert_eq!(it.eval_render("size(makelist(3))").unwrap(), "3");
 }
@@ -3717,12 +3753,12 @@ fn test_select_forall_modify() {
     it.eval_render("define big(x) = x > 2").unwrap();
     assert_eq!(
         it.eval_render("select(list(1,2,3,4), big)").unwrap(),
-        "[3, 4]"
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 3\n\t[[1]] = 4"
     );
     it.eval_render("define dbl(x) = x * 2").unwrap();
     assert_eq!(
         it.eval_render("modify(list(1,2,3), dbl)").unwrap(),
-        "[2, 4, 6]"
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 2\n\t[[1]] = 4\n\t[[2]] = 6"
     );
     assert_eq!(
         it.eval_render("isnull(forall(list(1,2), dbl))").unwrap(),
@@ -3735,12 +3771,15 @@ fn test_copy_cmp_swap_test_null() {
     let mut it = Interp::new();
     assert_eq!(
         it.eval_render("copy(list(9,9), list(1,2,3))").unwrap(),
-        "[9, 9, 3]"
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 9\n\t[[1]] = 9\n\t[[2]] = 3"
     );
     assert_eq!(it.eval_render("cmp(2, 3)").unwrap(), "-1");
     assert_eq!(it.eval_render("cmp(\"b\", \"a\")").unwrap(), "1");
     assert_eq!(it.eval_render("cmp(list(1,2), list(1,2))").unwrap(), "0");
-    assert_eq!(it.eval_render("swap(1, 2)").unwrap(), "[2, 1]");
+    assert_eq!(
+        it.eval_render("swap(1, 2)").unwrap(),
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 2\n\t[[1]] = 1"
+    );
     assert_eq!(it.eval_render("test(5)").unwrap(), "1");
     assert_eq!(it.eval_render("test(0)").unwrap(), "0");
     assert_eq!(it.eval_render("test(\"\")").unwrap(), "0");
@@ -3758,11 +3797,14 @@ fn test_fgetfield_fgetstr_fgetfile() {
     let mut it = Interp::new();
     it.eval_render(&format!("fd = fopen(\"{}\", \"r\")", p))
         .unwrap();
-    assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "hello");
-    assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "world");
+    assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "\"hello\"");
+    assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "\"world\"");
     // without a NUL, fgetstr reads the rest of the file
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "\nsecond line\n");
-    assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "");
+    assert_eq!(
+        it.eval_render("fgetstr(fd)").unwrap(),
+        "\"\nsecond line\n\""
+    );
+    assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "\"\"");
     assert_eq!(it.eval_render("ftell(fd)").unwrap(), "24");
     assert_eq!(it.eval_render("ferror(fd)").unwrap(), "0");
     assert_eq!(it.eval_render("isatty(fd)").unwrap(), "0");
@@ -3784,7 +3826,7 @@ fn test_files_and_freopen() {
     assert!(name.contains("torustcalc_b7_f1.txt"));
     it.eval_render(&format!("freopen(fd, \"r\", \"{}\")", p2.to_str().unwrap()))
         .unwrap();
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "two\n");
+    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "\"two\n\"");
     std::fs::remove_file(&p1).ok();
     std::fs::remove_file(&p2).ok();
 }
@@ -3798,9 +3840,9 @@ fn test_ungetc_position() {
     let mut it = Interp::new();
     it.eval_render(&format!("fd = fopen(\"{}\", \"r\")", p))
         .unwrap();
-    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "a");
+    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "\"a\"");
     it.eval_render("ungetc(fd)").unwrap();
-    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "a");
+    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "\"a\"");
     std::fs::remove_file(&path).ok();
 }
 
@@ -4336,10 +4378,13 @@ fn test_log2_of_huge_and_tiny_values() {
 
 #[test]
 fn test_print_lists_and_nul_strings() {
-    assert_eq!(render("print list(1, list(2, \"a\")), 5"), "[1, [2, a]] 5");
+    assert_eq!(
+        render("print list(1, list(2, \"a\")), 5"),
+        "list (2 elements, 2 nonzero):\n\t[[0]] = 1\n\t[[1]] = list (2 elements, 2 nonzero) 5"
+    );
     assert_eq!(
         render("segment(list(1,2,3,4,5), 3); segment(list(1,2,3), 2, 0)"),
-        "[4]\n[3, 2, 1]"
+        "list (1 element, 1 nonzero):\n\t[[0]] = 4\nlist (3 elements, 3 nonzero):\n\t[[0]] = 3\n\t[[1]] = 2\n\t[[2]] = 1"
     );
     assert_eq!(render("strlen(char(0)); strlen(str(null()))"), "0\n0");
 }
@@ -4495,5 +4540,47 @@ fn test_searching_and_sizes() {
     assert_eq!(
         render("print cmp(3,4i), cmp(\"b\",\"a\"), hnrmod(10^40,17,51,1), poly(2,3,5,10), isprime(2^32+1,-1), nextprime(3.5,-1), prevprime(1,-1)"),
         "1-1i 1 33827019788296445 235 -1 -1 0"
+    );
+}
+
+#[test]
+fn test_values_print_as_calc() {
+    assert_eq!(render("\"abc\"; print \"abc\""), "\"abc\"\nabc");
+    assert_eq!(
+        render("list(\"a\", list(1,2), null(), 0)"),
+        "list (4 elements, 3 nonzero):\n\t[[0]] = \"a\"\n\t[[1]] = list (2 elements, 2 nonzero)\n\t[[2]] = NULL\n\t[[3]] = 0"
+    );
+    assert_eq!(render("list()"), "list (0 elements, 0 nonzero)");
+    // Printed text keeps its place among the values, and printf joins lines.
+    assert_eq!(
+        render("1; printf(\"a\"); printf(\"b\\n\"); println(\"c\", 2); puts(\"d\"); 3"),
+        "1\nab\nc 2\nd\n3"
+    );
+}
+
+#[test]
+fn test_script_statements() {
+    // Block comments, line continuation, do-while and switch.
+    assert_eq!(render("/* a\n * b */ 1 + \\\n 2"), "3");
+    assert_eq!(render("i = 0; do { i++; } while (i < 3); i"), "3");
+    let switch = "define f(x) { local a b; switch (x) { case 1: a += 1; case 2: a += 2; break; default: a = 9; } return a; }";
+    assert_eq!(render(&format!("{switch} f(1); f(2); f(5)")), "3\n2\n9");
+    // Default parameters, and quit as an error.
+    assert_eq!(
+        render("define g(a, b = 5) = a + b; g(1, null()); g(1, 2)"),
+        "6\n3"
+    );
+    let mut it = Interp::new();
+    assert_eq!(
+        it.eval_str("define h() { quit \"stop\"; } h()")
+            .unwrap_err(),
+        "stop"
+    );
+    // Script conveniences.
+    assert_eq!(render("v = 4; print \"v =\" v,, 1"), "v =4  1");
+    assert_eq!(render("{ 1;; 2; }"), "2");
+    assert_eq!(
+        render("a = newerror(\"x\"); newerror(\"x\") == a; ismult(0, 0)"),
+        "1\n1"
     );
 }

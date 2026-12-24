@@ -126,6 +126,25 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                     chars.next();
                 }
             }
+            '/' if chars.clone().nth(1) == Some('*') => {
+                chars.next();
+                chars.next();
+                let mut star = false;
+                loop {
+                    match chars.next() {
+                        Some('/') if star => break,
+                        Some(c) => star = c == '*',
+                        None => return Err("unterminated comment".to_string()),
+                    }
+                }
+                spaced = true;
+            }
+            // A backslash at the end of a line joins it to the next.
+            '\\' if chars.clone().nth(1) == Some('\n') => {
+                chars.next();
+                chars.next();
+                spaced = true;
+            }
             // Operators and delimiters
             '+' | '-' => {
                 chars.next();

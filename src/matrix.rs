@@ -113,10 +113,10 @@ fn wrap(m: Matrix) -> Value {
 // ---- printing --------------------------------------------------------------
 
 fn counts(total: usize, data: &[Value]) -> String {
-    // As calc, a nested matrix or object counts whatever it holds.
+    // As calc, only a number that is zero counts as zero here.
     let nonzero = data
         .iter()
-        .filter(|v| matches!(v, Value::Matrix(_) | Value::Object(_)) || is_true(v))
+        .filter(|v| !matches!(v, Value::Number(n) if n.is_zero()))
         .count();
     let plural = if total == 1 { "" } else { "s" };
     format!("({total} element{plural}, {nonzero} nonzero)")
@@ -132,36 +132,70 @@ fn matrix_header(m: &Matrix) -> String {
         })
         .collect();
     format!(
-        "mat [{}] {}:",
+        "mat [{}] {}",
         ranges.join(","),
         counts(m.data.len(), &m.data)
     )
 }
 
-/// One element of a listing; nested matrices are only summarised.
+/// One element of a listing; nested matrices and lists are only summarised.
 fn element_text(v: &Value, cfg: &Config) -> String {
     match v {
+        Value::Null => "NULL".to_string(),
         Value::Str(s) => format!("\"{s}\""),
-        Value::Matrix(m) => matrix_header(m).trim_end_matches(':').to_string(),
+        Value::Matrix(m) => matrix_header(m),
+        Value::List(items) => format!("list {}", counts(items.len(), items)),
         other => other.render(cfg),
     }
 }
 
-/// calc's listing of a matrix: a summary and the first sixteen elements.
+/// The header and first sixteen lines of a listing.
+fn listing(header: String, lines: impl ExactSizeIterator<Item = String>) -> String {
+    let total = lines.len();
+    let mut out = vec![header];
+    out.extend(lines.take(16));
+    if total > 16 {
+        out.push("  ...".to_string());
+    }
+    if total > 0 {
+        out[0].push(':');
+    }
+    out.join("\n")
+}
+
+/// calc's listing of a matrix.
 pub fn matrix_text(m: &Matrix, cfg: &Config) -> String {
-    let mut lines = vec![matrix_header(m)];
-    for (at, value) in m.data.iter().enumerate().take(16) {
+    let lines = m.data.iter().enumerate().map(|(at, value)| {
         let indices: Vec<String> = m.indices(at).iter().map(i64::to_string).collect();
-        lines.push(format!(
-            "  [{}] = {}",
-            indices.join(","),
-            element_text(value, cfg)
-        ));
+        format!("  [{}] = {}", indices.join(","), element_text(value, cfg))
+    });
+    listing(matrix_header(m), lines)
+}
+
+/// calc's listing of a list.
+pub fn list_text(items: &[Value], cfg: &Config) -> String {
+    let lines = items
+        .iter()
+        .enumerate()
+        .map(|(at, value)| format!("\t[[{at}]] = {}", element_text(value, cfg)));
+    listing(format!("list {}", counts(items.len(), items)), lines)
+}
+
+/// calc's listing of an association, here in key order.
+pub fn assoc_text(map: &std::collections::HashMap<String, Value>, cfg: &Config) -> String {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    let plural = if map.len() == 1 { "" } else { "s" };
+    let mut out = vec![format!("  assoc ({} element{plural}):", map.len())];
+    out.extend(
+        keys.iter()
+            .take(16)
+            .map(|k| format!("  [\"{k}\"] = {}", element_text(&map[*k], cfg))),
+    );
+    if map.len() > 16 {
+        out.push("  ...".to_string());
     }
-    if m.data.len() > 16 {
-        lines.push("  ...".to_string());
-    }
-    lines.join("\n")
+    out.join("\n")
 }
 
 pub fn object_text(o: &Object, cfg: &Config) -> String {
@@ -490,6 +524,37 @@ fn determinant(it: &mut Interp, m: &Matrix) -> Result<Value, String> {
         return Ok(product);
     }
     let side = m.square_side().ok_or("det: matrix is not square")?;
+    // As calc, the small cases are written out, so that elements which are
+    // objects are only combined with each other.
+    let term = |it: &mut Interp, factors: &[usize]| {
+        let mut product = m.data[factors[0]].clone();
+        for &at in &factors[1..] {
+            product = it.binary_values(BinOp::Mul, product, m.data[at].clone())?;
+        }
+        Ok::<_, String>(product)
+    };
+    let (plus, minus): (&[&[usize]], &[&[usize]]) = match side {
+        2 => (&[&[0, 3]], &[&[1, 2]]),
+        3 => (
+            &[&[0, 4, 8], &[1, 5, 6], &[2, 3, 7]],
+            &[&[2, 4, 6], &[0, 5, 7], &[1, 3, 8]],
+        ),
+        _ => (&[], &[]),
+    };
+    if !plus.is_empty() {
+        let mut total = term(it, plus[0])?;
+        for factors in &plus[1..] {
+            let next = term(it, factors)?;
+            total = it.binary_values(BinOp::Add, total, next)?;
+        }
+        for factors in minus {
+            let next = term(it, factors)?;
+            total = it.binary_values(BinOp::Sub, total, next)?;
+        }
+        // A result that tests false is the number zero, as in calc.
+        let zero = !it.test_value(&total)?;
+        return Ok(if zero { number(0) } else { total });
+    }
     if side > 200 {
         return Err("det: matrix too large".to_string());
     }

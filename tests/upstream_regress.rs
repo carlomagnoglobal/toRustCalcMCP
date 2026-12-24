@@ -203,10 +203,22 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
     for path in files {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         let src = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
-        let mut group = Vec::new();
+        let mut group: Vec<Stmt> = Vec::new();
         for (line, code) in split(&src) {
             if code.starts_with("define ") && !group.is_empty() {
+                // What was read just before a function is part of its setup.
+                let reads: Vec<Stmt> = group
+                    .iter()
+                    .rev()
+                    .take_while(|s| s.case.is_none() && !s.code.starts_with("define "))
+                    .filter(|s| s.code.starts_with("read "))
+                    .map(|s| Stmt {
+                        code: s.code.clone(),
+                        case: None,
+                    })
+                    .collect();
                 groups.push(std::mem::take(&mut group));
+                group.extend(reads.into_iter().rev());
             }
             let Some((expr, label)) = parse_vrfy(&code) else {
                 group.push(Stmt { code, case: None });
@@ -324,7 +336,11 @@ fn results() -> &'static BTreeMap<String, Outcome> {
         std::fs::create_dir_all(&sandbox).expect("sandbox");
         std::env::set_current_dir(&sandbox).expect("enter sandbox");
         // `read` may only find the vendored files, never an installed calc's.
-        std::env::set_var("CALCPATH", root.join("tests/upstream/cal"));
+        let upstream = root.join("tests/upstream");
+        std::env::set_var(
+            "CALCPATH",
+            std::env::join_paths([upstream.join("lib"), upstream.join("cal")]).expect("CALCPATH"),
+        );
         let mut results = BTreeMap::new();
         for group in groups {
             run_group(Arc::new(group), &mut results);
