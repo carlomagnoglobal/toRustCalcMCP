@@ -1,56 +1,61 @@
 # Backlog
 
-Last updated: 2026-12-22. Goal: pass the upstream `calc` tests in `tests/upstream/`.
+Last updated: 2026-12-23. Goal: pass the upstream `calc` tests in `tests/upstream/`.
 
 ## Where things stand
 
-- Upstream: **1,749 of 3,753** pass in release, 2,002 fail, 2 are skipped.
-- Debug baseline (`tests/upstream/passing.txt`): 1,745 cases (slow passes are left out).
-- `cargo test`, clippy and fmt were clean on 2026-12-23.
-- Latest release: `v0.9.0`.
+- Upstream: **2,053 of 3,753** pass in release, 1,698 fail, 2 are skipped.
+- Branch `calc-compat-7` holds this work; it is not pushed.
+- Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
 ## Start here
 
 1. Refresh the failure list:
    `cargo test --release --test upstream_regress` writes
    `target/upstream_failures.tsv`.
-2. Start task 1 below. `calc -p` is installed and is the reference for expected values.
+2. `calc -p` is installed and is the reference for expected values.
+3. Debug runs on a busy machine can time out on cases near `regress.cal` 3000
+   (run at `epsilon(1e-100)`); regenerate the baseline on an idle one.
 
 ## Next, in order
 
-| # | Task | Where | Cases | Done when |
-|---|------|-------|-------|-----------|
-| 1 | `sha1` hash states and `hash` of calc values (changes what `sha1` returns) | `builtins.rs`, `value.rs` | about 10 | match `calc help <name>` |
-| 2 | Complex arguments to transcendentals; `pi` beyond 100 digits | `number.rs` | part of "not a number" | match `calc` |
-| 3 | File mode `w+` and friends; `eps` in `calc_functions` signatures | `builtins.rs` | some file cases | match `calc help fopen` |
-| 4 | `mat`, `obj`, `read` | new language features | likely "cannot index" (82), "size() requires a list" (48) | design before coding |
-
-"Result is not 1" is still the largest group (566). The mismatches that can be
-reproduced from a single expression are mostly the random generators; the rest
-depend on earlier setup, so triage them by function body, starting with
-`test_functions` and `test_newop`.
-
-Other large groups: "undefined variable" (283), "undefined function" (89), "not a
-number" (86), parse errors (about 140).
-
-Slow: 11 statements hit the 5 s limit in debug builds, nine of them
-`ln(exp(x)^n)` checks (`regress.cal` around line 2985). Cause not yet confirmed;
-the suite now takes about 110 s in debug, up from 60 s.
+| # | Task | Notes |
+|---|------|-------|
+| 1 | `mat`, `obj`, `read` | design in `docs/DESIGN_MAT_OBJ_READ.md`; answer its open questions first |
+| 2 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
+| 3 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
+| 4 | Compare more functions with `calc` | numbers and output modes are done; lists, strings and files are partly done |
 
 ## Needs your decision
 
-- **`base()` / `base2()`:** in `calc` these are display modes (`base(16)` prints
-  `0xff`); the port uses `base()` to set input and output radix. Matching `calc`
-  breaks that documented behaviour.
-- **Seeded random numbers:** matching `randombit` values means porting `calc`'s
-  generator. About 23 cases.
-
-## Open decisions
-
+- **`rand()` like `calc`:** can be written from `calc help rand` and `srand`, but
+  the 100-entry table comes from RAND's *A Million Random Digits*, which its site
+  would not serve to a script. Download the digits by hand to go on.
+- **`random()` like `calc`:** its default modulus is only in `calc`'s LGPL source,
+  so it cannot be reproduced under the port's MIT license.
+- **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
+  which is not documented. Only strings are hashed.
+- **`factor(n)`:** `calc` returns the smallest factor; the port returns all of them.
 - **"Full parity" wording** in `README.md` and `CLAUDE.md` holds for builtin names,
   not behaviour. Reword or keep.
 
-## Behaviour changes not yet reviewed
+## Behaviour changes on `calc-compat-7`
+
+For the release notes:
+
+- Assignments print nothing.
+- `base()` gets and sets the output mode and returns the previous one; it no
+  longer sets the input base, and `base(i, o)` is gone. `-m int` rounds to even
+  and marks inexact values with `~`.
+- `sha1` returns a hash state; `sha1(sha1(s))` is the number. `ishash` is 0 for
+  associative arrays.
+- `substr` counts from 1; `segment(x,n[,m])` returns elements n to m.
+- `mod`, `quo`, `round`, `lcm`, `highbit`, `popcnt`, `digit` follow `calc` for
+  negative and fractional arguments.
+- `fputstr` writes a NUL; `fgetstr` reads to one.
+- File modes `r+ w+ a+ b`; `fgetc` returns a character.
+
+## Earlier behaviour changes not yet reviewed
 
 - Functions no longer see their caller's local variables.
 - `isdefined` reports functions (1 builtin, 2 user), no longer variables.

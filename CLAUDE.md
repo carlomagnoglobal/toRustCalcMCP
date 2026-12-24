@@ -783,6 +783,13 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `pmod(x,n,m) fcnt(x,f) lfactor(x,count)`; `comb perm fib norm inverse ilog root logn` as calc
    - ⬜ `factor(n)` still returns all factors (calc returns the smallest)
 
+### 17.11 Output modes, silent assignments, hash states — DONE
+   - ✅ Assignments print nothing; each value is written in the mode in force when computed
+   - ✅ `base()`/`base2()` select calc's output modes (`hex oct bin sci eng` added)
+   - ✅ `sha1` uses calc's HASH states (strings only)
+   - ✅ `substr segment fputstr fgetstr fgetline` and list printing match calc
+   - ⬜ `mat obj read`: design in `docs/DESIGN_MAT_OBJ_READ.md`
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**
