@@ -7803,6 +7803,20 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
 
 /// Call a builtin. With calc's trailing `eps` argument, the function runs at a
 /// finer precision and its result is rounded to a multiple of `eps`.
+// param(n): the n-th argument of the running function; param(0) counts them
+fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("param", a, 1)?;
+    let args = &it.frames.last().ok_or("param: not inside a function")?.args;
+    let at = int(a, 0)?.to_usize().ok_or("param: out of range")?;
+    match at {
+        0 => Ok(Value::Number(Num::from_integer(BigInt::from(args.len())))),
+        _ => args
+            .get(at - 1)
+            .cloned()
+            .ok_or_else(|| "param: no such argument".to_string()),
+    }
+}
+
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
     if a.iter()
         .any(|v| matches!(v, Value::Matrix(_) | Value::Object(_)))
@@ -8119,6 +8133,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("mattrans".to_string(), f_mattrans as BuiltinFn);
     builtins.insert("mattrace".to_string(), f_mattrace as BuiltinFn);
     builtins.insert("det".to_string(), f_det as BuiltinFn);
+    builtins.insert("param".to_string(), f_param as BuiltinFn);
     builtins.insert("inverse".to_string(), f_inverse as BuiltinFn);
     builtins.insert("matsum".to_string(), f_matsum as BuiltinFn);
     builtins.insert("matmin".to_string(), f_matmin as BuiltinFn);
@@ -8953,6 +8968,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("matdim", "matdim(m)", "matrix dimensions [rows, cols]"),
         ("mattrans", "mattrans(m)", "matrix transpose"),
         ("mattrace", "mattrace(m)", "matrix trace (sum of diagonal)"),
+        (
+            "param",
+            "param(n)",
+            "n-th argument of a function; param(0) counts them",
+        ),
         ("det", "det(m)", "matrix determinant (2x2, 3x3)"),
         ("inverse", "inverse(m)", "matrix inverse (2x2)"),
         ("matsum", "matsum(m)", "sum of all matrix elements"),

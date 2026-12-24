@@ -807,6 +807,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.14 Error values — DONE
    - ✅ `src/errors.rs`; `Value::Error(code)`; names in `src/errnames.txt` (as `errsym` reports them)
    - ✅ A failure becomes a value only in `=`, `==`, `!=`, `++`, `--`, `iserror`, `errsym`, `strerror`; elsewhere it stays `Err`
+   - ✅ Missing arguments are null, `param(n)`, persistent and file-level `static`
 
 ## 100% Coverage Achieved
 

@@ -107,6 +107,8 @@ complex exponent gives the principal value to within epsilon.
 - Error values as in `calc`: `x = 1/0` stores `Error E_DIVBYZERO`, which
   `iserror`, `errsym`, `==` and the operators understand. A failure that is not
   stored or compared is still reported as an error.
+- As in `calc`, a call may pass fewer arguments (the rest are null) or more
+  (`param(n)` reads them), and `static` variables keep their values.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -147,7 +149,7 @@ meaningful mapping to this port's architecture; they remain unimplemented
 rather than shipping fake stubs:
 
 `access`, `calc_tty`, `calclevel`, `calcpath`, `custom`, `dp`, `estr`,
-`inputlevel`, `memsize`, `name`, `param`, `prompt`, `protect`, `saveval`,
+`inputlevel`, `memsize`, `name`, `prompt`, `protect`, `saveval`,
 `stoponerror`
 
 ### Known deviations from upstream

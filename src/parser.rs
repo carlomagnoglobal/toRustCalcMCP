@@ -41,6 +41,9 @@ pub enum Expr {
     Local(Vec<(String, Option<Expr>)>),
     Global(Vec<(String, Option<Expr>)>),
     Return(Option<Box<Expr>>),
+    Static(Vec<(String, Option<Expr>)>),
+    /// The `static` names of a function body, known from the moment it runs.
+    Statics(Vec<String>),
     Break,
     Continue,
     Step(String, i8, bool),        // name, +1 or -1, prefix
@@ -92,11 +95,16 @@ pub enum BinOp {
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
+    statics: Vec<String>, // Declared in the function being parsed
 }
 
 impl Parser {
     fn new(toks: Vec<Tok>) -> Self {
-        Parser { toks, pos: 0 }
+        Parser {
+            toks,
+            pos: 0,
+            statics: Vec::new(),
+        }
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -236,8 +244,13 @@ impl Parser {
                 self.parse_obj(scope)
             }
             _ => {
+                let kept = matches!(self.peek(), Some(Tok::Ident(w)) if w == "static");
                 let names = self.parse_declarations()?;
                 Ok(match scope {
+                    _ if kept => {
+                        self.statics.extend(names.iter().map(|(n, _)| n.clone()));
+                        Expr::Static(names)
+                    }
                     Scope::Global => Expr::Global(names),
                     _ => Expr::Local(names),
                 })
@@ -606,11 +619,17 @@ impl Parser {
             }
         }
         self.expect(Tok::RParen)?;
+        let outer = std::mem::take(&mut self.statics);
         let body = if self.peek() == Some(&Tok::LBrace) {
             self.parse_block()?
         } else {
             self.expect(Tok::Equal)?;
             self.parse_assignment()?
+        };
+        let statics = std::mem::replace(&mut self.statics, outer);
+        let body = match statics.is_empty() {
+            true => body,
+            false => Expr::Block(vec![Expr::Statics(statics), body]),
         };
         // A default applies when the argument is left out or null.
         let body = if defaults.is_empty() {

@@ -25,9 +25,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 |---|------|-------|
 | 1 | What stops the other 10 library files | pointers and `*x`, by-reference `` `x `` arguments, the `~` and `\` operators, member matrices (`mat x.v[3]`) |
 | 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
-| 3 | `static` at file and function level | `global`/`static` shadowing as calc |
 | 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
-| 5 | Calls with fewer arguments than parameters | calc passes null; the port errors |
 | 6 | Finish `mat`/`obj` | `copy`/`swap` into matrices, `read $var`, `a["key"] =` on associations |
 | 7 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
 
@@ -69,6 +67,8 @@ For the release notes:
 - A failure that a script assigns or compares becomes an error value
   (`x = 1/0` no longer fails). `error(n)` and `error("E_..")` give such a
   value; `errsym` names codes; `iserror` returns the code.
+- Calls may pass fewer or more arguments than a function has parameters;
+  `param(n)` is new. `static` variables now persist.
 - `newerror` also takes a message alone, and then returns an error value; `ismult(x, 0)` answers instead of
   failing; `det` of an object matrix that tests false is `0`.
 - `quit`, `abort`, `do`, `switch`: now statements.

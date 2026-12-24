@@ -4607,3 +4607,17 @@ fn test_error_values() {
         .eval_str("define f() { 1/0; return 1; } y = f()")
         .is_err());
 }
+
+#[test]
+fn test_static_and_param() {
+    assert_eq!(
+        render("define f(a, b) { return param(0); } f(); f(1); f(1, 2, 3)"),
+        "0\n1\n3"
+    );
+    assert_eq!(
+        render("define c() { static n = 10; n++; return n; } c(); c()"),
+        "11\n12"
+    );
+    // A file static hides the global until `global` names it again.
+    assert_eq!(render("global s = 1; static s = 3; s; global s; s"), "3\n1");
+}

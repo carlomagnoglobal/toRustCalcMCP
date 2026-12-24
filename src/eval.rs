@@ -99,6 +99,18 @@ pub struct FileMode {
 
 pub type BuiltinFn = fn(&mut Interp, &[Value]) -> Result<Value, String>;
 
+/// What a `static` variable belongs to: the function body declaring it.
+type StaticKey = (usize, String);
+
+/// A running function call.
+pub(crate) struct Frame {
+    body: Rc<Expr>,
+    /// The arguments as passed, for `param`.
+    pub(crate) args: Vec<Value>,
+    /// Names this call has declared `static`.
+    statics: std::collections::HashSet<String>,
+}
+
 /// Pending non-local exit from a block or loop.
 pub enum Flow {
     Return(Value),
@@ -116,6 +128,9 @@ pub struct Interp {
     pub cfg: Config,
     pub global_vars: HashMap<String, Value>,
     pub scope_stack: Vec<HashMap<String, Value>>, // Stack of local scopes
+    pub(crate) frames: Vec<Frame>,                // One for each local scope
+    statics: HashMap<StaticKey, Value>,           // Kept between calls
+    file_statics: HashMap<String, Value>,         // Hide globals until `global`
     pub builtins: HashMap<String, BuiltinFn>,
     pub rng_seed: u64,                        // Seed for RNG (LCG-style)
     pub error_count: i64,                     // Number of errors occurred
@@ -147,6 +162,9 @@ impl Default for Interp {
             cfg: Config::default(),
             global_vars: HashMap::new(),
             scope_stack: Vec::new(),
+            frames: Vec::new(),
+            statics: HashMap::new(),
+            file_statics: HashMap::new(),
             builtins: HashMap::new(),
             rng_seed: 1, // Default seed
             error_count: 0,
@@ -205,6 +223,14 @@ impl Interp {
         if let Some(v) = self.scope_stack.last().and_then(|s| s.get(name)) {
             return Some(v.clone());
         }
+        if let Some(key) = self.static_key(name) {
+            // A `static` not yet initialised is zero.
+            let zero = || Value::Number(Num::zero());
+            return Some(self.statics.get(&key).cloned().unwrap_or_else(zero));
+        }
+        if let Some(v) = self.file_statics.get(name) {
+            return Some(v.clone());
+        }
         // Check global scope; `.` is null until a line leaves a value.
         self.global_vars
             .get(name)
@@ -214,6 +240,20 @@ impl Interp {
 
     // Set a variable in the current scope
     fn set_var(&mut self, name: String, value: Value) {
+        let local = self
+            .scope_stack
+            .last()
+            .is_some_and(|s| s.contains_key(&name));
+        if !local {
+            if let Some(key) = self.static_key(&name) {
+                self.statics.insert(key, value);
+                return;
+            }
+            if let Some(slot) = self.file_statics.get_mut(&name) {
+                *slot = value;
+                return;
+            }
+        }
         let is_global = self.global_vars.contains_key(&name);
         if let Some(scope) = self
             .scope_stack
@@ -224,6 +264,38 @@ impl Interp {
         } else {
             self.global_vars.insert(name, value);
         }
+    }
+
+    /// The `static` variable that `name` means in the running call.
+    fn static_key(&self, name: &str) -> Option<StaticKey> {
+        let frame = self.frames.last()?;
+        frame
+            .statics
+            .contains(name)
+            .then(|| (Rc::as_ptr(&frame.body) as usize, name.to_string()))
+    }
+
+    /// `static a, b = 1`: in a function the values last between calls and
+    /// are initialised once; outside one they hide the globals.
+    fn declare_static(&mut self, names: &[(String, Option<Expr>)]) -> Result<(), String> {
+        for (name, init) in names {
+            let in_function = self.frames.last_mut().map(|frame| {
+                frame.statics.insert(name.clone());
+            });
+            let key = in_function.and_then(|()| self.static_key(name));
+            if key.as_ref().is_some_and(|k| self.statics.contains_key(k)) {
+                continue;
+            }
+            let value = match init {
+                Some(e) => self.eval(e)?,
+                None => Value::Number(Num::zero()),
+            };
+            match key {
+                Some(key) => self.statics.insert(key, value),
+                None => self.file_statics.insert(name.clone(), value),
+            };
+        }
+        Ok(())
     }
 
     /// Remove the named user functions, or all of them when `names` is empty.
@@ -358,32 +430,36 @@ impl Interp {
     /// Used by builtins like select/forall/modify that take a function argument.
     pub fn call_value(&mut self, func: &Value, args: &[Value]) -> Result<Value, String> {
         match func {
-            Value::Function(params, body) => {
-                if params.len() != args.len() {
-                    return Err(format!(
-                        "function expects {} args, got {}",
-                        params.len(),
-                        args.len()
-                    ));
-                }
-                self.apply(params, body, args)
-            }
+            Value::Function(params, body) => self.apply(params, body, args),
             _ => Err("not a function".to_string()),
         }
     }
 
-    /// Run a function body in a new scope; the caller has checked the arity.
-    fn apply(&mut self, params: &[String], body: &Expr, args: &[Value]) -> Result<Value, String> {
+    /// Run a function body in a new scope. As in calc, parameters without an
+    /// argument are null, and further arguments are left to `param`.
+    fn apply(
+        &mut self,
+        params: &[String],
+        body: &Rc<Expr>,
+        args: &[Value],
+    ) -> Result<Value, String> {
         if self.scope_stack.len() >= MAX_CALL_DEPTH {
             return Err("recursion too deep".to_string());
         }
-        let local_scope = params.iter().cloned().zip(args.iter().cloned()).collect();
+        let passed = args.iter().cloned().chain(std::iter::repeat(Value::Null));
+        let local_scope = params.iter().cloned().zip(passed).collect();
         self.scope_stack.push(local_scope);
+        self.frames.push(Frame {
+            body: body.clone(),
+            args: args.to_vec(),
+            statics: Default::default(),
+        });
         // A failure inside the function is reported, not captured.
         let catching = std::mem::take(&mut self.catching);
         let result = self.eval(body);
         self.catching = catching;
         self.scope_stack.pop();
+        self.frames.pop();
         match self.flow.take() {
             Some(Flow::Return(v)) => result.map(|_| v),
             _ => result,
@@ -505,10 +581,16 @@ impl Interp {
             .scope_stack
             .last()
             .is_some_and(|s| s.contains_key(name));
-        match self.scope_stack.last_mut() {
-            Some(scope) if local => scope.get_mut(name),
-            _ => self.global_vars.get_mut(name),
+        if local {
+            return self.scope_stack.last_mut()?.get_mut(name);
         }
+        if let Some(key) = self.static_key(name) {
+            return self.statics.get_mut(&key);
+        }
+        if self.file_statics.contains_key(name) {
+            return self.file_statics.get_mut(name);
+        }
+        self.global_vars.get_mut(name)
     }
 
     fn index_value(&mut self, e: &Expr) -> Result<i64, String> {
@@ -859,14 +941,6 @@ impl Interp {
                 };
                 // Check if it's a user-defined function first
                 if let Some(Value::Function(params, body)) = self.get_var(name) {
-                    if params.len() != argv.len() {
-                        return Err(format!(
-                            "{}() expects {} args, got {}",
-                            name,
-                            params.len(),
-                            argv.len()
-                        ));
-                    }
                     return self.apply(&params, &body, &argv);
                 }
                 // Otherwise look for builtin
@@ -970,12 +1044,29 @@ impl Interp {
                 self.undefine_functions(names);
                 Ok(Value::Null)
             }
+            Expr::Statics(names) => {
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.statics.extend(names.iter().cloned());
+                }
+                Ok(Value::Null)
+            }
+            Expr::Static(names) => {
+                self.declare_static(names)?;
+                Ok(Value::Null)
+            }
             Expr::Local(names) | Expr::Global(names) => {
                 for (name, init) in names {
                     let value = match init {
                         Some(e) => Some(self.eval(e)?),
                         None => None,
                     };
+                    if matches!(e, Expr::Global(_)) {
+                        // The name means the global again.
+                        self.file_statics.remove(name);
+                        if let Some(frame) = self.frames.last_mut() {
+                            frame.statics.remove(name);
+                        }
+                    }
                     let zero = Value::Number(Num::zero());
                     let scope = match self.scope_stack.last_mut() {
                         Some(scope) if matches!(e, Expr::Local(_)) => scope,
