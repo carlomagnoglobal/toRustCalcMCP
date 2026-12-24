@@ -8,6 +8,13 @@ use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
 use std::collections::HashMap;
 
+/// What an `fopen` mode allows.
+#[derive(Clone, Copy, Debug)]
+pub struct FileMode {
+    pub write: bool,
+    pub append: bool,
+}
+
 pub type BuiltinFn = fn(&mut Interp, &[Value]) -> Result<Value, String>;
 
 /// Pending non-local exit from a block or loop.
@@ -34,6 +41,7 @@ pub struct Interp {
     pub last_errno: i64,                      // Last error code
     pub error_messages: HashMap<i64, String>, // Error code to message mapping
     pub open_files: Vec<(String, u64)>,       // File path and current position for each fd
+    pub file_modes: Vec<FileMode>,            // How each of `open_files` was opened
     pub next_fd: i64,                         // Next available file descriptor
     pub memory_blocks: HashMap<i64, Vec<u8>>, // Allocated memory blocks (id -> data)
     pub next_block_id: i64,                   // Next block ID to allocate
@@ -57,6 +65,7 @@ impl Default for Interp {
             last_errno: 0,
             error_messages: HashMap::new(),
             open_files: Vec::new(),
+            file_modes: Vec::new(),
             next_fd: 3, // 0=stdin, 1=stdout, 2=stderr
             memory_blocks: HashMap::new(),
             next_block_id: 1, // Block IDs start at 1

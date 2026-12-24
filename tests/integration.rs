@@ -1661,16 +1661,17 @@ fn test_fopen_read_nonexistent() {
 #[test]
 fn test_fputs_and_fclose() {
     let mut it = Interp::new();
-    // Create file and write string
-    let result = it
-        .eval_render("fd = fopen(\"/tmp/test_write.txt\", \"w\"); fputs(fd, \"Hello, World!\")")
+    // As in calc, fputs takes several strings; it and fclose return null.
+    it.eval_str("fd = fopen(\"/tmp/test_write.txt\", \"w\")")
         .unwrap();
-    // Last statement should return length (13)
-    assert_eq!(result.lines().last().unwrap(), "13");
-
-    // Close the file
-    let close_result = it.eval_render("fclose(3)").unwrap();
-    assert_eq!(close_result.trim(), "0");
+    assert_eq!(
+        it.eval_render("fputs(fd, \"Hello, \", \"World!\")")
+            .unwrap(),
+        ""
+    );
+    assert_eq!(it.eval_render("fclose(fd)").unwrap(), "");
+    let written = std::fs::read_to_string("/tmp/test_write.txt").unwrap();
+    assert_eq!(written, "Hello, World!");
 }
 
 #[test]
@@ -2218,11 +2219,11 @@ fn test_memory_lifecycle() {
 #[test]
 fn test_fflush() {
     let mut it = Interp::new();
-    // fflush should return 0 (success) for a valid fd
+    // As in calc, fflush returns null, which prints nothing
     it.eval_render("fopen(\"/tmp/test_fflush.txt\", \"w\")")
         .ok();
     let result = it.eval_render("fflush(3)").unwrap();
-    assert_eq!(result.trim(), "0");
+    assert_eq!(result.trim(), "");
 }
 
 #[test]
@@ -2236,9 +2237,7 @@ fn test_rewind() {
         .ok();
     it.eval_render("fgets(3)").ok(); // Read a line
 
-    // Rewind should return 0
-    let result = it.eval_render("rewind(3)").unwrap();
-    assert_eq!(result.trim(), "0");
+    assert_eq!(it.eval_render("rewind(3); ftell(3)").unwrap(), "0");
 }
 
 #[test]
@@ -2269,8 +2268,7 @@ fn test_fseek_operations() {
 
     it.eval_render("fopen(\"/tmp/test_fseek.txt\", \"r\")").ok();
     // Seek to position 5
-    let result = it.eval_render("fseek(3, 5, 0)").unwrap();
-    assert_eq!(result.trim(), "5");
+    assert_eq!(it.eval_render("fseek(3, 5); ftell(3)").unwrap(), "5");
 }
 
 #[test]
@@ -3811,9 +3809,9 @@ fn test_ungetc_position() {
     let mut it = Interp::new();
     it.eval_render(&format!("fd = fopen(\"{}\", \"r\")", p))
         .unwrap();
-    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "97"); // 'a'
+    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "a");
     it.eval_render("ungetc(fd)").unwrap();
-    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "97"); // 'a' again
+    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "a");
     std::fs::remove_file(&path).ok();
 }
 
@@ -4258,4 +4256,34 @@ fn test_inverse_functions_converge_at_their_limits() {
 fn test_eps_finer_than_supported_is_rejected() {
     assert!(Interp::new().eval_str("atan(1, 1e-200)").is_err());
     assert!(Interp::new().eval_str("exp(1, 1e-200)").is_ok());
+}
+
+#[test]
+fn test_file_update_and_append_modes() {
+    let path = std::env::temp_dir().join("torustcalc_modes.txt");
+    let p = path.to_str().unwrap();
+    let mut it = Interp::new();
+    it.eval_str(&format!(
+        "f = fopen(\"{p}\", \"w+\"); fputs(f, \"abc\\ndef\\n\"); rewind(f)"
+    ))
+    .unwrap();
+    // fgets reads on from the position and keeps the newline.
+    assert_eq!(
+        it.eval_render("strlen(fgets(f)); strlen(fgets(f)); isnull(fgets(f))")
+            .unwrap(),
+        "4\n4\n1"
+    );
+    // r+ writes over what is there; a+ always writes at the end.
+    it.eval_str(&format!(
+        "fclose(f); f = fopen(\"{p}\", \"r+b\"); fputs(f, \"XY\"); fclose(f)"
+    ))
+    .unwrap();
+    it.eval_str(&format!(
+        "f = fopen(\"{p}\", \"a+\"); fputs(f, \"end\"); fclose(f)"
+    ))
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "XYc\ndef\nend");
+    it.eval_str(&format!("f = fopen(\"{p}\", \"r\")")).unwrap();
+    assert!(it.eval_str("fputs(f, \"no\")").is_err());
+    std::fs::remove_file(&path).ok();
 }

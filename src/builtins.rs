@@ -1,7 +1,7 @@
 //! Builtin functions (~40 of them).
 
-use crate::eval::BuiltinFn;
 use crate::eval::Interp;
+use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::value::Value;
 use num_bigint::BigInt;
@@ -2142,10 +2142,60 @@ fn f_warn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Phase 6.1: File I/O
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 
 // Open a file
 // ---- File I/O extensions (upstream-parity batch B7) ----
+
+/// Open `path` as calc's `fopen` mode asks (`r`, `w` or `a`, each optionally
+/// with `+`; `b` is ignored), creating or truncating as the mode requires.
+fn open_with_mode(name: &str, path: &str, mode: &str) -> Result<FileMode, String> {
+    let bad = || format!("{name}: mode must be r, w or a, optionally with + and b");
+    let letters: String = mode.chars().filter(|&c| c != 'b').collect();
+    let (kind, plus) = match letters.strip_suffix('+') {
+        Some(kind) => (kind, true),
+        None => (letters.as_str(), false),
+    };
+    let mut options = OpenOptions::new();
+    match kind {
+        "r" => options.read(true).write(plus),
+        "w" => options.write(true).create(true).truncate(true),
+        "a" => options.append(true).create(true),
+        _ => return Err(bad()),
+    };
+    options
+        .open(path)
+        .map_err(|e| format!("{name}: cannot open {path}: {e}"))?;
+    Ok(FileMode {
+        write: plus || kind != "r",
+        append: kind == "a",
+    })
+}
+
+/// Write at the file's position, or at its end in append mode.
+fn write_file(name: &str, it: &mut Interp, fd: i64, bytes: &[u8]) -> Result<(), String> {
+    let idx = fd_index(name, it, fd)?;
+    if !it.file_modes[idx].write {
+        return Err(format!("{name}: file is not open for writing"));
+    }
+    let (path, pos) = it.open_files[idx].clone();
+    let target = if it.file_modes[idx].append {
+        SeekFrom::End(0)
+    } else {
+        SeekFrom::Start(pos)
+    };
+    let end = OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .and_then(|mut file| {
+            file.seek(target)?;
+            file.write_all(bytes)?;
+            file.stream_position()
+        })
+        .map_err(|e| format!("{name}: cannot write to {path}: {e}"))?;
+    it.open_files[idx].1 = end;
+    Ok(())
+}
 
 // Validate fd and return its open_files index.
 /// A file argument: a file value, or its descriptor number.
@@ -2269,28 +2319,7 @@ fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     } else {
         it.open_files[idx].0.clone()
     };
-    // validate openability with the requested mode
-    match mode.as_str() {
-        "r" => {
-            File::open(&name).map_err(|e| format!("freopen: cannot open {}: {}", name, e))?;
-        }
-        "w" => {
-            OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&name)
-                .map_err(|e| format!("freopen: cannot create {}: {}", name, e))?;
-        }
-        "a" => {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&name)
-                .map_err(|e| format!("freopen: cannot open {}: {}", name, e))?;
-        }
-        _ => return Err("freopen: mode must be 'r', 'w', or 'a'".to_string()),
-    }
+    it.file_modes[idx] = open_with_mode("freopen", &name, &mode)?;
     it.open_files[idx] = (name, 0);
     Ok(Value::Number(Num::from_integer(BigInt::from(fd))))
 }
@@ -2353,37 +2382,12 @@ fn f_cp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_fopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fopen", a, 2)?;
-    let filename = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("fopen: filename must be a string".to_string()),
-    };
-    let mode = match &a[1] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("fopen: mode must be a string".to_string()),
-    };
+    let filename = str_arg("fopen", a, 0)?.to_string();
+    let mode = open_with_mode("fopen", &filename, str_arg("fopen", a, 1)?)?;
 
-    // Validate the file can be opened
-    let _f = match mode.as_str() {
-        "r" => {
-            File::open(&filename).map_err(|e| format!("fopen: cannot open {}: {}", filename, e))?
-        }
-        "w" => OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&filename)
-            .map_err(|e| format!("fopen: cannot create {}: {}", filename, e))?,
-        "a" => OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&filename)
-            .map_err(|e| format!("fopen: cannot open {}: {}", filename, e))?,
-        _ => return Err("fopen: mode must be 'r', 'w', or 'a'".to_string()),
-    };
-
-    // Store file info
     let fd = it.next_fd;
     it.open_files.push((filename, 0)); // path, position
+    it.file_modes.push(mode);
     it.next_fd += 1;
 
     Ok(Value::File(fd))
@@ -2403,36 +2407,28 @@ fn f_fclose(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     // Keep the slot, so that other descriptors still name the same files.
     it.open_files[idx] = (String::new(), 0);
 
-    Ok(Value::Number(Num::zero()))
+    Ok(Value::Null)
 }
 
 // Read a line from a file
 fn f_fgets(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgets", a, 1)?;
     let fd = fd_arg("fgets", a)?;
-
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fgets: invalid file descriptor".to_string());
+    let idx = fd_index("fgets", it, fd)?;
+    let (path, pos) = it.open_files[idx].clone();
+    let line = File::open(&path)
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(pos))?;
+            let mut line = Vec::new();
+            std::io::BufReader::new(file).read_until(b'\n', &mut line)?;
+            Ok(line)
+        })
+        .map_err(|e| format!("fgets: cannot read {path}: {e}"))?;
+    if line.is_empty() {
+        return Ok(Value::Null);
     }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fgets: file not open".to_string());
-    }
-
-    let (path, _pos) = &it.open_files[idx];
-    let mut file = File::open(path).map_err(|e| format!("fgets: cannot read {}: {}", path, e))?;
-
-    // Simple approach: read entire file into memory (not ideal for large files)
-    let mut contents = String::new();
-    file.read_to_string(&mut contents)
-        .map_err(|e| format!("fgets: read error: {}", e))?;
-
-    // For now, return first line
-    match contents.lines().next() {
-        Some(line) => Ok(Value::Str(line.to_string())),
-        None => Ok(Value::Str(String::new())),
-    }
+    it.open_files[idx].1 = pos + line.len() as u64;
+    Ok(Value::Str(String::from_utf8_lossy(&line).into_owned()))
 }
 
 // Read a character from a file
@@ -2459,44 +2455,24 @@ fn f_fgetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     match file.read_exact(&mut buf) {
         Ok(_) => {
             it.open_files[idx].1 = pos + 1;
-            Ok(Value::Number(Num::from_integer(BigInt::from(
-                buf[0] as i64,
-            ))))
+            Ok(Value::Str(char::from(buf[0]).to_string()))
         }
-        Err(_) => Ok(Value::Number(Num::from_integer(BigInt::from(-1)))),
+        Err(_) => Ok(Value::Null),
     }
 }
 
 // Write string to a file
 fn f_fputs(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fputs", a, 2)?;
+    if a.len() < 2 {
+        return Err("fputs: expects a file and at least one string".to_string());
+    }
     let fd = fd_arg("fputs", a)?;
-    let text = match &a[1] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("fputs: text must be a string".to_string()),
-    };
-
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fputs: invalid file descriptor".to_string());
+    let mut text = String::new();
+    for i in 1..a.len() {
+        text.push_str(str_arg("fputs", a, i)?);
     }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fputs: file not open".to_string());
-    }
-
-    let path = it.open_files[idx].0.clone();
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("fputs: cannot write to {}: {}", path, e))?;
-
-    file.write_all(text.as_bytes())
-        .map_err(|e| format!("fputs: write error: {}", e))?;
-
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        text.len() as i64
-    ))))
+    write_file("fputs", it, fd, text.as_bytes())?;
+    Ok(Value::Null)
 }
 
 // Write character to a file
@@ -2504,26 +2480,8 @@ fn f_fputc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fputc", a, 2)?;
     let fd = fd_arg("fputc", a)?;
     let ch = int(a, 1)?.to_i64().ok_or("fputc: character out of range")?;
-
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fputc: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fputc: file not open".to_string());
-    }
-
-    let path = it.open_files[idx].0.clone();
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("fputc: cannot write to {}: {}", path, e))?;
-
     let byte = (ch & 0xFF) as u8;
-    file.write_all(&[byte])
-        .map_err(|e| format!("fputc: write error: {}", e))?;
-
+    write_file("fputc", it, fd, &[byte])?;
     Ok(Value::Number(Num::from_integer(BigInt::from(byte as i64))))
 }
 
@@ -2637,7 +2595,7 @@ fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
 
     // In our implementation, we don't maintain actual file buffers, so this is a no-op
-    Ok(Value::Number(Num::zero()))
+    Ok(Value::Null)
 }
 
 // Rewind file to beginning
@@ -2655,7 +2613,7 @@ fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
 
     it.open_files[idx].1 = 0; // Reset position to 0
-    Ok(Value::Number(Num::zero()))
+    Ok(Value::Null)
 }
 
 // Get file descriptor number (just returns the fd itself)
@@ -2702,40 +2660,22 @@ fn f_fread(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fwrite(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fwrite", a, 2)?;
     let fd = fd_arg("fwrite", a)?;
-    let data = match &a[1] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("fwrite: data must be a string".to_string()),
-    };
-
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fwrite: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fwrite: file not open".to_string());
-    }
-
-    let path = it.open_files[idx].0.clone();
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("fwrite: cannot write to {}: {}", path, e))?;
-
-    match file.write_all(data.as_bytes()) {
-        Ok(_) => Ok(Value::Number(Num::from_integer(BigInt::from(
-            data.len() as i64
-        )))),
-        Err(e) => Err(format!("fwrite: write error: {}", e)),
-    }
+    let data = str_arg("fwrite", a, 1)?.to_string();
+    write_file("fwrite", it, fd, data.as_bytes())?;
+    Ok(Value::Number(Num::from_integer(BigInt::from(
+        data.len() as i64
+    ))))
 }
 
 // Seek with whence parameter (0=SEEK_SET, 1=SEEK_CUR, 2=SEEK_END)
 fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fseek", a, 3)?;
+    argc_range("fseek", a, 2, 3)?;
     let fd = fd_arg("fseek", a)?;
     let offset = int(a, 1)?.to_i64().ok_or("fseek: offset out of range")?;
-    let whence = int(a, 2)?.to_i64().ok_or("fseek: whence out of range")?;
+    let whence = match a.len() {
+        3 => int(a, 2)?.to_i64().ok_or("fseek: whence out of range")?,
+        _ => 0,
+    };
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("fseek: invalid file descriptor".to_string());
@@ -2785,9 +2725,7 @@ fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     it.open_files[idx].1 = new_pos;
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        new_pos as i64,
-    ))))
+    Ok(Value::Null)
 }
 
 // Write formatted string to file (simplified - just writes the value as string)
@@ -2803,22 +2741,7 @@ fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     match fd {
         1 => print!("{output}"),
         2 => eprint!("{output}"),
-        _ => {
-            if fd < 3 || fd >= it.next_fd {
-                return Err("fprintf: invalid file descriptor".to_string());
-            }
-            let path = it
-                .open_files
-                .get((fd - 3) as usize)
-                .ok_or("fprintf: file not open")?
-                .0
-                .clone();
-            OpenOptions::new()
-                .append(true)
-                .open(&path)
-                .and_then(|mut file| file.write_all(output.as_bytes()))
-                .map_err(|e| format!("fprintf: cannot write to {path}: {e}"))?;
-        }
+        _ => write_file("fprintf", it, fd, output.as_bytes())?,
     }
 
     Ok(Value::Number(Num::from_integer(BigInt::from(
@@ -8095,36 +8018,52 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "near(x,y[,eps])",
             "-1/0/1 as |x-y| is less/equal/greater than eps",
         ),
-        ("aversin", "aversin(x)", "inverse versine: acos(1-x)"),
-        ("avercos", "avercos(x)", "inverse vercosine: acos(x-1)"),
-        ("acoversin", "acoversin(x)", "inverse coversine: asin(1-x)"),
+        ("aversin", "aversin(x [,eps])", "inverse versine: acos(1-x)"),
+        (
+            "avercos",
+            "avercos(x [,eps])",
+            "inverse vercosine: acos(x-1)",
+        ),
+        (
+            "acoversin",
+            "acoversin(x [,eps])",
+            "inverse coversine: asin(1-x)",
+        ),
         (
             "acovercos",
-            "acovercos(x)",
+            "acovercos(x [,eps])",
             "inverse covercosine: asin(x-1)",
         ),
-        ("ahaversin", "ahaversin(x)", "inverse haversine: acos(1-2x)"),
+        (
+            "ahaversin",
+            "ahaversin(x [,eps])",
+            "inverse haversine: acos(1-2x)",
+        ),
         (
             "ahavercos",
-            "ahavercos(x)",
+            "ahavercos(x [,eps])",
             "inverse havercosine: acos(2x-1)",
         ),
         (
             "ahacoversin",
-            "ahacoversin(x)",
+            "ahacoversin(x [,eps])",
             "inverse hacoversine: asin(1-2x)",
         ),
         (
             "ahacovercos",
-            "ahacovercos(x)",
+            "ahacovercos(x [,eps])",
             "inverse hacovercosine: asin(2x-1)",
         ),
-        ("aexsec", "aexsec(x)", "inverse exsecant: asec(x+1)"),
-        ("aexcsc", "aexcsc(x)", "inverse excosecant: acsc(x+1)"),
-        ("acrd", "acrd(x)", "inverse chord: 2*asin(x/2)"),
+        ("aexsec", "aexsec(x [,eps])", "inverse exsecant: asec(x+1)"),
+        (
+            "aexcsc",
+            "aexcsc(x [,eps])",
+            "inverse excosecant: acsc(x+1)",
+        ),
+        ("acrd", "acrd(x [,eps])", "inverse chord: 2*asin(x/2)"),
         (
             "hacovercos",
-            "hacovercos(x)",
+            "hacovercos(x [,eps])",
             "hacovercosine: (1 + sin(x)) / 2",
         ),
         ("strcat", "strcat(s1,s2,...)", "concatenate strings"),
@@ -8284,56 +8223,60 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("jacobi", "jacobi(a,n)", "Jacobi symbol (a|n)"),
         ("num", "num(x)", "numerator"),
         ("den", "den(x)", "denominator"),
-        ("pi", "pi()", "π constant (60 digits)"),
+        ("pi", "pi([eps])", "π constant (60 digits)"),
         ("e", "e()", "e constant (60 digits)"),
         (
             "base",
             "base([ibase[,obase]])",
             "get/set input and output base (2-36)",
         ),
-        ("exp", "exp(x)", "e^x"),
-        ("ln", "ln(x)", "natural logarithm"),
-        ("log", "log(x)", "base-10 logarithm"),
+        ("exp", "exp(x [,eps])", "e^x"),
+        ("ln", "ln(x [,eps])", "natural logarithm"),
+        ("log", "log(x [,eps])", "base-10 logarithm"),
         ("log2", "log2(x)", "base-2 logarithm"),
         ("logn", "logn(x,n)", "logarithm base n"),
         ("ilog10", "ilog10(x)", "integer log base 10"),
         ("ilog2", "ilog2(x)", "integer log base 2"),
         ("ilog", "ilog(x)", "integer log base e"),
         ("ilogn", "ilogn(x,n)", "integer log base n"),
-        ("sin", "sin(x)", "sine (radians)"),
-        ("cos", "cos(x)", "cosine (radians)"),
-        ("tan", "tan(x)", "tangent (radians)"),
-        ("cot", "cot(x)", "cotangent (radians)"),
-        ("sec", "sec(x)", "secant (radians)"),
-        ("csc", "csc(x)", "cosecant (radians)"),
-        ("asin", "asin(x)", "inverse sine"),
-        ("acos", "acos(x)", "inverse cosine"),
-        ("atan", "atan(x)", "inverse tangent"),
-        ("atan2", "atan2(y,x)", "two-argument inverse tangent"),
-        ("acot", "acot(x)", "inverse cotangent"),
-        ("asec", "asec(x)", "inverse secant"),
-        ("acsc", "acsc(x)", "inverse cosecant"),
-        ("sinh", "sinh(x)", "hyperbolic sine"),
-        ("cosh", "cosh(x)", "hyperbolic cosine"),
-        ("tanh", "tanh(x)", "hyperbolic tangent"),
-        ("coth", "coth(x)", "hyperbolic cotangent"),
-        ("sech", "sech(x)", "hyperbolic secant"),
-        ("csch", "csch(x)", "hyperbolic cosecant"),
-        ("asinh", "asinh(x)", "inverse hyperbolic sine"),
-        ("acosh", "acosh(x)", "inverse hyperbolic cosine"),
-        ("atanh", "atanh(x)", "inverse hyperbolic tangent"),
-        ("acoth", "acoth(x)", "inverse hyperbolic cotangent"),
-        ("asech", "asech(x)", "inverse hyperbolic secant"),
-        ("acsch", "acsch(x)", "inverse hyperbolic cosecant"),
-        ("cas", "cas(x)", "cosine + sine"),
-        ("cis", "cis(x)", "cos(x) + i*sin(x) (returns complex)"),
+        ("sin", "sin(x [,eps])", "sine (radians)"),
+        ("cos", "cos(x [,eps])", "cosine (radians)"),
+        ("tan", "tan(x [,eps])", "tangent (radians)"),
+        ("cot", "cot(x [,eps])", "cotangent (radians)"),
+        ("sec", "sec(x [,eps])", "secant (radians)"),
+        ("csc", "csc(x [,eps])", "cosecant (radians)"),
+        ("asin", "asin(x [,eps])", "inverse sine"),
+        ("acos", "acos(x [,eps])", "inverse cosine"),
+        ("atan", "atan(x [,eps])", "inverse tangent"),
+        ("atan2", "atan2(y,x [,eps])", "two-argument inverse tangent"),
+        ("acot", "acot(x [,eps])", "inverse cotangent"),
+        ("asec", "asec(x [,eps])", "inverse secant"),
+        ("acsc", "acsc(x [,eps])", "inverse cosecant"),
+        ("sinh", "sinh(x [,eps])", "hyperbolic sine"),
+        ("cosh", "cosh(x [,eps])", "hyperbolic cosine"),
+        ("tanh", "tanh(x [,eps])", "hyperbolic tangent"),
+        ("coth", "coth(x [,eps])", "hyperbolic cotangent"),
+        ("sech", "sech(x [,eps])", "hyperbolic secant"),
+        ("csch", "csch(x [,eps])", "hyperbolic cosecant"),
+        ("asinh", "asinh(x [,eps])", "inverse hyperbolic sine"),
+        ("acosh", "acosh(x [,eps])", "inverse hyperbolic cosine"),
+        ("atanh", "atanh(x [,eps])", "inverse hyperbolic tangent"),
+        ("acoth", "acoth(x [,eps])", "inverse hyperbolic cotangent"),
+        ("asech", "asech(x [,eps])", "inverse hyperbolic secant"),
+        ("acsch", "acsch(x [,eps])", "inverse hyperbolic cosecant"),
+        ("cas", "cas(x [,eps])", "cosine + sine"),
+        (
+            "cis",
+            "cis(x [,eps])",
+            "cos(x) + i*sin(x) (returns complex)",
+        ),
         ("conj", "conj(x)", "complex conjugate"),
         ("round", "round(x[,places])", "round to decimal places"),
-        ("hypot", "hypot(x,y)", "sqrt(x^2 + y^2)"),
+        ("hypot", "hypot(x,y [,eps])", "sqrt(x^2 + y^2)"),
         ("erf", "erf(x)", "error function"),
         ("erfc", "erfc(x)", "complementary error function"),
-        ("gd", "gd(x)", "Gudermannian function"),
-        ("agd", "agd(x)", "inverse Gudermannian function"),
+        ("gd", "gd(x [,eps])", "Gudermannian function"),
+        ("agd", "agd(x [,eps])", "inverse Gudermannian function"),
         ("j0", "j0(x)", "Bessel function J0"),
         ("j1", "j1(x)", "Bessel function J1"),
         ("y0", "y0(x)", "Bessel function Y0 (second kind)"),
@@ -8603,11 +8546,15 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("command", "command(str)", "execute shell command"),
         ("eval", "eval(str)", "evaluate string expression"),
         // Obscure trigonometric variants (Phase 6.5)
-        ("haversin", "haversin(x)", "haversine: (1 - cos(x)) / 2"),
-        ("versin", "versin(x)", "versine: 1 - cos(x)"),
-        ("coversin", "coversin(x)", "coversine: 1 - sin(x)"),
+        (
+            "haversin",
+            "haversin(x [,eps])",
+            "haversine: (1 - cos(x)) / 2",
+        ),
+        ("versin", "versin(x [,eps])", "versine: 1 - cos(x)"),
+        ("coversin", "coversin(x [,eps])", "coversine: 1 - sin(x)"),
         ("exsecant", "exsecant(x)", "exsecant: sec(x) - 1"),
-        ("chord", "chord(x)", "chord: 2 * sin(x/2)"),
+        ("chord", "chord(x [,eps])", "chord: 2 * sin(x/2)"),
         (
             "semiversin",
             "semiversin(x)",
@@ -8615,17 +8562,21 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ),
         (
             "hacoversin",
-            "hacoversin(x)",
+            "hacoversin(x [,eps])",
             "hacoversine: (1 - sin(x)) / 2",
         ),
         ("vers", "vers(x)", "versed sine: alias for versin"),
-        ("exsec", "exsec(x)", "exsecant: alias for exsecant"),
+        ("exsec", "exsec(x [,eps])", "exsecant: alias for exsecant"),
         ("vercosin", "vercosin(x)", "vercosine: 1 + cos(x)"),
-        ("vercos", "vercos(x)", "vercosine: alias for vercosin"),
+        (
+            "vercos",
+            "vercos(x [,eps])",
+            "vercosine: alias for vercosin",
+        ),
         ("covercosin", "covercosin(x)", "covercosine: 1 + sin(x)"),
         (
             "covercos",
-            "covercos(x)",
+            "covercos(x [,eps])",
             "covercosine: alias for covercosin",
         ),
         (
@@ -8639,11 +8590,15 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "hacovercosine: (1 + sin(x)) / 2",
         ),
         ("excosec", "excosec(x)", "excosecant: csc(x) - 1"),
-        ("excsc", "excsc(x)", "excosecant: alias for excosec"),
+        ("excsc", "excsc(x [,eps])", "excosecant: alias for excosec"),
         ("hav", "hav(x)", "haversine: alias for haversin"),
-        ("crd", "crd(x)", "chord: alias for chord"),
+        ("crd", "crd(x [,eps])", "chord: alias for chord"),
         ("cvs", "cvs(x)", "coversine: alias for coversin"),
-        ("havercos", "havercos(x)", "havercosine: (1 + cos(x)) / 2"),
+        (
+            "havercos",
+            "havercos(x [,eps])",
+            "havercosine: (1 + cos(x)) / 2",
+        ),
         // Cryptographic & hashing (Phase 6.6)
         ("sha1", "sha1(str)", "SHA-1 hash (returns hex string)"),
         ("md5", "md5(str)", "MD5 hash (returns hex string)"),

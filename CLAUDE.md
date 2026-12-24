@@ -770,6 +770,10 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ Transcendental builtins accept calc's trailing `eps` (limit `1e-90`, or `1e-2000` for `exp`, `ln`, `hypot`)
    - ✅ Fixed wrong digits in `atan(1)`, `asin(1)`, `atan2(1,1)`; `acsch` of negatives
 
+### 17.8 File modes — DONE
+   - ✅ `r+ w+ a+` and `b`; writes go to the position (end in append mode); `fgets` reads on
+   - ✅ `fgetc` returns a character; `rewind fclose fflush fseek fputs` return null, as calc
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**
