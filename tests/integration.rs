@@ -4339,3 +4339,11 @@ fn test_number_functions_match_calc() {
         assert_eq!(render(expr), expected, "{expr}");
     }
 }
+
+#[test]
+fn test_log2_of_huge_and_tiny_values() {
+    assert_eq!(
+        render("log2(2^500); log2(1/2^23209); log2(1)"),
+        "500\n-23209\n0"
+    );
+}

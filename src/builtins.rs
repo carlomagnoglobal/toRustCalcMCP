@@ -677,8 +677,32 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
         if re.is_zero() && im.is_zero() {
             return Err(format!("{name} of zero"));
         }
-        crate::complex::apply("ln", &re, &im, &fine)
-            .ok_or_else(|| format!("{name}: no logarithm"))?
+        let ln = |re: &Num, im: &Num| {
+            crate::complex::apply("ln", re, im, &fine)
+                .ok_or_else(|| format!("{name}: no logarithm"))?
+        };
+        if !im.is_zero() {
+            return ln(&re, &im);
+        }
+        // For a real x, split off a power of two, so that huge and tiny
+        // values are quick and powers of two are exact.
+        let size = re.abs();
+        let mut twos = size.numer().bits() as i64 - size.denom().bits() as i64;
+        let power = Num::from_integer(BigInt::from(1) << twos.unsigned_abs() as usize);
+        let mut rest = if twos < 0 { size * power } else { size / power };
+        if rest < Num::one() {
+            rest *= Num::from_integer(BigInt::from(2));
+            twos -= 1;
+        }
+        let mut real = number::ln(&rest, &fine)?;
+        real += number::ln(&Num::from_integer(BigInt::from(2)), &fine)?
+            * Num::from_integer(BigInt::from(twos));
+        let angle = if re.is_negative() {
+            number::pi_to(&fine)
+        } else {
+            Num::zero()
+        };
+        Ok((real, angle))
     };
     let (a, b) = ln(x)?;
     let (c, d) = ln(base)?;
