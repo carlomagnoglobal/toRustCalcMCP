@@ -4254,7 +4254,7 @@ fn test_inverse_functions_converge_at_their_limits() {
 
 #[test]
 fn test_eps_finer_than_supported_is_rejected() {
-    assert!(Interp::new().eval_str("atan(1, 1e-200)").is_err());
+    assert!(Interp::new().eval_str("atan(1, 1e-500)").is_err());
     assert!(Interp::new().eval_str("exp(1, 1e-200)").is_ok());
 }
 
@@ -4286,4 +4286,19 @@ fn test_file_update_and_append_modes() {
     it.eval_str(&format!("f = fopen(\"{p}\", \"r\")")).unwrap();
     assert!(it.eval_str("fputs(f, \"no\")").is_err());
     std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn test_complex_transcendentals_and_fine_pi() {
+    // Expected values are calc's output.
+    let src = "ln(-1); asin(2); acos(2); exp(1i*pi()); atanh(2,1e-12); sin(2+3i,1e-6)";
+    assert_eq!(
+        render(src),
+        "3.14159265358979323846i\n1.57079632679489661923-1.31695789692481670863i\n\
+         1.31695789692481670863i\n-1\n0.549306144334+1.570796326795i\n9.154499-4.168907i"
+    );
+    let pi = render("config(\"display\", 200); pi(1e-150)");
+    assert!(pi.ends_with("725359408128"), "{pi}");
+    // A huge angle is reduced at once, not turn by turn.
+    assert_eq!(render("sin(1e30, 1e-10)"), "-0.0901169019");
 }

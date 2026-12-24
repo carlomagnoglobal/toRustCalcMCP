@@ -774,6 +774,10 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `r+ w+ a+` and `b`; writes go to the position (end in append mode); `fgets` reads on
    - ✅ `fgetc` returns a character; `rewind fclose fflush fseek fputs` return null, as calc
 
+### 17.9 Complex transcendentals — DONE
+   - ✅ Complex arguments and complex results (`ln(-1)`, `asin(2)`) via `complex.rs`
+   - ✅ `pi(eps)` to any precision; large angles reduce at once; `arg` at full precision
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

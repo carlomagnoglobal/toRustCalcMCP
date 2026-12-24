@@ -248,20 +248,15 @@ fn f_im(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Argument (phase angle) of a complex number
-fn f_arg(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_arg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("arg", a, 1)?;
     let r = real_part(&a[0])?;
     let i = imag_part(&a[0])?;
     if r.is_zero() && i.is_zero() {
         return Ok(Value::Number(Num::zero()));
     }
-    // atan2(imag, real)
-    let angle_f64 = i
-        .to_f64()
-        .and_then(|im| r.to_f64().map(|re| im.atan2(re)))
-        .ok_or("overflow in arg")?;
-    let angle = Num::from_float(angle_f64).ok_or("non-finite result in arg")?;
-    Ok(Value::Number(angle))
+    let eps = it.epsilon();
+    Ok(Value::Number(number::atan2(&i, &r, &eps)?))
 }
 
 // Factorial
@@ -532,9 +527,11 @@ fn f_den(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // π constant
-fn f_pi(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_pi(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("pi", a, 0)?;
-    Ok(Value::Number(number::pi()))
+    let eps = it.epsilon();
+    let value = number::pi_to(&(&eps / Num::from_integer(BigInt::from(1000))));
+    Ok(Value::Number(number::round_to_epsilon(&value, &eps)))
 }
 
 // e constant
@@ -4469,11 +4466,11 @@ fn f_r2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("r2g", a, 1)?;
     let x = n(a, 0)?;
     let two_hundred = Num::from_integer(BigInt::from(200));
-    let result = x * &two_hundred / number::pi();
-    Ok(Value::Number(number::round_to_epsilon(
-        &result,
-        &it.epsilon(),
-    )))
+    // As in calc, divide by pi as rounded to eps, so r2g(pi()) is 200.
+    let eps = it.epsilon();
+    let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
+    let result = x * &two_hundred / pi;
+    Ok(Value::Number(number::round_to_epsilon(&result, &eps)))
 }
 
 // near(x, y [, eps]): -1 if |x-y| < eps, 0 if == eps, 1 if > eps
@@ -7236,28 +7233,55 @@ fn arity_before_eps(name: &str) -> Option<usize> {
     })
 }
 
+/// Call a builtin without `eps`, turning to complex arithmetic if the argument
+/// or the result is complex.
+fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    let z = match a {
+        [Value::Complex(re, im)] => Some((re.clone(), im.clone())),
+        [Value::Number(x)] if crate::complex::leaves_reals(name, x) => {
+            Some((x.clone(), Num::zero()))
+        }
+        _ => None,
+    };
+    let eps = it.epsilon();
+    match z.and_then(|(re, im)| crate::complex::apply(name, &re, &im, &eps)) {
+        Some(result) => {
+            let (re, im) = result?;
+            let re = number::round_to_epsilon(&re, &eps);
+            let im = number::round_to_epsilon(&im, &eps);
+            Ok(if im.is_zero() {
+                Value::Number(re)
+            } else {
+                Value::Complex(re, im)
+            })
+        }
+        None => f(it, a),
+    }
+}
+
 /// Call a builtin. With calc's trailing `eps` argument, the function runs at a
 /// finer precision and its result is rounded to a multiple of `eps`.
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
-    if arity_before_eps(name).map(|arity| arity + 1) != Some(a.len()) {
-        return f(it, a);
+    let arity = arity_before_eps(name);
+    if arity.map(|arity| arity + 1) != Some(a.len()) {
+        return call_plain(it, name, f, a);
     }
     let (eps, args) = a.split_last().ok_or("missing eps")?;
     let eps = match eps {
         Value::Number(e) if e.is_positive() => e.clone(),
         _ => return Err(format!("{name}: eps must be a positive number")),
     };
-    // pi is a 100-digit constant, which bounds what most of these can deliver.
+    // The series have only been checked this far.
     let finest = match name {
-        "exp" | "ln" | "hypot" => 2000,
-        _ => 90,
+        "exp" | "ln" | "hypot" | "pi" => 2000,
+        _ => 400,
     };
     if eps < Num::new(1.into(), BigInt::from(10).pow(finest)) {
         return Err(format!("{name}: eps below 1e-{finest} is not supported"));
     }
     let guard = Num::from_integer(BigInt::from(10).pow(10));
     let saved = std::mem::replace(&mut it.cfg.epsilon, &eps / guard);
-    let result = f(it, args);
+    let result = call_plain(it, name, f, args);
     it.cfg.epsilon = saved;
     // calc halves an already rounded result for these.
     let unit = match name {
