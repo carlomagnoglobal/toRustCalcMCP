@@ -4,7 +4,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,814 of 3,753** pass in release, 937 fail, 2 are skipped.
+- Upstream: **3,010 of 3,753** pass in release, 741 fail, 2 are skipped.
 - `calc-compat-12` is merged (PR #15): blocks, pointers, more error values and
   `calc`'s `rand()`. CI passed on the PR, macOS included.
 - `calc-compat-11` is merged (PR #14): association indexing, `mod` over lists,
@@ -26,11 +26,25 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Next, in order
 
-| # | Task | Notes |
-|---|------|-------|
-| 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
-| 6 | Finish `mat`/`obj` | octet values, so `isoctet` and `%s` of `B[i]` work |
-| 8 | A braced function without `return` | calc returns nothing; the port returns the last value |
+The 741 failures, grouped by sampling each section (counts are approximate):
+
+| Cases | Cause | Notes |
+|------:|-------|-------|
+| 65 | String operators: `+ - * & \| \\ # ~` on strings, indexing, `segment` | `test_newstring`, `test_natnumset` |
+| 35 | `mod` and friends on matrices; `avg` of a matrix | most of `test_matrix` |
+| 35 | `goto` labels and other increment forms | `test_newop`; causes not all checked |
+| 30 | Pointer corners: `` `A[0] `` arguments, `***q`, `&*a` | `test_ptr` |
+| 30 | Builtin details: `xor` of one argument, `isqrt` of fractions, `popcnt` of rationals, `cfappr`'s third argument, `jacobi` | `test_functions` |
+| 20 | `ptest` and friends on large numbers | `test_prime` |
+| 10 | `param(n)` as something to assign to | `g_param`, `h_param` |
+| 165 | Need `random()` or RAND's digits | see "Needs your decision" |
+| rest | Smaller sections and unsorted | includes about 20 timeouts |
+
+Some failures are the runner's: it evaluates a section line by line, so values
+assigned at the top level of an earlier section (`mat_X0`, about 35 cases) are
+missing.
+
+Also open: `calc` error values from more builtins.
 
 ## Needs your decision
 
@@ -49,6 +63,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 - `blk()` gives a block, not an id number; `peek`, `poke`, `blksize` and
   `memread` take a block, and `blkcpy` takes `calc`'s arguments.
 - `copy` and `swap` change the variables they are given.
+- A braced function returns nothing unless it says `return`.
+- `d2dm`, `d2dms`, `g2gm`, `g2gms`, `h2hm` and `h2hms` store into variables
+  when given them; `d2r`, `r2d`, `g2r` and `r2g` multiply by pi exactly.
+- `config()` knows `calc`'s other items; `mod`, `quo`, `quomod`, `round`,
+  `appr` and `cfsim` change how those round.
 - Printing rounds exact halves to even.
 
 For the release notes:

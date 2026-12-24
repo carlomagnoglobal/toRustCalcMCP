@@ -820,11 +820,16 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `src/block.rs`: `blk()` blocks, named blocks, `copy`/`blkcpy` to and from files, strings and matrices
    - ✅ `src/place.rs`: `&x`, `*p`, pointer arithmetic; in-place `swap`; `\\`, `#`, `read $var`; all 61 library files load
    - ✅ Error values for `errno(n)`, `newerror()`, `^`, `abs`, `inverse`, `avg`, reciprocal trig, pointer misuse
-   - ⬜ Octet values (`isoctet(B[0])`, `%s` of `B[i]`)
+   - ✅ Octets of a block answer `isoctet` and print as text (see §17.18)
 
 ### 17.17 calc's `rand()` — DONE, digits supplied by the user
    - ✅ `src/rand.rs`: matches calc for tables given to `srand`; `RCALC_RAND_DIGITS` names the user's copy of RAND's digits
    - ⬜ The digits-file path is untested against the real file. Never commit RAND's digits
+
+### 17.18 Angles, settings, octets, braced returns — DONE
+   - ✅ `d2dms` and relatives store into variables; `config()` has calc's items; braced functions need `return`
+   - ✅ The upstream runner gives each section the file's earlier functions and globals
+   - ⬜ Failures are grouped in `BACKLOG.md`
 
 ## 100% Coverage Achieved
 
