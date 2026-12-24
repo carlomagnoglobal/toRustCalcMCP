@@ -4985,37 +4985,56 @@ fn f_isoctet(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::boolean(false))
 }
 
-// Degrees to radians
+// Angle conversions. As in calc they are exact multiples by a constant, with
+// pi taken to `eps`, so that a round trip gives the value back.
+
+/// `x * numerator / denominator`, times `pi^power`.
+fn convert_angle(
+    it: &mut Interp,
+    name: &str,
+    a: &[Value],
+    numerator: i64,
+    denominator: i64,
+    power: i32,
+) -> Result<Value, String> {
+    argc_range(name, a, 1, 2)?;
+    let eps = match a.get(1) {
+        None => it.epsilon(),
+        Some(Value::Number(e)) if e.is_positive() => e.clone(),
+        Some(_) => return Err(format!("{name}: eps must be a positive number")),
+    };
+    if eps < Num::new(1.into(), BigInt::from(10).pow(2000)) {
+        return Err(format!("{name}: eps below 1e-2000 is not supported"));
+    }
+    let mut scale = Num::new(BigInt::from(numerator), BigInt::from(denominator));
+    if power != 0 {
+        let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
+        scale = if power > 0 { scale * pi } else { scale / pi };
+    }
+    match &a[0] {
+        Value::Complex(re, im) => Ok(Value::Complex(re * &scale, im * &scale)),
+        _ => Ok(Value::Number(n(a, 0)? * &scale)),
+    }
+}
+
 fn f_d2r(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("d2r", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::d2r(n(a, 0)?, &eps)?))
+    convert_angle(it, "d2r", a, 1, 180, 1)
 }
 
-// Radians to degrees
 fn f_r2d(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("r2d", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::r2d(n(a, 0)?, &eps)?))
+    convert_angle(it, "r2d", a, 180, 1, -1)
 }
 
-// Degrees to gradians
-fn f_d2g(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("d2g", a, 1)?;
-    Ok(Value::Number(number::d2g(n(a, 0)?)))
+fn f_d2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    convert_angle(it, "d2g", a, 10, 9, 0)
 }
 
-// Gradians to radians
 fn f_g2r(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("g2r", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::g2r(n(a, 0)?, &eps)?))
+    convert_angle(it, "g2r", a, 1, 200, 1)
 }
 
-// Gradians to degrees
-fn f_g2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("g2d", a, 1)?;
-    Ok(Value::Number(number::g2d(n(a, 0)?)))
+fn f_g2d(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    convert_angle(it, "g2d", a, 9, 10, 0)
 }
 
 // ---- Sexagesimal & angle conversions (upstream-parity batch B4) ----
@@ -5037,6 +5056,40 @@ fn split_units(x: &Num, modulus: i64, parts: usize) -> Vec<Value> {
     }
     out.push(Value::Number(rest)); // final unit keeps any fraction, exact
     out
+}
+
+/// The turn and the number of parts written by `d2dm` and its relatives.
+pub fn split_shape(name: &str) -> Option<(i64, usize)> {
+    Some(match name {
+        "d2dm" => (360, 2),
+        "d2dms" => (360, 3),
+        "g2gm" => (400, 2),
+        "g2gms" => (400, 3),
+        "h2hm" => (24, 2),
+        "h2hms" => (24, 3),
+        _ => return None,
+    })
+}
+
+/// `d2dm(x, d, m[, rnd])`: `mod(x, turn, rnd)`, and its whole units and 60ths.
+/// Each part but the last is cut towards zero.
+pub fn split_angle(name: &str, a: &[Value]) -> Result<(Num, Vec<Num>), String> {
+    let (turn, parts) = split_shape(name).ok_or("not an angle split")?;
+    argc_range(name, a, 1, 2)?;
+    let x = n(a, 0)?;
+    let turn = Num::from_integer(BigInt::from(turn));
+    let mode = mode_arg(name, a, 1, 0)?;
+    let reduced = x - number::appr(x, &turn, mode);
+    let sixty = Num::from_integer(BigInt::from(60));
+    let mut rest = reduced.clone();
+    let mut out = Vec::with_capacity(parts);
+    for _ in 1..parts {
+        let whole = rest.trunc();
+        rest = (rest - &whole) * &sixty;
+        out.push(whole);
+    }
+    out.push(rest);
+    Ok((reduced, out))
 }
 
 fn f_d2dm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -5069,65 +5122,47 @@ fn f_h2hms(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::List(split_units(n(a, 0)?, 24, 2)))
 }
 
-// x + m/60 (+ s/3600): recombine split units
-fn recombine(a: &[Value], name: &str) -> Result<Num, String> {
+// x + m/60 (+ s/3600): recombine split units, as `mod(total, turn, rnd)`.
+// Degrees, gradians and hours wrap to one full turn.
+fn recombine(a: &[Value], name: &str, units: usize, turn: i64) -> Result<Value, String> {
+    argc_range(name, a, units, units + 1)?;
     let sixty = Num::from_integer(BigInt::from(60));
     let mut total = n(a, 0)?.clone();
     total += &(n(a, 1)? / &sixty);
-    if a.len() == 3 {
+    if units == 3 {
         total += &(n(a, 2)? / &(&sixty * &sixty));
     }
-    // Degrees, gradians and hours wrap to one full turn.
-    let turn = match name {
-        "hm2h" | "hms2h" => 24,
-        "gm2g" | "gms2g" => 400,
-        _ => 360,
-    };
     let turn = Num::from_integer(BigInt::from(turn));
-    let turns = (&total / &turn).floor();
-    Ok(total - turns * turn)
+    let mode = mode_arg(name, a, units, 0)?;
+    Ok(Value::Number(&total - number::appr(&total, &turn, mode)))
 }
 
 fn f_dm2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("dm2d", a, 2)?;
-    Ok(Value::Number(recombine(a, "dm2d")?))
+    recombine(a, "dm2d", 2, 360)
 }
 
 fn f_dms2d(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("dms2d", a, 3)?;
-    Ok(Value::Number(recombine(a, "dms2d")?))
+    recombine(a, "dms2d", 3, 360)
 }
 
 fn f_gm2g(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("gm2g", a, 2)?;
-    Ok(Value::Number(recombine(a, "gm2g")?))
+    recombine(a, "gm2g", 2, 400)
 }
 
 fn f_gms2g(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("gms2g", a, 3)?;
-    Ok(Value::Number(recombine(a, "gms2g")?))
+    recombine(a, "gms2g", 3, 400)
 }
 
 fn f_hm2h(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("hm2h", a, 2)?;
-    Ok(Value::Number(recombine(a, "hm2h")?))
+    recombine(a, "hm2h", 2, 24)
 }
 
 fn f_hms2h(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("hms2h", a, 3)?;
-    Ok(Value::Number(recombine(a, "hms2h")?))
+    recombine(a, "hms2h", 3, 24)
 }
 
-// Radians to gradians: x * 200 / pi
 fn f_r2g(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("r2g", a, 1)?;
-    let x = n(a, 0)?;
-    let two_hundred = Num::from_integer(BigInt::from(200));
-    // As in calc, divide by pi as rounded to eps, so r2g(pi()) is 200.
-    let eps = it.epsilon();
-    let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
-    let result = x * &two_hundred / pi;
-    Ok(Value::Number(number::round_to_epsilon(&result, &eps)))
+    convert_angle(it, "r2g", a, 200, 1, -1)
 }
 
 // near(x, y [, eps]): -1 if |x-y| < eps, 0 if == eps, 1 if > eps

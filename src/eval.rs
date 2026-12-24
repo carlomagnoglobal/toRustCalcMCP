@@ -1134,6 +1134,14 @@ impl Interp {
             {
                 self.quomod_into(args)
             }
+            // `d2dms(x, d, m, s[, rnd])` and relatives store the parts.
+            Expr::Call(name, args)
+                if builtins::split_shape(name).is_some_and(|(_, parts)| {
+                    args.len() > parts && self.get_var(name).is_none()
+                }) =>
+            {
+                self.split_into(name, args)
+            }
             // `copy(src, dst, ...)` changes a `dst` that is a variable.
             Expr::Call(name, args)
                 if name == "copy" && matches!(args.len(), 2..=5) && writable(&args[1]) =>
@@ -1382,6 +1390,26 @@ impl Interp {
             }
         }
         self.binary_values(BinOp::Add, old, step)
+    }
+
+    fn split_into(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
+        let parts = builtins::split_shape(name).map_or(0, |(_, parts)| parts);
+        if args.len() > parts + 2 || !args[1..=parts].iter().all(writable) {
+            return Err(format!("{name}: expected variables for the parts"));
+        }
+        let mut argv = vec![self.eval(&args[0])?];
+        if let Some(rnd) = args.get(parts + 1) {
+            argv.push(self.eval(rnd)?);
+        }
+        let mut places = Vec::with_capacity(parts);
+        for a in &args[1..=parts] {
+            places.push(self.resolve(a)?);
+        }
+        let (reduced, values) = builtins::split_angle(name, &argv)?;
+        for (place, value) in places.iter().zip(values) {
+            self.store(place, Value::Number(value))?;
+        }
+        Ok(Value::Number(reduced))
     }
 
     /// `copy`, `blkcpy` and `poke` change the variable they write to.
