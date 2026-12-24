@@ -117,6 +117,8 @@ complex exponent gives the principal value to within epsilon.
   `leadzero`, `fullzero`, `fraction_space`, `outround`, and `all` to save and
   restore. Numbers cut short round halves to even. Unlike `calc`, the default is
   `0.5` rather than `.5`.
+- `copy(src, dst[, ssi[, num[, dsi]]])` changes a `dst` variable in place, for
+  lists, matrices and strings.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -165,7 +167,7 @@ rather than shipping fake stubs:
 - Out-parameter builtins return values instead: `d2dm`/`d2dms` (and the g/h
   family) return `[deg, min]` / `[deg, min, sec]` lists; `quomod` returns
   `[q, r]`; `search`/`rsearch` return an index or null.
-- In-place/lvalue builtins return new values: `modify`, `copy`, `swap`
+- In-place/lvalue builtins return new values: `modify`, `swap`
   (builtins receive values, not references).
 - `base()` and `base2()` select the output mode, as in `calc`; neither changes
   the input base. `sha1` hashes strings only.
@@ -192,7 +194,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,650
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,652
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

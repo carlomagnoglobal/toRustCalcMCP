@@ -4670,3 +4670,19 @@ fn test_print_settings_like_calc() {
     );
     assert_eq!(render("global c d = 20; c; d"), "20\n20");
 }
+
+#[test]
+fn test_copy_into_a_variable() {
+    assert_eq!(
+        render("b = list(0,0,0,0); copy(list(1,2,3), b, 1, 2, 1); b == list(0,2,3,0)"),
+        "1"
+    );
+    assert_eq!(
+        render("t = \"xxxxxx\"; copy(\"abc\", t, 1, 2, 3); t"),
+        "\"xxxbcx\""
+    );
+    assert_eq!(
+        render("b = list(0); iserror(copy(list(1,2), b)) == errsym(\"E_COPY_07\")"),
+        "1"
+    );
+}

@@ -6141,21 +6141,69 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
 // copy(src, dst): dst with the leading elements replaced by src's elements
 // (upstream copies via out-parameter; values are immutable here, so we return it)
 fn f_copy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("copy", a, 2)?;
-    match (&a[0], &a[1]) {
-        (Value::List(src), Value::List(dst)) => {
-            let mut out = dst.clone();
-            for (i, v) in src.iter().enumerate() {
-                if i < out.len() {
-                    out[i] = v.clone();
-                } else {
-                    out.push(v.clone());
-                }
-            }
-            Ok(Value::List(out))
+    argc_range("copy", a, 2, 5)?;
+    let mut target = a[1].clone();
+    copy_into(&a[0], &mut target, &a[2..])?;
+    Ok(target)
+}
+
+/// calc's `copy(src, dst[, ssi[, num[, dsi]]])`: `num` elements of `src` from
+/// `ssi` on replace those of `dst` from `dsi`. A failure names calc's error.
+pub(crate) fn copy_into(src: &Value, dst: &mut Value, rest: &[Value]) -> Result<(), String> {
+    let position = |at: usize, error: &str| -> Result<Option<usize>, String> {
+        match rest.get(at) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(n)) if n.is_integer() && !n.is_negative() => n
+                .numer()
+                .to_usize()
+                .map(Some)
+                .ok_or_else(|| error.to_string()),
+            _ => Err(error.to_string()),
         }
-        (src, _) => Ok(src.clone()),
+    };
+    let start = position(0, "E_COPY_04")?.unwrap_or(0);
+    let count = position(1, "E_COPY_01")?;
+    let at = position(2, "E_COPY_06")?.unwrap_or(0);
+    // How many elements to take from `from`, and whether `to` has room.
+    let span = |from: usize, to: usize| -> Result<usize, String> {
+        let left = from.checked_sub(start).ok_or("E_COPY_02")?;
+        let count = count.unwrap_or(left);
+        if count > left {
+            return Err("E_COPY_05".to_string());
+        }
+        if at > to || count > to - at {
+            return Err("E_COPY_07".to_string());
+        }
+        Ok(count)
+    };
+    if let (Value::Str(from), Value::Str(to)) = (src, &*dst) {
+        // A string keeps its length: what does not fit is dropped.
+        let from: Vec<char> = from.chars().collect();
+        let mut out: Vec<char> = to.chars().collect();
+        let left = from.len().checked_sub(start).ok_or("E_COPY_02")?;
+        let count = count.unwrap_or(left);
+        if count > left {
+            return Err("E_COPY_05".to_string());
+        }
+        for (slot, c) in out.iter_mut().skip(at).zip(&from[start..start + count]) {
+            *slot = *c;
+        }
+        *dst = Value::Str(out.into_iter().collect());
+        return Ok(());
     }
+    let from = match src {
+        Value::List(items) => items,
+        Value::Matrix(m) => &m.data,
+        _ => return Err("E_COPY_12".to_string()),
+    };
+    let to = match dst {
+        Value::List(items) => items,
+        Value::Matrix(m) => &mut m.data,
+        _ => return Err("E_COPY_12".to_string()),
+    };
+    let count = span(from.len(), to.len())?;
+    to[at..at + count].clone_from_slice(&from[start..start + count]);
+    Ok(())
 }
 
 // cmp(a, b): -1/0/1 for numbers and strings; lists compare lexicographically

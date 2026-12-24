@@ -4,11 +4,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,650 of 3,753** pass in release, 1,101 fail, 2 are skipped.
+- Upstream: **2,652 of 3,753** pass in release, 1,099 fail, 2 are skipped.
 - `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
   operators the library files needed. It was merged without a macOS test
   result (GitHub had no runner); check CI on `main`.
-- Branch `calc-compat-11` (local) adds association indexing, `mod` over lists and `config()`'s printing items.
+- Branch `calc-compat-11` (local) adds association indexing, `mod` over lists and `config()`'s printing items and in-place `copy()`.
 - 58 of the 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
@@ -28,7 +28,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 | 1 | The other 3 library files | pointers and `*x` (`sumtimes`, `alg_config`), the `\\` operator (`natnumset`) |
 | 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
 | 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
-| 6 | Finish `mat`/`obj` | `copy`/`swap` into matrices, `read $var` |
+| 6 | Finish `mat`/`obj` | `copy` to files and `blk()`, `swap` into matrices, `read $var` |
 | 7 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
 | 8 | A braced function without `return` | calc returns nothing; the port returns the last value |
 

@@ -992,6 +992,14 @@ impl Interp {
             {
                 self.quomod_into(args)
             }
+            // `copy(src, dst, ...)` changes a `dst` that is a variable.
+            Expr::Call(name, args)
+                if name == "copy"
+                    && matches!(args.len(), 2..=5)
+                    && (matches!(args[1], Expr::Var(_)) || is_place(&args[1])) =>
+            {
+                self.copy_into_place(args)
+            }
             // `matfill(m, x[, diagonal])` changes the matrix it is given.
             Expr::Call(name, args)
                 if name == "matfill"
@@ -1216,6 +1224,20 @@ impl Interp {
             }
         }
         self.binary_values(BinOp::Add, old, step)
+    }
+
+    fn copy_into_place(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let src = self.eval(&args[0])?;
+        let mut rest = Vec::new();
+        for a in &args[2..] {
+            rest.push(self.eval(a)?);
+        }
+        let (name, path) = self.resolve(&args[1])?;
+        let target = self.at(&name, &path, false)?;
+        match builtins::copy_into(&src, target, &rest) {
+            Ok(()) => Ok(Value::Null),
+            Err(message) => self.failure("COPY", &[src], message),
+        }
     }
 
     fn matfill_into(&mut self, args: &[Expr]) -> Result<Value, String> {
