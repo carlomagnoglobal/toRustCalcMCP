@@ -770,6 +770,26 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ Transcendental builtins accept calc's trailing `eps` (limit `1e-90`, or `1e-2000` for `exp`, `ln`, `hypot`)
    - ✅ Fixed wrong digits in `atan(1)`, `asin(1)`, `atan2(1,1)`; `acsch` of negatives
 
+### 17.8 File modes — DONE
+   - ✅ `r+ w+ a+` and `b`; writes go to the position (end in append mode); `fgets` reads on
+   - ✅ `fgetc` returns a character; `rewind fclose fflush fseek fputs` return null, as calc
+
+### 17.9 Complex transcendentals — DONE
+   - ✅ Complex arguments and complex results (`ln(-1)`, `asin(2)`) via `complex.rs`
+   - ✅ `pi(eps)` to any precision; large angles reduce at once; `arg` at full precision
+
+### 17.10 Number functions matching calc — DONE
+   - ✅ `mod quo round` use calc's rounding modes; `gcd lcm` of rationals; `max min sum` of any arguments
+   - ✅ `pmod(x,n,m) fcnt(x,f) lfactor(x,count)`; `comb perm fib norm inverse ilog root logn` as calc
+   - ⬜ `factor(n)` still returns all factors (calc returns the smallest)
+
+### 17.11 Output modes, silent assignments, hash states — DONE
+   - ✅ Assignments print nothing; each value is written in the mode in force when computed
+   - ✅ `base()`/`base2()` select calc's output modes (`hex oct bin sci eng` added)
+   - ✅ `sha1` uses calc's HASH states (strings only)
+   - ✅ `substr segment fputstr fgetstr fgetline` and list printing match calc
+   - ⬜ `mat obj read`: design in `docs/DESIGN_MAT_OBJ_READ.md`
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

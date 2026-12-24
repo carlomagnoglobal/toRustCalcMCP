@@ -44,7 +44,7 @@ echo '3*4' | rcalc -p        # pipe mode
 rcalc                        # interactive REPL (Ctrl-D to exit)
 ```
 
-Flags: `-p` pipe mode, `-q` quiet, `-m real|frac|int`, `-v` version, `-h` help.
+Flags: `-p` pipe mode, `-q` quiet, `-m real|frac|int|hex|oct|bin|sci|eng`, `-v` version, `-h` help.
 Several classic calc flags (`-c -C -d -e -i -O -s -u`) are accepted and ignored.
 
 ## Web REPL usage
@@ -95,7 +95,7 @@ operator precedence (`-7^2` is `-49`).
 
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
-- Variables and assignment: `x = 7; x^2`.
+- Variables and assignment: `x = 7; x^2` (an assignment prints nothing, as in calc).
 - User-defined functions: `define f(x) = x^2; f(5)` → `25`.
 - Control flow: `if`/`else`, `while`, `for` loops, blocks with `{}`.
 - `;`-separated statements; the value of each is printed (calc behaviour).
@@ -139,8 +139,8 @@ rather than shipping fake stubs:
   `[q, r]`; `search`/`rsearch` return an index or null.
 - In-place/lvalue builtins return new values: `modify`, `copy`, `swap`
   (builtins receive values, not references).
-- `base2()` reads as 0 (no secondary base); setting it errors — the renderer
-  has a single output base.
+- `base()` and `base2()` select the output mode, as in `calc`; neither changes
+  the input base. `sha1` hashes strings only.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
 ### Full language features
@@ -152,7 +152,7 @@ rather than shipping fake stubs:
 - ✅ Lists and indexing (0-based, negative indices supported)
 - ✅ Complex numbers with full arithmetic
 - ✅ String literals and a complete string-function suite
-- ✅ Base conversion (2-36, input and output)
+- ✅ Base conversion (2-36 through `config`), and calc's output modes
 - ✅ Arbitrary-precision arithmetic (exact rationals; exact 1/10^20 epsilon)
 - ✅ File loading (`-f filename`), file I/O builtins, REPL, pipe mode
 

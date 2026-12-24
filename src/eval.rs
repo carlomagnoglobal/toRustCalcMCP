@@ -8,6 +8,13 @@ use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
 use std::collections::HashMap;
 
+/// What an `fopen` mode allows.
+#[derive(Clone, Copy, Debug)]
+pub struct FileMode {
+    pub write: bool,
+    pub append: bool,
+}
+
 pub type BuiltinFn = fn(&mut Interp, &[Value]) -> Result<Value, String>;
 
 /// Pending non-local exit from a block or loop.
@@ -34,6 +41,7 @@ pub struct Interp {
     pub last_errno: i64,                      // Last error code
     pub error_messages: HashMap<i64, String>, // Error code to message mapping
     pub open_files: Vec<(String, u64)>,       // File path and current position for each fd
+    pub file_modes: Vec<FileMode>,            // How each of `open_files` was opened
     pub next_fd: i64,                         // Next available file descriptor
     pub memory_blocks: HashMap<i64, Vec<u8>>, // Allocated memory blocks (id -> data)
     pub next_block_id: i64,                   // Next block ID to allocate
@@ -57,6 +65,7 @@ impl Default for Interp {
             last_errno: 0,
             error_messages: HashMap::new(),
             open_files: Vec::new(),
+            file_modes: Vec::new(),
             next_fd: 3, // 0=stdin, 1=stdout, 2=stderr
             memory_blocks: HashMap::new(),
             next_block_id: 1, // Block IDs start at 1
@@ -71,11 +80,15 @@ impl Default for Interp {
     }
 }
 
-/// Whether a statement only assigns, so its value does not become `.`.
+/// Whether a statement only assigns. As in calc, such a statement prints
+/// nothing and its value does not become `.`.
 fn is_assignment(expr: &Expr) -> bool {
     match expr {
-        Expr::Assign(..) => true,
+        Expr::Assign(..) | Expr::Step(..) => true,
         Expr::Block(items) => items.last().is_some_and(is_assignment),
+        Expr::If(_, then, other) => {
+            is_assignment(then) && other.as_deref().is_none_or(is_assignment)
+        }
         _ => false,
     }
 }
@@ -124,8 +137,14 @@ impl Interp {
     }
 
     pub fn eval_all(&mut self, src: &str) -> Result<Vec<Value>, String> {
+        let mut out = Vec::new();
+        self.run(src, |_, value, _| out.push(value))?;
+        Ok(out)
+    }
+
+    /// Evaluate each statement, noting whether its value is to be shown.
+    fn run(&mut self, src: &str, mut each: impl FnMut(&Self, Value, bool)) -> Result<(), String> {
         let stmts = crate::parser::parse(src)?;
-        let mut out = Vec::with_capacity(stmts.len());
         let mut last = None;
         for s in stmts {
             let value = self.eval(&s);
@@ -134,23 +153,30 @@ impl Interp {
                 Some(Flow::Return(v)) => value.map(|_| v),
                 _ => value,
             }?;
-            if !matches!(value, Value::Null) && !is_assignment(&s) {
+            let shown = !is_assignment(&s);
+            if shown && !matches!(value, Value::Null) {
                 last = Some(value.clone());
             }
-            out.push(value);
+            each(self, value, shown);
         }
         // As in calc, `.` changes once the whole line has run.
         if let Some(value) = last {
             self.global_vars.insert(".".to_string(), value);
         }
-        Ok(out)
+        Ok(())
     }
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
         self.output.clear();
-        let vals = self.eval_all(src)?;
+        // Each value is written in the mode in force when it was computed.
+        let mut values = Vec::new();
+        self.run(src, |it, value, shown| {
+            if shown {
+                values.push(value.render(&it.cfg));
+            }
+        })?;
         let mut lines = std::mem::take(&mut self.output);
-        lines.extend(vals.iter().map(|v| v.render(&self.cfg)));
+        lines.extend(values);
         let lines: Vec<String> = lines.into_iter().filter(|s| !s.is_empty()).collect();
         Ok(lines.join("\n"))
     }
@@ -456,15 +482,8 @@ impl Interp {
                     .map(|a| self.eval(a))
                     .collect::<Result<_, _>>()?;
                 let mut output = Vec::new();
-                for v in &values {
-                    match v {
-                        Value::Str(s) => output.push(s.clone()),
-                        Value::Number(n) => {
-                            output.push(number::to_decimal_string(n, self.cfg.display))
-                        }
-                        Value::Null => {}
-                        _ => output.push(format!("{:?}", v)),
-                    }
+                for v in values.iter().filter(|v| !matches!(v, Value::Null)) {
+                    output.push(v.render(&self.cfg));
                 }
                 Ok(Value::Str(output.join(" ")))
             }

@@ -3,29 +3,49 @@
 use crate::number::{self, Num};
 use num_traits::{Signed, Zero};
 
+/// How numbers are written, calc's `config("mode")`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Real,
     Frac,
     Int,
+    Hex,
+    Oct,
+    Bin,
+    Sci,
+    Eng,
 }
+
+/// Each mode with its short name and calc's name.
+const MODES: [(Mode, &str, &str); 8] = [
+    (Mode::Real, "real", "real"),
+    (Mode::Frac, "frac", "fraction"),
+    (Mode::Int, "int", "integer"),
+    (Mode::Hex, "hex", "hexadecimal"),
+    (Mode::Oct, "oct", "octal"),
+    (Mode::Bin, "bin", "binary"),
+    (Mode::Sci, "sci", "scientific"),
+    (Mode::Eng, "eng", "engineering"),
+];
 
 impl Mode {
     pub fn parse(s: &str) -> Option<Mode> {
         match s {
-            "real" => Some(Mode::Real),
-            "frac" => Some(Mode::Frac),
-            "int" => Some(Mode::Int),
-            _ => None,
+            "float" | "default" => Some(Mode::Real),
+            "exp" => Some(Mode::Sci),
+            _ => MODES
+                .iter()
+                .find(|(_, short, long)| *short == s || *long == s)
+                .map(|m| m.0),
         }
     }
 
     pub fn as_str(&self) -> &'static str {
-        match self {
-            Mode::Real => "real",
-            Mode::Frac => "frac",
-            Mode::Int => "int",
-        }
+        MODES.iter().find(|m| m.0 == *self).map_or("real", |m| m.1)
+    }
+
+    pub fn calc_name(&self) -> &'static str {
+        MODES.iter().find(|m| m.0 == *self).map_or("real", |m| m.2)
     }
 }
 
@@ -34,6 +54,8 @@ pub struct Config {
     pub epsilon: Num,
     pub display: usize,
     pub mode: Mode,
+    /// calc's secondary display mode, shown in a comment.
+    pub mode2: Option<Mode>,
     pub ibase: u32, // input base (2-36, default 10)
     pub obase: u32, // output base (2-36, default 10)
 }
@@ -47,6 +69,7 @@ impl Default for Config {
             epsilon: number::parse_number("1e-20").expect("valid default epsilon"),
             display: 20,
             mode: Mode::Real,
+            mode2: None,
             ibase: 10,
             obase: 10,
         }

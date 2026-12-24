@@ -25,6 +25,34 @@ pub fn pi() -> Num {
     parse_number(PI).unwrap()
 }
 
+/// pi to within `epsilon`: the 100-digit constant if that is enough, and
+/// otherwise Machin's formula.
+pub fn pi_to(epsilon: &Num) -> Num {
+    let limit = Num::new(bi(1), bi(10).pow(95u32));
+    if epsilon >= &limit {
+        return pi();
+    }
+    let work = epsilon / Num::from_integer(bi(1000));
+    let arctan_inverse = |n: i64| {
+        let x = Num::new(bi(1), bi(n));
+        atan(&x, &work).unwrap_or_else(|_| Num::zero())
+    };
+    arctan_inverse(5) * Num::from_integer(bi(16)) - arctan_inverse(239) * Num::from_integer(bi(4))
+}
+
+/// Remove whole turns, leaving an angle in [-pi, pi].
+fn reduce_angle(x: &Num, epsilon: &Num) -> Num {
+    if x.abs() <= Num::from_integer(bi(3)) {
+        return x.clone();
+    }
+    // pi must be finer by the number of turns removed.
+    let turns_bits = (x.numer().bits() as i64 - x.denom().bits() as i64).max(0) as u32 + 4;
+    let work = epsilon / Num::from_integer(BigInt::from(1) << turns_bits);
+    let two_pi = pi_to(&work) * Num::from_integer(bi(2));
+    let turns = (x / &two_pi).round();
+    round_to_epsilon(&(x - turns * two_pi), &work)
+}
+
 /// e as a 60-digit string constant.
 pub fn e() -> Num {
     const E: &str = "2.7182818284590452353602874713526624977572470936999595749669676277240766303535475945713821785251664274";
@@ -212,41 +240,29 @@ pub fn root(x: &Num, n: i64, epsilon: &Num) -> Result<Num, String> {
         return Ok(Num::one() / root(x, -n, epsilon)?);
     }
 
-    // x^(1/n) via Newton's method: g_{k+1} = ((n-1)*g_k + x/g_k^(n-1)) / n
     if x.is_zero() {
         return Ok(Num::zero());
     }
     if x.is_negative() && n % 2 == 0 {
         return Err("root: even root of negative number".to_string());
     }
-
-    let is_negative = x.is_negative();
-    let abs_x = if is_negative { -x } else { x.clone() };
-
-    let n_bi = Num::from_integer(bi(n));
-    let mut g = match abs_x.to_f64().map(|v| v.powf(1.0 / n as f64)) {
-        Some(v) if v.is_finite() && v > 0.0 => Num::from_float(v).unwrap_or_else(|| &abs_x / &n_bi),
-        _ => &abs_x / &n_bi,
-    };
-
-    for _ in 0..200 {
-        let g_pow_n_minus_1 = {
-            let mut res = Num::one();
-            for _ in 0..(n - 1) {
-                res = &res * &g;
-            }
-            res
-        };
-        let next = (&(&Num::from_integer(bi(n - 1)) * &g) + &(&abs_x / &g_pow_n_minus_1)) / &n_bi;
-        let diff = (&next - &g).abs();
-        g = next;
-        if &diff < epsilon {
-            break;
-        }
+    if epsilon.is_zero() {
+        return Err("root: eps must not be zero".to_string());
     }
 
-    let result = round_to_epsilon(&g, epsilon);
-    Ok(if is_negative { -result } else { result })
+    // The nearest multiple m of eps has m = round(root(|x| / eps^n)), which
+    // integer roots give exactly: floor(root(v * 2^n)) is twice that.
+    let eps = epsilon.abs();
+    let degree = u32::try_from(n)
+        .ok()
+        .filter(|&n| u64::from(n) * (eps.denom().bits() + eps.numer().bits()) <= 2_000_000)
+        .ok_or("root: n is too large for this eps")?;
+    let power = Num::new(eps.numer().pow(degree), eps.denom().pow(degree));
+    let scaled = x.abs() / power * Num::from_integer(BigInt::from(1) << degree);
+    let twice = scaled.to_integer().nth_root(degree);
+    let m: BigInt = (twice + 1) >> 1;
+    let result = Num::from_integer(m) * eps;
+    Ok(if x.is_negative() { -result } else { result })
 }
 
 /// Cube root: cbrt(x) = x^(1/3)
@@ -469,6 +485,35 @@ pub fn ilog10(x: &Num) -> Result<Num, String> {
 }
 
 /// Integer logarithm base 2: largest integer n such that 2^n <= x
+/// The greatest n with base^n <= |x|.
+pub fn ilog_int(x: &Num, base: &BigInt) -> Result<Num, String> {
+    if x.is_zero() {
+        return Err("ilog: argument must not be zero".to_string());
+    }
+    if base < &BigInt::from(2) {
+        return Err("ilog: base must be at least 2".to_string());
+    }
+    let size = x.abs();
+    // Below 1, the logarithm is minus that of 1/x, rounded up.
+    let (target, down) = match size < Num::one() {
+        true => (Num::one() / &size, true),
+        false => (size, false),
+    };
+    let mut power = BigInt::from(1);
+    let mut count = 0i64;
+    while Num::from_integer(&power * base) <= target {
+        power *= base;
+        count += 1;
+    }
+    if down {
+        count = -count;
+        if Num::from_integer(power) != target {
+            count -= 1;
+        }
+    }
+    Ok(Num::from_integer(BigInt::from(count)))
+}
+
 pub fn ilog2(x: &Num) -> Result<Num, String> {
     if x <= &Num::zero() {
         return Err("ilog2: argument must be positive".to_string());
@@ -533,17 +578,7 @@ pub fn ilogn(x: &Num, n: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Sine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: sin(x) = sum((-1)^n * x^(2n+1) / (2n+1)!) for n=0..∞
 pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let pi_const = pi();
-    let two_pi = &pi_const * &Num::from_integer(bi(2));
-
-    // Reduce x to [-pi, pi]
-    let mut y = x.clone();
-    while y > pi_const {
-        y = &y - &two_pi;
-    }
-    while y < -&pi_const {
-        y = &y + &two_pi;
-    }
+    let y = reduce_angle(x, epsilon);
 
     // Taylor series: sin(y) = sum((-1)^n * y^(2n+1) / (2n+1)!)
     let mut result = y.clone();
@@ -566,17 +601,7 @@ pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Cosine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: cos(x) = sum((-1)^n * x^(2n) / (2n)!) for n=0..∞
 pub fn cos(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let pi_const = pi();
-    let two_pi = &pi_const * &Num::from_integer(bi(2));
-
-    // Reduce x to [-pi, pi]
-    let mut y = x.clone();
-    while y > pi_const {
-        y = &y - &two_pi;
-    }
-    while y < -&pi_const {
-        y = &y + &two_pi;
-    }
+    let y = reduce_angle(x, epsilon);
 
     // Taylor series: cos(y) = sum((-1)^n * y^(2n) / (2n)!)
     let mut result = Num::one();
@@ -640,7 +665,7 @@ pub fn asin(x: &Num, epsilon: &Num) -> Result<Num, String> {
         return Err("asin: domain error (|x| > 1)".to_string());
     }
     if x.abs() == Num::one() {
-        let pi_half = pi() / Num::from_integer(bi(2));
+        let pi_half = pi_to(epsilon) / Num::from_integer(bi(2));
         return Ok(round_to_epsilon(&(x * pi_half), epsilon));
     }
     let work = epsilon / Num::from_integer(bi(10_000_000_000));
@@ -655,7 +680,7 @@ pub fn acos(x: &Num, epsilon: &Num) -> Result<Num, String> {
     }
     let asin_val = asin(x, epsilon)?;
     Ok(round_to_epsilon(
-        &(&pi() / Num::from_integer(bi(2)) - asin_val),
+        &(&pi_to(epsilon) / Num::from_integer(bi(2)) - asin_val),
         epsilon,
     ))
 }
@@ -696,16 +721,16 @@ pub fn atan2(y: &Num, x: &Num, epsilon: &Num) -> Result<Num, String> {
         return Err("atan2: both arguments are zero".to_string());
     }
     if x.is_zero() {
-        let pi_half = &pi() / Num::from_integer(bi(2));
+        let pi_half = &pi_to(epsilon) / Num::from_integer(bi(2));
         return Ok(if y.is_positive() { pi_half } else { -pi_half });
     }
     let atan_val = atan(&(y / x), epsilon)?;
     let result = if x.is_positive() {
         atan_val
     } else if y.is_negative() {
-        atan_val - pi()
+        atan_val - pi_to(epsilon)
     } else {
-        atan_val + pi()
+        atan_val + pi_to(epsilon)
     };
     Ok(round_to_epsilon(&result, epsilon))
 }
@@ -713,13 +738,13 @@ pub fn atan2(y: &Num, x: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Inverse cotangent: acot(x) = atan(1/x) for x > 0, or pi + atan(1/x) for x < 0.
 pub fn acot(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
-        return Ok(&pi() / Num::from_integer(bi(2)));
+        return Ok(&pi_to(epsilon) / Num::from_integer(bi(2)));
     }
     let atan_val = atan(&(Num::one() / x), epsilon)?;
     let result = if x.is_positive() {
         atan_val
     } else {
-        atan_val + pi()
+        atan_val + pi_to(epsilon)
     };
     Ok(round_to_epsilon(&result, epsilon))
 }
@@ -1583,14 +1608,14 @@ pub fn randperm(n: i64, seed: &mut u64) -> Result<Vec<BigInt>, String> {
 
 /// Degrees to radians: d2r(x) = x * π / 180
 pub fn d2r(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let pi_val = pi();
+    let pi_val = round_to_epsilon(&pi_to(epsilon), epsilon);
     let scale = pi_val / Num::from_integer(bi(180));
     Ok(round_to_epsilon(&(x * &scale), epsilon))
 }
 
 /// Radians to degrees: r2d(x) = x * 180 / π
 pub fn r2d(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let pi_val = pi();
+    let pi_val = round_to_epsilon(&pi_to(epsilon), epsilon);
     let scale = Num::from_integer(bi(180)) / &pi_val;
     Ok(round_to_epsilon(&(x * &scale), epsilon))
 }
@@ -1602,7 +1627,7 @@ pub fn d2g(x: &Num) -> Num {
 
 /// Gradians to radians: g2r(x) = x * π / 200
 pub fn g2r(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let pi_val = pi();
+    let pi_val = round_to_epsilon(&pi_to(epsilon), epsilon);
     let scale = pi_val / Num::from_integer(bi(200));
     Ok(round_to_epsilon(&(x * &scale), epsilon))
 }

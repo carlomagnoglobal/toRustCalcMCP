@@ -64,7 +64,7 @@ fn test_int_mode() {
     let mut it = Interp::new();
     it.cfg.mode = torustcalcmcp::config::Mode::Int;
     let result = it.eval_render("7 / 2").unwrap();
-    assert_eq!(result, "3");
+    assert_eq!(result, "~4"); // rounded to even and marked, as calc
 }
 
 #[test]
@@ -369,51 +369,32 @@ fn test_complex_division() {
 }
 
 #[test]
-fn test_base_hex() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(16); 255").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "ff");
-}
-
-#[test]
-fn test_base_binary() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(2); 255").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "11111111");
-}
-
-#[test]
-fn test_base_octal() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(8); 64").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "100");
-}
-
-#[test]
-fn test_base_fractional() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(16); 1/2").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "0.8");
-}
-
-#[test]
-fn test_base_returns_obase() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(16)").unwrap();
-    // 16 in hex is 10
-    assert_eq!(result, "10");
-}
-
-#[test]
-fn test_base_two_args() {
-    let mut it = Interp::new();
-    let result = it.eval_render("base(10, 16); 255").unwrap();
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[lines.len() - 1], "ff");
+fn test_base_output_modes() {
+    // Expected values are calc's output. base() returns the previous mode.
+    for (src, expected) in [
+        ("c = base(16); 255; -5; 1/2; 10i", "0xff\n-5\n1/2\n0xai"),
+        ("c = base(2); 255; 1", "0b11111111\n1"),
+        ("c = base(8); 64; 7", "0100\n7"),
+        ("c = base(-10); 7/2; -1.5", "~4\n~-2"),
+        ("c = base(1/3); 1.5", "3/2"),
+        (
+            "c = base(1e20); 23209; 1/7",
+            "2.3209e4\n~1.42857142857142857143e-1",
+        ),
+        ("c = base(1000); .0001; 12345", "100e-6\n12.345e3"),
+        ("base(); c = base(16); base()", "10\n0x10"),
+        (
+            "c = base2(16); 255; str(23209)",
+            "255 /* 0xff */\n23209 /* 0x5aa9 */",
+        ),
+        // Earlier results keep the mode they were computed in.
+        ("255; c = base(16); 255", "255\n0xff"),
+        ("c = config(\"mode\", \"oct\"); config(\"mode\")", "octal"),
+    ] {
+        assert_eq!(render(src), expected, "{src}");
+    }
+    assert!(Interp::new().eval_str("base(7)").is_err());
+    assert!(Interp::new().eval_str("base(10, 16)").is_err());
 }
 
 #[test]
@@ -1372,7 +1353,7 @@ fn test_quo() {
     assert_eq!(result, "3"); // floor(17/5) = 3
 
     let result = it.eval_render("quo(-17, 5)").unwrap();
-    assert_eq!(result, "-4"); // floor(-17/5) = -4
+    assert_eq!(result, "-3"); // rounds toward zero by default, as calc
 }
 
 #[test]
@@ -1661,16 +1642,17 @@ fn test_fopen_read_nonexistent() {
 #[test]
 fn test_fputs_and_fclose() {
     let mut it = Interp::new();
-    // Create file and write string
-    let result = it
-        .eval_render("fd = fopen(\"/tmp/test_write.txt\", \"w\"); fputs(fd, \"Hello, World!\")")
+    // As in calc, fputs takes several strings; it and fclose return null.
+    it.eval_str("fd = fopen(\"/tmp/test_write.txt\", \"w\")")
         .unwrap();
-    // Last statement should return length (13)
-    assert_eq!(result.lines().last().unwrap(), "13");
-
-    // Close the file
-    let close_result = it.eval_render("fclose(3)").unwrap();
-    assert_eq!(close_result.trim(), "0");
+    assert_eq!(
+        it.eval_render("fputs(fd, \"Hello, \", \"World!\")")
+            .unwrap(),
+        ""
+    );
+    assert_eq!(it.eval_render("fclose(fd)").unwrap(), "");
+    let written = std::fs::read_to_string("/tmp/test_write.txt").unwrap();
+    assert_eq!(written, "Hello, World!");
 }
 
 #[test]
@@ -2026,18 +2008,20 @@ fn test_hav_alias() {
 fn test_sha1_empty() {
     let mut it = Interp::new();
     // SHA-1 of empty string
-    let result = it.eval_render("sha1(\"\")").unwrap();
+    let result = it.eval_render("c = base(16); sha1(sha1(\"\"))").unwrap();
     // SHA-1 of "" is da39a3ee5e6b4b0d3255bfef95601890afd80709
-    assert_eq!(result.trim(), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    assert_eq!(result.trim(), "0xda39a3ee5e6b4b0d3255bfef95601890afd80709");
 }
 
 #[test]
 fn test_sha1_hello() {
     let mut it = Interp::new();
     // SHA-1 of "hello"
-    let result = it.eval_render("sha1(\"hello\")").unwrap();
+    let result = it
+        .eval_render("c = base(16); sha1(sha1(\"hello\"))")
+        .unwrap();
     // SHA-1 of "hello" is aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d
-    assert_eq!(result.trim(), "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d");
+    assert_eq!(result.trim(), "0xaaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d");
 }
 
 #[test]
@@ -2218,11 +2202,11 @@ fn test_memory_lifecycle() {
 #[test]
 fn test_fflush() {
     let mut it = Interp::new();
-    // fflush should return 0 (success) for a valid fd
+    // As in calc, fflush returns null, which prints nothing
     it.eval_render("fopen(\"/tmp/test_fflush.txt\", \"w\")")
         .ok();
     let result = it.eval_render("fflush(3)").unwrap();
-    assert_eq!(result.trim(), "0");
+    assert_eq!(result.trim(), "");
 }
 
 #[test]
@@ -2236,9 +2220,7 @@ fn test_rewind() {
         .ok();
     it.eval_render("fgets(3)").ok(); // Read a line
 
-    // Rewind should return 0
-    let result = it.eval_render("rewind(3)").unwrap();
-    assert_eq!(result.trim(), "0");
+    assert_eq!(it.eval_render("rewind(3); ftell(3)").unwrap(), "0");
 }
 
 #[test]
@@ -2269,8 +2251,7 @@ fn test_fseek_operations() {
 
     it.eval_render("fopen(\"/tmp/test_fseek.txt\", \"r\")").ok();
     // Seek to position 5
-    let result = it.eval_render("fseek(3, 5, 0)").unwrap();
-    assert_eq!(result.trim(), "5");
+    assert_eq!(it.eval_render("fseek(3, 5); ftell(3)").unwrap(), "5");
 }
 
 #[test]
@@ -2446,14 +2427,14 @@ fn test_mkdir_already_exists() {
 fn test_substr_basic() {
     let mut it = Interp::new();
     let result = it.eval_render("substr(\"hello\", 1, 3)").unwrap();
-    assert_eq!(result.trim(), "ell");
+    assert_eq!(result.trim(), "hel"); // positions start at 1, as calc
 }
 
 #[test]
 fn test_substr_no_length() {
     let mut it = Interp::new();
     let result = it.eval_render("substr(\"hello\", 2)").unwrap();
-    assert_eq!(result.trim(), "llo");
+    assert_eq!(result.trim(), "ello");
 }
 
 #[test]
@@ -3443,7 +3424,7 @@ fn test_islist_isnull_ishash() {
     let mut it = Interp::new();
     assert_eq!(it.eval_render("islist(list(1,2))").unwrap(), "1");
     assert_eq!(it.eval_render("islist(5)").unwrap(), "0");
-    assert_eq!(it.eval_render("ishash(assoc(\"a\", 1))").unwrap(), "1");
+    assert_eq!(it.eval_render("ishash(assoc(\"a\", 1))").unwrap(), "0"); // as calc
     assert_eq!(it.eval_render("isassoc(assoc(\"a\", 1))").unwrap(), "1");
 }
 
@@ -3772,9 +3753,8 @@ fn test_fgetfield_fgetstr_fgetfile() {
         .unwrap();
     assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "hello");
     assert_eq!(it.eval_render("fgetfield(fd)").unwrap(), "world");
-    // position is just before the newline: remainder of the current line is empty
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "");
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "second line");
+    // without a NUL, fgetstr reads the rest of the file
+    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "\nsecond line\n");
     assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "");
     assert_eq!(it.eval_render("ftell(fd)").unwrap(), "24");
     assert_eq!(it.eval_render("ferror(fd)").unwrap(), "0");
@@ -3797,7 +3777,7 @@ fn test_files_and_freopen() {
     assert!(name.contains("torustcalc_b7_f1.txt"));
     it.eval_render(&format!("freopen(fd, \"r\", \"{}\")", p2.to_str().unwrap()))
         .unwrap();
-    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "two");
+    assert_eq!(it.eval_render("fgetstr(fd)").unwrap(), "two\n");
     std::fs::remove_file(&p1).ok();
     std::fs::remove_file(&p2).ok();
 }
@@ -3811,9 +3791,9 @@ fn test_ungetc_position() {
     let mut it = Interp::new();
     it.eval_render(&format!("fd = fopen(\"{}\", \"r\")", p))
         .unwrap();
-    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "97"); // 'a'
+    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "a");
     it.eval_render("ungetc(fd)").unwrap();
-    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "97"); // 'a' again
+    assert_eq!(it.eval_render("fgetc(fd)").unwrap(), "a");
     std::fs::remove_file(&path).ok();
 }
 
@@ -3918,7 +3898,10 @@ fn test_free_noops_and_runtime() {
 fn test_hash_known_vectors() {
     let mut it = torustcalcmcp::eval::Interp::new();
     for (expr, want) in [
-        ("sha1(\"abc\")", "a9993e364706816aba3e25717850c26c9cd0d89d"),
+        (
+            "sha1(sha1(\"abc\"))",
+            "968236873715988614170569073515315707566766479517",
+        ),
         ("md5(\"abc\")", "900150983cd24fb0d6963f7d28e17f72"),
         ("crc32(\"123456789\")", "1985902208"),
     ] {
@@ -3967,15 +3950,12 @@ fn test_braced_recursion_and_else_after_semicolon() {
 #[test]
 fn test_locals_and_globals() {
     let src = "x = 1; y = 1; define f() { local x = 5; y = 7; } f(); x; y";
-    assert_eq!(render(src), "1\n1\n7\n1\n7");
+    assert_eq!(render(src), "7\n1\n7");
 }
 
 #[test]
 fn test_increment_and_double_sign() {
-    assert_eq!(
-        render("x = 5; x++; x; ++x; x--; 2--3; 2++3"),
-        "5\n5\n6\n7\n7\n5\n5"
-    );
+    assert_eq!(render("x = 5; x++; x; ++x; x--; 2--3; 2++3"), "6\n5\n5");
 }
 
 #[test]
@@ -3996,7 +3976,7 @@ fn test_runaway_recursion_is_an_error() {
 #[test]
 fn test_isdefined_kinds() {
     let src = "x = 1; define f() = 1; isdefined(\"abs\"); isdefined(\"f\"); isdefined(\"x\")";
-    assert_eq!(render(src), "1\n1\n2\n0");
+    assert_eq!(render(src), "1\n2\n0");
 }
 
 #[test]
@@ -4035,7 +4015,7 @@ fn test_mod_and_integer_division() {
 #[test]
 fn test_comma_operator() {
     assert_eq!(render("for (s = 0, i = 0; i < 5; i++) s += i; s"), "10");
-    assert_eq!(render("a = 1, b = 2; (a, b)"), "2\n2");
+    assert_eq!(render("a = 1, b = 2; (a, b)"), "2");
 }
 
 #[test]
@@ -4091,7 +4071,7 @@ fn test_fclose_keeps_other_descriptors() {
 fn test_file_is_not_a_number() {
     let path = scratch("type");
     let src = format!("f = fopen(\"{path}\", \"w\"); isint(f); isnum(f); isfile(f); isfile(3)");
-    assert_eq!(render(&src), "file(3)\n0\n0\n1\n0");
+    assert_eq!(render(&src), "0\n0\n1\n0");
     let _ = std::fs::remove_file(path);
 }
 
@@ -4181,19 +4161,16 @@ fn test_assign_to_expression() {
         render("a=1; b=2; print ++(b = a), a, b").lines().last(),
         Some("2 1 2")
     );
-    assert_eq!(render("a=5; (a += 2) *= 3").lines().last(), Some("21"));
+    assert_eq!(render("a=5; (a += 2) *= 3; a"), "21");
     assert!(Interp::new().eval_str("a=1; a++ = 9").is_err());
 }
 
 #[test]
 fn test_bit_and_power_compound_assignment() {
-    let src = "a=12; a &= 10; a |= 1; a <<= 3; a >>= 2; a **= 2; a %= 7; a ^= 3; a //= 3";
-    assert_eq!(render(src).lines().last(), Some("2"));
+    let src = "a=12; a &= 10; a |= 1; a <<= 3; a >>= 2; a **= 2; a %= 7; a ^= 3; a //= 3; a";
+    assert_eq!(render(src), "2");
     // `+=` and friends group to the left, as in calc.
-    assert_eq!(
-        render("a=5; b=3; a <<= b <<= 1; b").lines().last(),
-        Some("3")
-    );
+    assert_eq!(render("a=5; b=3; a <<= b <<= 1; b"), "3");
 }
 
 #[test]
@@ -4256,6 +4233,138 @@ fn test_inverse_functions_converge_at_their_limits() {
 
 #[test]
 fn test_eps_finer_than_supported_is_rejected() {
-    assert!(Interp::new().eval_str("atan(1, 1e-200)").is_err());
+    assert!(Interp::new().eval_str("atan(1, 1e-500)").is_err());
     assert!(Interp::new().eval_str("exp(1, 1e-200)").is_ok());
+}
+
+#[test]
+fn test_file_update_and_append_modes() {
+    let path = std::env::temp_dir().join("torustcalc_modes.txt");
+    let p = path.to_str().unwrap();
+    let mut it = Interp::new();
+    it.eval_str(&format!(
+        "f = fopen(\"{p}\", \"w+\"); fputs(f, \"abc\\ndef\\n\"); rewind(f)"
+    ))
+    .unwrap();
+    // fgets reads on from the position and keeps the newline.
+    assert_eq!(
+        it.eval_render("strlen(fgets(f)); strlen(fgets(f)); isnull(fgets(f))")
+            .unwrap(),
+        "4\n4\n1"
+    );
+    // r+ writes over what is there; a+ always writes at the end.
+    it.eval_str(&format!(
+        "fclose(f); f = fopen(\"{p}\", \"r+b\"); fputs(f, \"XY\"); fclose(f)"
+    ))
+    .unwrap();
+    it.eval_str(&format!(
+        "f = fopen(\"{p}\", \"a+\"); fputs(f, \"end\"); fclose(f)"
+    ))
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "XYc\ndef\nend");
+    it.eval_str(&format!("f = fopen(\"{p}\", \"r\")")).unwrap();
+    assert!(it.eval_str("fputs(f, \"no\")").is_err());
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn test_complex_transcendentals_and_fine_pi() {
+    // Expected values are calc's output.
+    let src = "ln(-1); asin(2); acos(2); exp(1i*pi()); atanh(2,1e-12); sin(2+3i,1e-6)";
+    assert_eq!(
+        render(src),
+        "3.14159265358979323846i\n1.57079632679489661923-1.31695789692481670863i\n\
+         1.31695789692481670863i\n-1\n0.549306144334+1.570796326795i\n9.154499-4.168907i"
+    );
+    let pi = render("config(\"display\", 200); pi(1e-150)");
+    assert!(pi.ends_with("725359408128"), "{pi}");
+    // A huge angle is reduced at once, not turn by turn.
+    assert_eq!(render("sin(1e30, 1e-10)"), "-0.0901169019");
+}
+
+#[test]
+fn test_number_functions_match_calc() {
+    // Expected values are calc's output.
+    for (expr, expected) in [
+        ("mod(-17,5); mod(5,0); quo(7,0); quo(-17,5)", "3\n5\n0\n-3"),
+        ("round(2.5); round(-2.5); round(-7,-1)", "2\n-2\n-10"),
+        (
+            "gcd(1/2,1/3,5/6); lcm(4,-6,3); lcm(-17,5); lcm(17,-1)",
+            "~0.16666666666666666667\n-12\n85\n17",
+        ),
+        (
+            "highbit(-1); digit(-17,5); digits(-12.5); popcnt(-7,0)",
+            "0\n9\n2\n0",
+        ),
+        (
+            "fib(-7); catalan(-1); nextprime(-7); prevprime(2)",
+            "13\n0\n11\n0",
+        ),
+        ("comb(-3,2); perm(3,-2); norm(2+3i)", "6\n0.05\n13"),
+        ("ilog(1/8,2); ilog2(-7); ilog10(0.001)", "-3\n2\n-3"),
+        (
+            "max(list(1,5,2),7); min(3,list(-1,9)); sum(list(1,2),3)",
+            "7\n-1\n6",
+        ),
+        (
+            "pmod(2,10,1000); fcnt(48,2); lfactor(35,10); lfactor(5,10)",
+            "24\n4\n5\n1",
+        ),
+        (
+            "root(-8,3); logn(8,2); log2(-1,1e-10)",
+            "1+1.73205080756887729353i\n3\n4.5323601418i",
+        ),
+    ] {
+        assert_eq!(render(expr), expected, "{expr}");
+    }
+}
+
+#[test]
+fn test_log2_of_huge_and_tiny_values() {
+    assert_eq!(
+        render("log2(2^500); log2(1/2^23209); log2(1)"),
+        "500\n-23209\n0"
+    );
+}
+
+#[test]
+fn test_print_lists_and_nul_strings() {
+    assert_eq!(render("print list(1, list(2, \"a\")), 5"), "[1, [2, a]] 5");
+    assert_eq!(
+        render("segment(list(1,2,3,4,5), 3); segment(list(1,2,3), 2, 0)"),
+        "[4]\n[3, 2, 1]"
+    );
+    assert_eq!(render("strlen(char(0)); strlen(str(null()))"), "0\n0");
+}
+
+#[test]
+fn test_assignments_print_nothing() {
+    // As in calc.
+    assert_eq!(render("a = 5; b = (a = 3); a += 1; a++; ++a; (a = 7)"), "");
+    assert_eq!(
+        render("x = 2, x = 3; if (1) x = 4; print x = 2; x = 1; x"),
+        "2\n1"
+    );
+}
+
+#[test]
+fn test_sha1_states() {
+    // calc's results for the same expressions.
+    let src = "h = sha1(); h; h = sha1(h, \"x\", \"y\"); h == sha1(\"xy\"); h == sha1(\"x\"); \
+               ishash(h); ishash(assoc())";
+    assert_eq!(render(src), "sha1 hash state\n1\n0\n2\n0");
+    assert_eq!(render("sha1()"), "sha1 hash state");
+    assert!(Interp::new().eval_str("sha1(1)").is_err());
+}
+
+#[test]
+fn test_values_that_used_to_hang_are_errors() {
+    for src in [
+        "root(3, 2, 0)",
+        "root(-3, 3, 0)",
+        "tan(2e9i)",
+        "exp(2e9 + 1i)",
+    ] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
 }

@@ -36,7 +36,12 @@
               "enum": [
                 "real",
                 "frac",
-                "int"
+                "int",
+                "hex",
+                "oct",
+                "bin",
+                "sci",
+                "eng"
               ],
               "type": "string"
             }
@@ -102,7 +107,12 @@
               "enum": [
                 "real",
                 "frac",
-                "int"
+                "int",
+                "hex",
+                "oct",
+                "bin",
+                "sci",
+                "eng"
               ],
               "type": "string"
             },

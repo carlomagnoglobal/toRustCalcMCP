@@ -1,0 +1,235 @@
+//! Transcendental functions of complex arguments, and of real arguments whose
+//! result is complex. Parts are computed to within `eps`; callers round.
+
+use crate::number::{self, Num};
+use num_bigint::BigInt;
+use num_traits::{One, Signed, Zero};
+
+/// A complex number as (real, imaginary).
+type C = (Num, Num);
+
+fn int(n: i64) -> Num {
+    Num::from_integer(BigInt::from(n))
+}
+
+fn real(n: i64) -> C {
+    (int(n), Num::zero())
+}
+
+fn add(a: &C, b: &C) -> C {
+    (&a.0 + &b.0, &a.1 + &b.1)
+}
+
+fn sub(a: &C, b: &C) -> C {
+    (&a.0 - &b.0, &a.1 - &b.1)
+}
+
+/// The working precision, used to keep the fractions from growing.
+struct Ctx {
+    eps: Num,
+}
+
+/// The largest real part `exp` accepts.
+const MAX_EXPONENT: i64 = 10_000;
+
+impl Ctx {
+    fn round(&self, z: C) -> C {
+        (
+            number::round_to_epsilon(&z.0, &self.eps),
+            number::round_to_epsilon(&z.1, &self.eps),
+        )
+    }
+
+    fn mul(&self, a: &C, b: &C) -> C {
+        self.round((&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0))
+    }
+
+    fn div(&self, a: &C, b: &C) -> Result<C, String> {
+        let size = &b.0 * &b.0 + &b.1 * &b.1;
+        if size.is_zero() {
+            return Err("division by zero".to_string());
+        }
+        let re = (&a.0 * &b.0 + &a.1 * &b.1) / &size;
+        let im = (&a.1 * &b.0 - &a.0 * &b.1) / &size;
+        Ok(self.round((re, im)))
+    }
+
+    fn inv(&self, z: &C) -> Result<C, String> {
+        self.div(&real(1), z)
+    }
+
+    fn exp(&self, z: &C) -> Result<C, String> {
+        // e^x with a huge x would take practically for ever to sum.
+        if z.0.abs() > int(MAX_EXPONENT) {
+            return Err("argument too large".to_string());
+        }
+        let size = number::exp(&z.0, &self.eps)?;
+        let (cos, sin) = (number::cos(&z.1, &self.eps)?, number::sin(&z.1, &self.eps)?);
+        Ok(self.round((&size * cos, size * sin)))
+    }
+
+    fn ln(&self, z: &C) -> Result<C, String> {
+        let size = &z.0 * &z.0 + &z.1 * &z.1;
+        if size.is_zero() {
+            return Err("ln of zero".to_string());
+        }
+        let re = number::ln(&size, &self.eps)? / int(2);
+        let im = number::atan2(&z.1, &z.0, &self.eps)?;
+        Ok(self.round((re, im)))
+    }
+
+    /// The principal square root.
+    fn sqrt(&self, z: &C) -> Result<C, String> {
+        if z.1.is_zero() {
+            let root = number::sqrt(&z.0.abs(), &self.eps)?;
+            return Ok(if z.0.is_negative() {
+                (Num::zero(), root)
+            } else {
+                (root, Num::zero())
+            });
+        }
+        let size = number::sqrt(&(&z.0 * &z.0 + &z.1 * &z.1), &self.eps)?;
+        let re = number::sqrt(&((&size + &z.0) / int(2)), &self.eps)?;
+        let im = number::sqrt(&((&size - &z.0) / int(2)), &self.eps)?;
+        Ok((re, if z.1.is_negative() { -im } else { im }))
+    }
+
+    fn times_i(z: &C) -> C {
+        (-&z.1, z.0.clone())
+    }
+
+    fn cosh_sinh(&self, z: &C) -> Result<(C, C), String> {
+        let up = self.exp(z)?;
+        let down = self.exp(&(-&z.0, -&z.1))?;
+        let half = (Num::new(1.into(), 2.into()), Num::zero());
+        Ok((
+            self.mul(&add(&up, &down), &half),
+            self.mul(&sub(&up, &down), &half),
+        ))
+    }
+
+    fn cos_sin(&self, z: &C) -> Result<(C, C), String> {
+        // cos z = cosh iz, and sin z = -i sinh iz.
+        let (cos, sinh) = self.cosh_sinh(&Self::times_i(z))?;
+        Ok((cos, (sinh.1, -sinh.0)))
+    }
+
+    fn asin(&self, z: &C) -> Result<C, String> {
+        let root = self.sqrt(&sub(&real(1), &self.mul(z, z)))?;
+        let log = self.ln(&add(&Self::times_i(z), &root))?;
+        Ok((log.1, -log.0))
+    }
+
+    fn acos(&self, z: &C) -> Result<C, String> {
+        let root = self.sqrt(&sub(&real(1), &self.mul(z, z)))?;
+        let log = self.ln(&add(z, &Self::times_i(&root)))?;
+        Ok((log.1, -log.0))
+    }
+
+    fn atan(&self, z: &C) -> Result<C, String> {
+        let iz = Self::times_i(z);
+        let diff = sub(
+            &self.ln(&sub(&real(1), &iz))?,
+            &self.ln(&add(&real(1), &iz))?,
+        );
+        let turned = Self::times_i(&diff);
+        Ok((turned.0 / int(2), turned.1 / int(2)))
+    }
+
+    fn asinh(&self, z: &C) -> Result<C, String> {
+        let root = self.sqrt(&add(&self.mul(z, z), &real(1)))?;
+        self.ln(&add(z, &root))
+    }
+
+    // These two follow calc's choice of branch, one logarithm of one root
+    // or quotient.
+    fn acosh(&self, z: &C) -> Result<C, String> {
+        let root = self.sqrt(&sub(&self.mul(z, z), &real(1)))?;
+        self.ln(&add(z, &root))
+    }
+
+    fn atanh(&self, z: &C) -> Result<C, String> {
+        let ratio = self.div(&add(&real(1), z), &sub(&real(1), z))?;
+        let log = self.ln(&ratio)?;
+        Ok((log.0 / int(2), log.1 / int(2)))
+    }
+}
+
+/// Whether `name` of the real number `x` has a complex result.
+pub fn leaves_reals(name: &str, x: &Num) -> bool {
+    let one = Num::one();
+    match name {
+        "asin" | "acos" | "atanh" => x.abs() > one,
+        "ln" | "log" => x.is_negative(),
+        "acosh" => x < &one,
+        "acoth" | "asec" | "acsc" => x.abs() < one && !x.is_zero(),
+        "asech" => x.is_negative() || x > &one,
+        _ => false,
+    }
+}
+
+/// Evaluate `name` at `re + im i`, or `None` if it is not defined here.
+pub fn apply(name: &str, re: &Num, im: &Num, eps: &Num) -> Option<Result<C, String>> {
+    let guard = Num::from_integer(BigInt::from(10).pow(10));
+    let ctx = Ctx { eps: eps / guard };
+    let z = (re.clone(), im.clone());
+    let z = &z;
+    let one = real(1);
+    let half = (Num::new(1.into(), 2.into()), Num::zero());
+    Some((|| {
+        let cos = || Ok::<_, String>(ctx.cos_sin(z)?.0);
+        let sin = || Ok::<_, String>(ctx.cos_sin(z)?.1);
+        Ok(match name {
+            "exp" => ctx.exp(z)?,
+            "ln" => ctx.ln(z)?,
+            "log" => ctx.div(&ctx.ln(z)?, &ctx.ln(&real(10))?)?,
+            "sin" => sin()?,
+            "cos" => cos()?,
+            "tan" => ctx.div(&sin()?, &cos()?)?,
+            "cot" => ctx.div(&cos()?, &sin()?)?,
+            "sec" => ctx.inv(&cos()?)?,
+            "csc" => ctx.inv(&sin()?)?,
+            "sinh" => ctx.cosh_sinh(z)?.1,
+            "cosh" => ctx.cosh_sinh(z)?.0,
+            "tanh" | "coth" => {
+                let (cosh, sinh) = ctx.cosh_sinh(z)?;
+                match name {
+                    "tanh" => ctx.div(&sinh, &cosh)?,
+                    _ => ctx.div(&cosh, &sinh)?,
+                }
+            }
+            "sech" => ctx.inv(&ctx.cosh_sinh(z)?.0)?,
+            "csch" => ctx.inv(&ctx.cosh_sinh(z)?.1)?,
+            "asin" => ctx.asin(z)?,
+            "acos" => ctx.acos(z)?,
+            "atan" => ctx.atan(z)?,
+            "acot" => ctx.atan(&ctx.inv(z)?)?,
+            "asec" => ctx.acos(&ctx.inv(z)?)?,
+            "acsc" => ctx.asin(&ctx.inv(z)?)?,
+            "asinh" => ctx.asinh(z)?,
+            "acosh" => ctx.acosh(z)?,
+            "atanh" => ctx.atanh(z)?,
+            "acoth" => ctx.atanh(&ctx.inv(z)?)?,
+            "asech" => ctx.acosh(&ctx.inv(z)?)?,
+            "acsch" => ctx.asinh(&ctx.inv(z)?)?,
+            "cis" => ctx.exp(&Ctx::times_i(z))?,
+            "cas" => add(&cos()?, &sin()?),
+            "versin" => sub(&one, &cos()?),
+            "coversin" => sub(&one, &sin()?),
+            "vercos" => add(&one, &cos()?),
+            "covercos" => add(&one, &sin()?),
+            "haversin" => ctx.mul(&sub(&one, &cos()?), &half),
+            "hacoversin" => ctx.mul(&sub(&one, &sin()?), &half),
+            "havercos" => ctx.mul(&add(&one, &cos()?), &half),
+            "hacovercos" => ctx.mul(&add(&one, &sin()?), &half),
+            "exsec" => sub(&ctx.inv(&cos()?)?, &one),
+            "excsc" => sub(&ctx.inv(&sin()?)?, &one),
+            "chord" | "crd" => {
+                let halved = ctx.mul(z, &half);
+                ctx.mul(&real(2), &ctx.cos_sin(&halved)?.1)
+            }
+            _ => return Err(String::new()),
+        })
+    })())
+    .filter(|result| !matches!(result, Err(e) if e.is_empty()))
+}

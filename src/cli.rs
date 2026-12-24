@@ -76,7 +76,7 @@ fn print_help() {
     println!("  -p              pipe mode (read from stdin)");
     println!("  -q              quiet (no output)");
     println!("  -f file         read and execute from file");
-    println!("  -m real|frac|int  output mode (default: real)");
+    println!("  -m MODE         real (default), frac, int, hex, oct, bin, sci or eng");
     println!("  -v              version");
     println!("  -h              help");
 }
@@ -89,15 +89,10 @@ pub fn run(cfg: CliConfig, exprs: Vec<String>) -> Result<(), String> {
     if let Some(filename) = &cfg.file {
         let contents = std::fs::read_to_string(filename)
             .map_err(|e| format!("cannot read file '{}': {}", filename, e))?;
-        match interp.eval_all(&contents) {
-            Ok(vals) => {
-                if !cfg.quiet {
-                    for v in vals {
-                        let rendered = v.render(&interp.cfg);
-                        if !rendered.is_empty() {
-                            println!("{}", rendered);
-                        }
-                    }
+        match interp.eval_render(&contents) {
+            Ok(out) => {
+                if !cfg.quiet && !out.is_empty() {
+                    println!("{}", out);
                 }
             }
             Err(e) => {
