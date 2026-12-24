@@ -5,8 +5,10 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 ## Where things stand
 
 - Upstream: **2,814 of 3,753** pass in release, 937 fail, 2 are skipped.
-- `calc-compat-11` is merged (PR #14). Branch `calc-compat-12` (local) adds
-  blocks, pointers, more error values and `calc`'s `rand()`.
+- `calc-compat-12` is merged (PR #15): blocks, pointers, more error values and
+  `calc`'s `rand()`. CI passed on the PR, macOS included.
+- `calc-compat-11` is merged (PR #14): association indexing, `mod` over lists,
+  `config()`'s printing items and in-place `copy()`.
 - `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
   operators the library files needed. CI on `main` passed for it, macOS
   included.
