@@ -18,9 +18,11 @@ pub enum Value {
     Error(i64),
     Function(Vec<String>, Rc<Expr>), // params, body (as Expr)
     List(Vec<Value>),                // homogeneous list
-    Hash(Assoc),                     // associative array
-    File(i64),                       // descriptor of an open or closed file
-    Sha1(Box<sha1::Sha1>),           // calc's HASH state
+    Hash(Assoc),
+    /// What `config("all")` saves.
+    Settings(Assoc),
+    File(i64),             // descriptor of an open or closed file
+    Sha1(Box<sha1::Sha1>), // calc's HASH state
     Matrix(Box<Matrix>),
     Object(Box<Object>),
 }
@@ -81,6 +83,7 @@ impl PartialEq for Value {
             (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
+            (Value::Settings(a), Value::Settings(b)) => a == b,
             (Value::Matrix(a), Value::Matrix(b)) => a == b,
             (Value::Object(a), Value::Object(b)) => a == b,
             // Functions are not compared for equality
@@ -146,33 +149,39 @@ impl Value {
             Value::Error(code) => crate::errors::text(*code),
             Value::List(items) => matrix::list_text(items, cfg),
             Value::Hash(map) => matrix::assoc_text(map, cfg),
+            Value::Settings(_) => "config state".to_string(),
         }
     }
 }
 
 /// One real number in the given display mode.
 fn number_text(n: &Num, cfg: &Config, mode: Mode) -> String {
-    let decimal = |x: &Num| number::to_decimal_string(x, cfg.display);
+    let decimal = |x: &Num| decimal_text(x, cfg);
     match mode {
         Mode::Real if cfg.obase != 10 => number::to_string_in_base(n, cfg.obase, cfg.display),
         Mode::Real => decimal(n),
         Mode::Frac if n.is_integer() => number::to_base(n.numer(), cfg.obase),
         Mode::Frac => format!(
-            "{}/{}",
+            "{}{}{}",
             number::to_base(n.numer(), cfg.obase),
+            if cfg.fraction_space { " / " } else { "/" },
             number::to_base(n.denom(), cfg.obase)
         ),
         Mode::Int => {
             // Rounded to even, with `~` when something was dropped.
             let whole = number::appr(n, &Num::one(), 24);
-            let mark = if n.is_integer() { "" } else { "~" };
+            let mark = match (cfg.tilde && !n.is_integer(), cfg.tilde_space) {
+                (false, _) => "",
+                (true, false) => "~",
+                (true, true) => "~ ",
+            };
             format!("{mark}{}", number::to_base(whole.numer(), cfg.obase))
         }
         Mode::Hex => radix_fraction(n, 16, "0x", 10),
         Mode::Oct => radix_fraction(n, 8, "0", 8),
         Mode::Bin => radix_fraction(n, 2, "0b", 2),
-        Mode::Sci => scientific(n, cfg.display, 1),
-        Mode::Eng => scientific(n, cfg.display, 3),
+        Mode::Sci => scientific(n, cfg, 1),
+        Mode::Eng => scientific(n, cfg, 3),
     }
 }
 
@@ -195,8 +204,46 @@ fn radix_fraction(n: &Num, base: u32, prefix: &str, plain_below: u32) -> String 
     }
 }
 
+/// `x` in decimal, as the `tilde`, `leadzero`, `fullzero` and `outround`
+/// settings ask.
+pub fn decimal_text(x: &Num, cfg: &Config) -> String {
+    let mut shown = x.clone();
+    let mut inexact = false;
+    if !x.is_integer() {
+        let ten = BigInt::from(10);
+        let step = Num::new(1.into(), ten.pow(cfg.display.min(10_000) as u32));
+        shown = number::appr(x, &step, (cfg.outround % 32) as u8);
+        inexact = shown != *x;
+    }
+    let text = number::to_decimal_string(&shown, cfg.display);
+    inexact |= text.starts_with('~');
+    let mut digits = text.trim_start_matches('~').to_string();
+    if cfg.fullzero && cfg.display > 0 {
+        let have = match digits.split_once('.') {
+            Some((_, fraction)) => fraction.len(),
+            None => {
+                digits.push('.');
+                0
+            }
+        };
+        digits.push_str(&"0".repeat(cfg.display.saturating_sub(have)));
+    }
+    if !cfg.leadzero {
+        let sign = usize::from(digits.starts_with('-'));
+        if digits[sign..].starts_with("0.") {
+            digits.remove(sign);
+        }
+    }
+    let mark = match (inexact && cfg.tilde, cfg.tilde_space) {
+        (false, _) => "",
+        (true, false) => "~",
+        (true, true) => "~ ",
+    };
+    format!("{mark}{digits}")
+}
+
 /// A mantissa and a power of ten that is a multiple of `step`.
-fn scientific(n: &Num, digits: usize, step: i64) -> String {
+pub fn scientific(n: &Num, cfg: &Config, step: i64) -> String {
     if n.is_zero() {
         return "0".to_string();
     }
@@ -217,14 +264,14 @@ fn scientific(n: &Num, digits: usize, step: i64) -> String {
     }
     exponent -= exponent.rem_euclid(step);
     let mut mantissa = n / power(exponent);
-    let mut text = number::to_decimal_string(&mantissa, digits);
+    let mut text = decimal_text(&mantissa, cfg);
     // Rounding may carry the mantissa up to the next power.
     let limit = ten.pow(step as i32);
-    let shown = number::parse_number(text.trim_start_matches('~').trim_start_matches('-'));
+    let shown = number::parse_number(text.trim_start_matches(['~', ' ', '-']));
     if shown.is_some_and(|v| v >= limit) {
         mantissa /= &limit;
         exponent += step;
-        text = number::to_decimal_string(&mantissa, digits);
+        text = decimal_text(&mantissa, cfg);
     }
     match exponent {
         0 => text,

@@ -4652,3 +4652,21 @@ fn test_association_elements_and_list_mapping() {
         "1\n1"
     );
 }
+
+#[test]
+fn test_print_settings_like_calc() {
+    let setup = "x = config(\"display\", 2); x = config(\"leadzero\", 0); \
+                 x = config(\"tilde_space\", 1); old = config(\"all\");";
+    // Halves round to the even digit; `%g` counts significant digits.
+    assert_eq!(
+        render(&format!("{setup} 1.385; strprintf(\"%g|%r\", 385, 27/29)")),
+        "~ 1.38\n\"~ 3.8e2|27/29\""
+    );
+    assert_eq!(
+        render(&format!(
+            "{setup} x = config(\"tilde\", 0); x = config(\"all\", old); 2/3; isassoc(old)"
+        )),
+        "~ .67\n0"
+    );
+    assert_eq!(render("global c d = 20; c; d"), "20\n20");
+}

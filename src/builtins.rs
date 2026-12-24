@@ -1383,10 +1383,40 @@ fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // ---- Config/session, REDC & misc (upstream-parity batch B8) ----
 
 // config(name [, value]): read or set a named config item; returns the old value
+/// The settings `config("all")` saves and restores.
+const CONFIG_ITEMS: [&str; 12] = [
+    "mode",
+    "mode2",
+    "display",
+    "epsilon",
+    "ibase",
+    "obase",
+    "tilde",
+    "tilde_space",
+    "leadzero",
+    "fullzero",
+    "outround",
+    "fraction_space",
+];
+
 fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
     let name = str_arg("config", a, 0)?.to_string();
+    if name == "all" {
+        return config_all(it, a);
+    }
+    let flag = |on: bool| Value::boolean(on);
     let old = match name.as_str() {
+        "tilde" => flag(it.cfg.tilde),
+        "tilde_space" => flag(it.cfg.tilde_space),
+        "leadzero" => flag(it.cfg.leadzero),
+        "fullzero" => flag(it.cfg.fullzero),
+        "fraction_space" => flag(it.cfg.fraction_space),
+        // calc's default is 24, to the nearest even.
+        "outround" | "appr" => {
+            let preset = if name == "appr" { 24 } else { it.cfg.outround };
+            Value::Number(Num::from_integer(BigInt::from(preset)))
+        }
         "mode" => Value::Str(it.cfg.mode.calc_name().to_string()),
         "mode2" => Value::Str(it.cfg.mode2.map_or("off", |m| m.calc_name()).to_string()),
         "display" => Value::Number(Num::from_integer(BigInt::from(it.cfg.display as i64))),
@@ -1449,10 +1479,50 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 }
                 it.cfg.obase = b;
             }
+            "tilde" | "tilde_space" | "leadzero" | "fullzero" | "fraction_space" => {
+                let on = match &a[1] {
+                    Value::Str(s) => matches!(s.as_str(), "on" | "yes" | "true" | "1"),
+                    _ => !n(a, 1)?.is_zero(),
+                };
+                let setting = match name.as_str() {
+                    "tilde" => &mut it.cfg.tilde,
+                    "tilde_space" => &mut it.cfg.tilde_space,
+                    "leadzero" => &mut it.cfg.leadzero,
+                    "fraction_space" => &mut it.cfg.fraction_space,
+                    _ => &mut it.cfg.fullzero,
+                };
+                *setting = on;
+            }
+            "outround" => {
+                let mode = int(a, 1)?.to_u32().ok_or("config: outround out of range")?;
+                it.cfg.outround = mode;
+            }
+            // `appr` takes its mode as an argument; setting it here does nothing.
+            "appr" => {}
             _ => unreachable!(),
         }
     }
     Ok(old)
+}
+
+/// `config("all")` gives every setting; `config("all", saved)` restores them.
+fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let mut old = Assoc::new();
+    for item in CONFIG_ITEMS {
+        let value = f_config(it, &[Value::Str(item.to_string())])?;
+        old.insert(vec![Atom::Str(item.to_string())], value);
+    }
+    if let Some(saved) = a.get(1) {
+        let Value::Settings(saved) = saved else {
+            return Err("config: \"all\" takes a saved configuration".to_string());
+        };
+        for item in CONFIG_ITEMS {
+            if let Some(value) = saved.get(&vec![Atom::Str(item.to_string())]) {
+                f_config(it, &[Value::Str(item.to_string()), value.clone()])?;
+            }
+        }
+    }
+    Ok(Value::Settings(old))
 }
 
 // display([n]): read or set the number of displayed digits; returns the old value
@@ -4494,6 +4564,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(_) => "list",
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
+        Value::Settings(_) => "config",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -6152,6 +6223,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => !s.is_empty(),
         Value::List(l) => !l.is_empty(),
         Value::Hash(h) => !h.is_empty(),
+        Value::Settings(_) => true,
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
@@ -6347,6 +6419,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::List(_) => "list",
         Value::Function(_, _) => "function",
         Value::Hash(_) => "hash",
+        Value::Settings(_) => "config",
         Value::File(_) => "file",
         Value::Sha1(_) => "hash state",
         Value::Matrix(_) => "matrix",
@@ -6387,7 +6460,7 @@ fn storage_size(v: &Value) -> u64 {
         Value::Complex(re, im) => num_size(re) + num_size(im),
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
         Value::List(items) => items.iter().map(storage_size).sum(),
-        Value::Hash(map) => map.values().map(storage_size).sum(),
+        Value::Hash(map) | Value::Settings(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
@@ -6595,31 +6668,48 @@ fn format_value(
             }
         }
         Value::Number(x) if conversion == 'r' && !x.is_integer() => {
-            format!("{}/{}", x.numer(), x.denom())
+            let bar = if cfg.fraction_space { " / " } else { "/" };
+            format!("{}{bar}{}", x.numer(), x.denom())
         }
-        Value::Number(x) if conversion == 'e' && !x.is_zero() => scientific(x, cfg.display),
+        Value::Number(x) if conversion == 'e' && !x.is_zero() => {
+            crate::value::scientific(x, &cfg, 1)
+        }
         Value::Number(x) if conversion == 'c' && x.is_integer() => x
             .numer()
             .to_u32()
             .and_then(char::from_u32)
             .map_or_else(String::new, String::from),
+        Value::Number(x) if conversion == 'f' => crate::value::decimal_text(x, &cfg),
+        Value::Number(x) if conversion == 'g' => general_text(x, &cfg),
         _ => value.render(&cfg),
     }
 }
 
-/// `x` as a mantissa in [1, 10) and a decimal exponent, like `1.5e-3`.
-fn scientific(x: &Num, digits: usize) -> String {
-    let ten = Num::from_integer(BigInt::from(10));
-    // Estimate the exponent from the digit counts, then correct it.
-    let length = |n: &BigInt| n.magnitude().to_str_radix(10).len() as i32;
-    let mut exponent = length(x.numer()) - length(x.denom());
-    let mut mantissa = x / ten.pow(exponent);
-    if mantissa.abs() < Num::one() {
-        exponent -= 1;
-        mantissa *= ten;
+/// `%g`: the precision counts significant digits, and a power of ten is used
+/// for numbers below 1e-4 or with more digits than that before the point.
+fn general_text(x: &Num, cfg: &crate::config::Config) -> String {
+    if x.is_zero() {
+        return "0".to_string();
     }
-    let text = number::to_decimal_string(&mantissa, digits);
-    format!("{text}e{exponent}")
+    let digits = cfg.display.clamp(1, 10_000);
+    let length = |n: &BigInt| n.magnitude().to_str_radix(10).len() as i64;
+    let mut exponent = length(x.numer()) - length(x.denom());
+    let power = Num::from_integer(BigInt::from(10).pow(exponent.unsigned_abs() as u32));
+    let low = match exponent < 0 {
+        true => Num::one() / &power,
+        false => power,
+    };
+    if x.abs() < low {
+        exponent -= 1;
+    }
+    let mut cfg = cfg.clone();
+    if exponent < -4 || exponent >= digits as i64 {
+        cfg.display = digits - 1;
+        crate::value::scientific(x, &cfg, 1)
+    } else {
+        cfg.display = (digits as i64 - 1 - exponent) as usize;
+        crate::value::decimal_text(x, &cfg)
+    }
 }
 
 /// The format string and the arguments of a printf-style call.

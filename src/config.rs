@@ -58,6 +58,17 @@ pub struct Config {
     pub mode2: Option<Mode>,
     pub ibase: u32, // input base (2-36, default 10)
     pub obase: u32, // output base (2-36, default 10)
+    /// Whether `~` marks a number that was cut short, and a space follows it.
+    pub tilde: bool,
+    pub tilde_space: bool,
+    /// `0.5` rather than `.5`.
+    pub leadzero: bool,
+    /// Pad with zeros to the number of displayed digits.
+    pub fullzero: bool,
+    /// `1 / 2` rather than `1/2`.
+    pub fraction_space: bool,
+    /// calc's rounding mode for printing.
+    pub outround: u32,
 }
 
 impl Default for Config {
@@ -72,6 +83,12 @@ impl Default for Config {
             mode2: None,
             ibase: 10,
             obase: 10,
+            tilde: true,
+            tilde_space: false,
+            leadzero: true,
+            fullzero: false,
+            outround: 24,
+            fraction_space: false,
         }
     }
 }

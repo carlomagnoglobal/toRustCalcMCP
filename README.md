@@ -113,6 +113,10 @@ complex exponent gives the principal value to within epsilon.
 - Associations take any numbers or strings as indices (`a[13]`,
   `a["x",2] = 1`); `mod`, `round`, `appr`, `%` and `//` work on each element of
   a list.
+- `config()` controls printing as in `calc`: `tilde`, `tilde_space`,
+  `leadzero`, `fullzero`, `fraction_space`, `outround`, and `all` to save and
+  restore. Numbers cut short round halves to even. Unlike `calc`, the default is
+  `0.5` rather than `.5`.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -188,7 +192,7 @@ rather than shipping fake stubs:
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,605
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 2,650
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

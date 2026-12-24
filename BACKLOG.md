@@ -4,11 +4,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,605 of 3,753** pass in release, 1,146 fail, 2 are skipped.
+- Upstream: **2,650 of 3,753** pass in release, 1,101 fail, 2 are skipped.
 - `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
   operators the library files needed. It was merged without a macOS test
   result (GitHub had no runner); check CI on `main`.
-- Branch `calc-compat-11` (local) adds association indexing and `mod` over lists.
+- Branch `calc-compat-11` (local) adds association indexing, `mod` over lists and `config()`'s printing items.
 - 58 of the 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
