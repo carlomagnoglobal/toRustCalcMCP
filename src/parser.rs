@@ -41,6 +41,11 @@ pub enum Expr {
     Local(Vec<(String, Option<Expr>)>),
     Global(Vec<(String, Option<Expr>)>),
     Return(Option<Box<Expr>>),
+    Static(Vec<(String, Option<Expr>)>),
+    /// The `static` names of a function body, known from the moment it runs.
+    Statics(Vec<String>),
+    /// `` `x `` as an argument: the function's changes come back to `x`.
+    Ref(Box<Expr>),
     Break,
     Continue,
     Step(String, i8, bool),        // name, +1 or -1, prefix
@@ -64,6 +69,7 @@ pub enum UnOp {
     Neg,
     Pos,
     Not,
+    BitNot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +90,7 @@ pub enum BinOp {
     And,
     Or,
     BitAnd,
+    BitXor,
     BitOr,
     Shl,
     Shr,
@@ -92,11 +99,16 @@ pub enum BinOp {
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
+    statics: Vec<String>, // Declared in the function being parsed
 }
 
 impl Parser {
     fn new(toks: Vec<Tok>) -> Self {
-        Parser { toks, pos: 0 }
+        Parser {
+            toks,
+            pos: 0,
+            statics: Vec::new(),
+        }
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -236,8 +248,13 @@ impl Parser {
                 self.parse_obj(scope)
             }
             _ => {
+                let kept = matches!(self.peek(), Some(Tok::Ident(w)) if w == "static");
                 let names = self.parse_declarations()?;
                 Ok(match scope {
+                    _ if kept => {
+                        self.statics.extend(names.iter().map(|(n, _)| n.clone()));
+                        Expr::Static(names)
+                    }
                     Scope::Global => Expr::Global(names),
                     _ => Expr::Local(names),
                 })
@@ -257,6 +274,18 @@ impl Parser {
 
     /// `mat a, b [..] = {..}, c [..]`, after the `mat` keyword.
     fn parse_mat(&mut self, scope: Scope) -> Result<Expr, String> {
+        // `mat x.v[3]` makes a member a matrix.
+        if let (Some(Tok::Ident(name)), Some(Tok::Dot), Some(Tok::Ident(field))) = (
+            self.peek(),
+            self.toks.get(self.pos + 1),
+            self.toks.get(self.pos + 2),
+        ) {
+            let member = Expr::Member(Box::new(Expr::Var(name.clone())), field.clone());
+            self.pos += 3;
+            let shape = self.parse_mat_shape()?;
+            let value = self.parse_initialisers(shape)?;
+            return Ok(Expr::Store(Box::new(member), None, Box::new(value)));
+        }
         let mut vars = Vec::new();
         loop {
             let mut names = Vec::new();
@@ -426,20 +455,23 @@ impl Parser {
             return Err("expected a file name after read".to_string());
         }
         let first = Expr::Read(Box::new(Expr::Str(name)), once);
-        // `read a b` reads both.
-        match self.peek() {
-            Some(Tok::Ident(next))
-                if matches!(
-                    self.toks.get(self.pos + 1),
-                    None | Some(Tok::Semicolon | Tok::Define)
-                ) =>
-            {
-                let next = Expr::Read(Box::new(Expr::Str(next.clone())), once);
-                self.pos += 1;
-                Ok(Expr::Block(vec![first, next]))
+        // `read a b c` reads each of them.
+        let mut reads = vec![first];
+        while let Some(Tok::Ident(next)) = self.peek() {
+            let ends = matches!(
+                self.toks.get(self.pos + 1),
+                None | Some(Tok::Semicolon | Tok::Define | Tok::Ident(_))
+            );
+            if !ends || next == "read" {
+                break;
             }
-            _ => Ok(first),
+            reads.push(Expr::Read(Box::new(Expr::Str(next.clone())), once));
+            self.pos += 1;
         }
+        Ok(match reads.len() {
+            1 => reads.remove(0),
+            _ => Expr::Block(reads),
+        })
     }
 
     /// A statement, allowing the comma operator: `a, b` yields `b`.
@@ -557,6 +589,7 @@ impl Parser {
                 | Tok::GtEq
                 | Tok::AndAnd
                 | Tok::Amp
+                | Tok::Tilde
                 | Tok::Pipe
                 | Tok::Shl
                 | Tok::Shr
@@ -606,11 +639,17 @@ impl Parser {
             }
         }
         self.expect(Tok::RParen)?;
+        let outer = std::mem::take(&mut self.statics);
         let body = if self.peek() == Some(&Tok::LBrace) {
             self.parse_block()?
         } else {
             self.expect(Tok::Equal)?;
             self.parse_assignment()?
+        };
+        let statics = std::mem::replace(&mut self.statics, outer);
+        let body = match statics.is_empty() {
+            true => body,
+            false => Expr::Block(vec![Expr::Statics(statics), body]),
         };
         // A default applies when the argument is left out or null.
         let body = if defaults.is_empty() {
@@ -712,7 +751,7 @@ impl Parser {
             None | Some(Tok::Semicolon | Tok::RParen | Tok::RBrace)
         ) {
             let item = match self.peek() {
-                Some(Tok::Comma) => Expr::Str(String::new()),
+                Some(Tok::Comma | Tok::Colon) => Expr::Str(String::new()),
                 _ => self.parse_assignment()?,
             };
             let text = matches!(item, Expr::Str(_));
@@ -921,10 +960,16 @@ impl Parser {
 
     fn parse_bit_and(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_unary()?;
-        while self.peek() == Some(&Tok::Amp) {
+        // calc's `~` between values is exclusive or.
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Amp) => BinOp::BitAnd,
+                Some(Tok::Tilde) => BinOp::BitXor,
+                _ => break,
+            };
             self.advance();
             let right = self.parse_unary()?;
-            expr = Expr::Binary(BinOp::BitAnd, Box::new(expr), Box::new(right));
+            expr = Expr::Binary(op, Box::new(expr), Box::new(right));
         }
         Ok(expr)
     }
@@ -959,6 +1004,11 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(Expr::Unary(UnOp::Not, Box::new(expr)))
+            }
+            Some(Tok::Tilde) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Unary(UnOp::BitNot, Box::new(expr)))
             }
             Some(Tok::PlusPlus) => self.parse_prefix_step(1),
             Some(Tok::MinusMinus) => self.parse_prefix_step(-1),
@@ -1050,6 +1100,11 @@ impl Parser {
         match self.advance() {
             Some(Tok::Number(s)) => Ok(Expr::Number(s)),
             Some(Tok::String(s)) => Ok(Expr::Str(s)),
+            // As in `n >= 1 || quit "too small"`.
+            Some(Tok::Ident(s)) if s == "quit" && matches!(self.peek(), Some(Tok::String(_))) => {
+                let message = self.parse_primary()?;
+                Ok(Expr::Quit(Some(Box::new(message))))
+            }
             Some(Tok::Ident(s)) if s == "mat" && self.peek() == Some(&Tok::LBracket) => {
                 self.parse_mat_shape()
             }
@@ -1078,6 +1133,10 @@ impl Parser {
         loop {
             args.push(match self.peek() {
                 Some(Tok::Comma | Tok::RParen) => Expr::Block(Vec::new()),
+                Some(Tok::Backtick) => {
+                    self.pos += 1;
+                    Expr::Ref(Box::new(self.parse_expr()?))
+                }
                 _ => self.parse_expr()?,
             });
             if self.peek() != Some(&Tok::Comma) {

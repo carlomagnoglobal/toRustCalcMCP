@@ -804,6 +804,13 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ calc's library files vendored in `tests/upstream/lib` (do not edit); 51 of 61 load
    - ⬜ Pointers, `` `x `` arguments, `~` and `\` operators, member matrices
 
+### 17.14 Error values — DONE
+   - ✅ `src/errors.rs`; `Value::Error(code)`; names in `src/errnames.txt` (as `errsym` reports them)
+   - ✅ A failure becomes a value only in `=`, `==`, `!=`, `++`, `--`, `iserror`, `errsym`, `strerror`; elsewhere it stays `Err`
+   - ✅ Missing arguments are null, `param(n)`, persistent and file-level `static`
+   - ✅ `~`, `` `x `` arguments, `mat p.v[..]`, `quit` in expressions, joined strings; 58 of 61 libraries load
+   - ⬜ Pointers, the `\` operator, `rand()` (needs RAND's digits)
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

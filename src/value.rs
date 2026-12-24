@@ -14,6 +14,8 @@ pub enum Value {
     Complex(Num, Num), // real, imaginary
     Str(String),
     Null,
+    /// calc's error value, by code.
+    Error(i64),
     Function(Vec<String>, Rc<Expr>), // params, body (as Expr)
     List(Vec<Value>),                // homogeneous list
     Hash(std::collections::HashMap<String, Value>), // associative array
@@ -37,6 +39,7 @@ impl PartialEq for Value {
             (Value::Complex(ar, ai), Value::Complex(br, bi)) => ar == br && ai == bi,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Null, Value::Null) => true,
+            (Value::Error(a), Value::Error(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
             (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
             (Value::List(a), Value::List(b)) => a == b,
@@ -103,6 +106,7 @@ impl Value {
             Value::Object(o) => matrix::object_text(o, cfg),
             Value::Null => String::new(),
             Value::Function(_, _) => String::new(), // Functions don't render
+            Value::Error(code) => crate::errors::text(*code),
             Value::List(items) => matrix::list_text(items, cfg),
             Value::Hash(map) => matrix::assoc_text(map, cfg),
         }

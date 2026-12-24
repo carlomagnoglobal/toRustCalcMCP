@@ -4,10 +4,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **2,429 of 3,753** pass in release, 1,322 fail, 2 are skipped.
-- `calc-compat-8` is merged (PR #11): `mat`, `obj`, `read` and `calc`'s `factor`.
-  Branch `calc-compat-9` adds `calc`'s printing and the script statements.
-- 51 of the 61 library files in `tests/upstream/lib` load.
+- Upstream: **2,561 of 3,753** pass in release, 1,190 fail, 2 are skipped.
+- `calc-compat-9` is merged (PR #12): `calc`'s printing and the script
+  statements. Branch `calc-compat-10` adds error values, `static`, `param` and
+  the operators the library files needed.
+- 58 of the 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
 ## Start here
@@ -23,13 +24,12 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 | # | Task | Notes |
 |---|------|-------|
-| 1 | What stops the other 10 library files | pointers and `*x`, by-reference `` `x `` arguments, the `~` and `\` operators, member matrices (`mat x.v[3]`) |
-| 2 | `error()` values | many of the remaining failures |
-| 3 | `static` at file and function level | `global`/`static` shadowing as calc |
+| 1 | The other 3 library files | pointers and `*x` (`sumtimes`, `alg_config`), the `\\` operator (`natnumset`) |
+| 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
 | 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
-| 5 | Calls with fewer arguments than parameters | calc passes null; the port errors |
 | 6 | Finish `mat`/`obj` | `copy`/`swap` into matrices, `read $var`, `a["key"] =` on associations |
 | 7 | `blk()` as a calc block object | the port's `blk(n)` returns a number |
+| 8 | A braced function without `return` | calc returns nothing; the port returns the last value |
 
 ## Needs your decision
 
@@ -66,7 +66,14 @@ For the release notes:
 - A string result is quoted, and lists, matrices and associations print as
   `calc`'s listing, over MCP too. `printf`, `println` and `puts` return null and
   their text is part of the result instead of going to standard output.
-- `newerror` also takes a message alone; `ismult(x, 0)` answers instead of
+- A failure that a script assigns or compares becomes an error value
+  (`x = 1/0` no longer fails). `error(n)` and `error("E_..")` give such a
+  value; `errsym` names codes; `iserror` returns the code.
+- Calls may pass fewer or more arguments than a function has parameters;
+  `param(n)` is new. `static` variables now persist.
+- `~` is xor and complement; adjacent string literals join; `` `x `` passes by
+  reference.
+- `newerror` also takes a message alone, and then returns an error value; `ismult(x, 0)` answers instead of
   failing; `det` of an object matrix that tests false is `0`.
 - `quit`, `abort`, `do`, `switch`: now statements.
 - `mat`, `obj`, `static`, `read`: `mat`, `obj` and `read` followed by a name are

@@ -40,6 +40,8 @@ pub enum Tok {
     Semicolon,
     Equal,
     Colon,
+    Tilde,
+    Backtick,
     Question,
     Dot, // member access, as in `p.x`
     // Logic, factorial and in-place updates
@@ -90,6 +92,8 @@ impl fmt::Display for Tok {
             Tok::Equal => write!(f, "="),
             Tok::Colon => write!(f, ":"),
             Tok::Question => write!(f, "?"),
+            Tok::Tilde => write!(f, "~"),
+            Tok::Backtick => write!(f, "`"),
             Tok::Dot => write!(f, "."),
             Tok::Bang => write!(f, "!"),
             Tok::AndAnd => write!(f, "&&"),
@@ -303,6 +307,14 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 chars.next();
                 toks.push(Tok::Semicolon);
             }
+            '~' => {
+                chars.next();
+                toks.push(Tok::Tilde);
+            }
+            '`' => {
+                chars.next();
+                toks.push(Tok::Backtick);
+            }
             '?' => {
                 chars.next();
                 toks.push(Tok::Question);
@@ -326,7 +338,11 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 } else {
                     return Err("unterminated string".to_string());
                 }
-                toks.push(Tok::String(s));
+                // As in calc, adjacent strings are one string.
+                match toks.last_mut() {
+                    Some(Tok::String(before)) => before.push_str(&s),
+                    _ => toks.push(Tok::String(s)),
+                }
             }
             _ if ch.is_ascii_digit()
                 || (ch == '.' && chars.clone().nth(1).is_some_and(|c| c.is_ascii_digit())) =>

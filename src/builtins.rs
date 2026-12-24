@@ -1,6 +1,7 @@
 //! Builtin functions (~40 of them).
 
 use crate::config::Mode;
+use crate::errors;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
@@ -238,6 +239,9 @@ fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
     if eps.is_zero() {
         return Err("root: eps must not be zero".to_string());
+    }
+    if degree < 0 {
+        return Err("root: n must be positive".to_string());
     }
     if !x.is_negative() || degree < 2 {
         return Ok(Value::Number(number::root(x, degree, &eps)?));
@@ -2433,43 +2437,45 @@ fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get error message for error code
 fn f_errsym(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("errsym", a, 1)?;
-    let code = int(a, 0)?.to_i64().ok_or("errsym: code out of range")?;
-    match it.error_messages.get(&code) {
-        Some(msg) => Ok(Value::Str(msg.clone())),
-        None => {
-            // Return a default error message
-            let default_msg = match code {
-                1 => "syntax error",
-                2 => "undefined variable",
-                3 => "division by zero",
-                4 => "type error",
-                5 => "range error",
-                _ => "unknown error",
-            };
-            Ok(Value::Str(default_msg.to_string()))
+    Ok(match &a[0] {
+        Value::Str(name) => {
+            let code = errors::code(name).ok_or("errsym: unknown error name")?;
+            Value::Number(Num::from_integer(BigInt::from(code)))
         }
-    }
+        Value::Error(code) => Value::Str(errors::name(*code)),
+        _ => {
+            let code = int(a, 0)?.to_i64().ok_or("errsym: code out of range")?;
+            // Text given to `newerror(code, text)` for a code of one's own.
+            match it.error_messages.get(&code) {
+                Some(text) if code < 20000 => Value::Str(text.clone()),
+                _ => Value::Str(errors::name(code)),
+            }
+        }
+    })
 }
 
 // Raise an error
 fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("error", a, 1)?;
+    argc_range("error", a, 0, 1)?;
+    let code = match a.first() {
+        None => it.last_errno,
+        Some(Value::Error(code)) => *code,
+        Some(Value::Str(s)) => match errors::code(s) {
+            Some(code) => code,
+            // Any other text is raised as the message itself.
+            None => {
+                it.raise(1)?;
+                return Err(s.clone());
+            }
+        },
+        Some(_) => int(a, 0)?.to_i64().ok_or("error: code out of range")?,
+    };
     // calc's error(0) clears the last error number.
-    if matches!(&a[0], Value::Number(n) if n.is_zero()) {
+    if code == 0 {
         it.last_errno = 0;
         return Ok(Value::Null);
     }
-    let msg = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("error: argument must be a string".to_string()),
-    };
-    it.error_count += 1;
-    it.last_errno = 1; // Generic error code
-    if it.error_max > 0 && it.error_count >= it.error_max {
-        Err(format!("error limit exceeded: {}", msg))
-    } else {
-        Err(msg)
-    }
+    it.raise(code)
 }
 
 // Register a new error type
@@ -2495,7 +2501,11 @@ fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("newerror: message must be a string".to_string()),
     };
     it.error_messages.insert(code, msg);
-    Ok(Value::Number(Num::from_integer(BigInt::from(code))))
+    // calc's one-argument form gives the error value itself.
+    Ok(match a.len() {
+        1 => Value::Error(code),
+        _ => Value::Number(Num::from_integer(BigInt::from(code))),
+    })
 }
 
 // Issue a warning (doesn't count as error)
@@ -4302,15 +4312,17 @@ fn f_strpos(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Message for an error code (defaults to the last error)
 fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("strerror", a, 0, 1)?;
-    let code = if a.is_empty() {
-        it.last_errno
-    } else {
-        int(a, 0)?.to_i64().ok_or("strerror: code out of range")?
+    let code = match a.first() {
+        None => it.last_errno,
+        Some(Value::Error(code)) => *code,
+        Some(_) => int(a, 0)?.to_i64().ok_or("strerror: code out of range")?,
     };
-    if code == 0 {
-        return Ok(Value::Str("No error".to_string()));
-    }
-    f_errsym(it, &[Value::Number(Num::from_integer(BigInt::from(code)))])
+    let text = match it.error_messages.get(&code) {
+        Some(message) => message.clone(),
+        None if code == 0 => "No error".to_string(),
+        None => errors::name(code),
+    };
+    Ok(Value::Str(text))
 }
 
 // Character for a code, or first character of a string
@@ -4506,6 +4518,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Matrix(_) => "matrix",
         Value::Object(_) => "object",
         Value::Null => "null",
+        Value::Error(_) => "error",
     };
     Ok(Value::Str(type_str.to_string()))
 }
@@ -4653,7 +4666,11 @@ fn f_isident(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Error value test: we have no error values, so always 0
 fn f_iserror(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("iserror", a, 1)?;
-    Ok(Value::boolean(false))
+    let code = match &a[0] {
+        Value::Error(code) => *code,
+        _ => 0,
+    };
+    Ok(Value::Number(Num::from_integer(BigInt::from(code))))
 }
 
 // Multiple test: 1 if x is an integer multiple of y
@@ -6161,6 +6178,7 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
+        Value::Error(_) => true,
     }))
 }
 
@@ -6357,6 +6375,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Matrix(_) => "matrix",
         Value::Object(_) => "object",
         Value::Null => "null",
+        Value::Error(_) => "error",
     };
     Ok(Value::Str(type_str.to_string()))
 }
@@ -6394,7 +6413,9 @@ fn storage_size(v: &Value) -> u64 {
         Value::Hash(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
-        Value::Null | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => 0,
+        Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
+            0
+        }
     }
 }
 
@@ -7782,6 +7803,20 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
 
 /// Call a builtin. With calc's trailing `eps` argument, the function runs at a
 /// finer precision and its result is rounded to a multiple of `eps`.
+// param(n): the n-th argument of the running function; param(0) counts them
+fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("param", a, 1)?;
+    let args = &it.frames.last().ok_or("param: not inside a function")?.args;
+    let at = int(a, 0)?.to_usize().ok_or("param: out of range")?;
+    match at {
+        0 => Ok(Value::Number(Num::from_integer(BigInt::from(args.len())))),
+        _ => args
+            .get(at - 1)
+            .cloned()
+            .ok_or_else(|| "param: no such argument".to_string()),
+    }
+}
+
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
     if a.iter()
         .any(|v| matches!(v, Value::Matrix(_) | Value::Object(_)))
@@ -8098,6 +8133,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("mattrans".to_string(), f_mattrans as BuiltinFn);
     builtins.insert("mattrace".to_string(), f_mattrace as BuiltinFn);
     builtins.insert("det".to_string(), f_det as BuiltinFn);
+    builtins.insert("param".to_string(), f_param as BuiltinFn);
     builtins.insert("inverse".to_string(), f_inverse as BuiltinFn);
     builtins.insert("matsum".to_string(), f_matsum as BuiltinFn);
     builtins.insert("matmin".to_string(), f_matmin as BuiltinFn);
@@ -8932,6 +8968,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("matdim", "matdim(m)", "matrix dimensions [rows, cols]"),
         ("mattrans", "mattrans(m)", "matrix transpose"),
         ("mattrace", "mattrace(m)", "matrix trace (sum of diagonal)"),
+        (
+            "param",
+            "param(n)",
+            "n-th argument of a function; param(0) counts them",
+        ),
         ("det", "det(m)", "matrix determinant (2x2, 3x3)"),
         ("inverse", "inverse(m)", "matrix inverse (2x2)"),
         ("matsum", "matsum(m)", "sum of all matrix elements"),
