@@ -5,10 +5,11 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 ## Where things stand
 
 - Upstream: **2,814 of 3,753** pass in release, 937 fail, 2 are skipped.
+- `calc-compat-11` is merged (PR #14). Branch `calc-compat-12` (local) adds
+  blocks, pointers and more error values.
 - `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
-  operators the library files needed. It was merged without a macOS test
-  result (GitHub had no runner); check CI on `main`.
-- Branch `calc-compat-11` (local) adds association indexing, `mod` over lists and `config()`'s printing items and in-place `copy()`.
+  operators the library files needed. CI on `main` passed for it, macOS
+  included.
 - All 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
@@ -26,7 +27,6 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 | # | Task | Notes |
 |---|------|-------|
 | 2 | `calc` error values from more builtins | only failures the port raises are mapped, by argument position |
-| 4 | `config()` items calc has (`"all"`, `"tilde"`, `"leadzero"`, ...) | affects `strprintf` cases |
 | 6 | Finish `mat`/`obj` | octet values, so `isoctet` and `%s` of `B[i]` work |
 | 8 | A braced function without `return` | calc returns nothing; the port returns the last value |
 
@@ -34,13 +34,20 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 - **`rand()` like `calc`:** can be written from `calc help rand` and `srand`, but
   the 100-entry table comes from RAND's *A Million Random Digits*, which its site
-  would not serve to a script. Download the digits by hand to go on.
+  would not serve to a script. The book is copyright RAND and no terms were
+  found that clearly allow its digits in an MIT project, so it was not added.
+  Options: ask RAND, or read a copy of the digits file that the user supplies.
 - **`random()` like `calc`:** its default modulus is only in `calc`'s LGPL source,
   so it cannot be reproduced under the port's MIT license.
 - **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
   which is not documented. Only strings are hashed.
 
 ## Behaviour changes since `v0.8.0`
+
+- `blk()` gives a block, not an id number; `peek`, `poke`, `blksize` and
+  `memread` take a block, and `blkcpy` takes `calc`'s arguments.
+- `copy` and `swap` change the variables they are given.
+- Printing rounds exact halves to even.
 
 For the release notes:
 
@@ -97,3 +104,4 @@ For the release notes:
   formats its second argument.
 - 0.7.0: `010` is octal (8), strings process `\\` escapes, `dm2d` and
   friends wrap to one turn, `str(1/3)` gives 20 digits, `printf` honours width.
+

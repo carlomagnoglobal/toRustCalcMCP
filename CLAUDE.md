@@ -816,6 +816,12 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ `config()`: `tilde tilde_space leadzero fullzero fraction_space outround all`; halves round to even
    - ✅ `copy(src, dst[, ssi[, num[, dsi]]])` changes a `dst` variable (not files or `blk()`)
 
+### 17.16 Blocks, pointers, more error values — DONE
+   - ✅ `src/block.rs`: `blk()` blocks, named blocks, `copy`/`blkcpy` to and from files, strings and matrices
+   - ✅ `src/place.rs`: `&x`, `*p`, pointer arithmetic; in-place `swap`; `\\`, `#`, `read $var`; all 61 library files load
+   - ✅ Error values for `errno(n)`, `newerror()`, `^`, `abs`, `inverse`, `avg`, reciprocal trig, pointer misuse
+   - ⬜ Octet values (`isoctet(B[0])`, `%s` of `B[i]`); `rand()` (RAND's digits have no confirmed MIT-compatible terms)
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**
