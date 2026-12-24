@@ -204,6 +204,9 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         let src = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
         let mut group: Vec<Stmt> = Vec::new();
+        // calc runs a file in one interpreter, so functions and globals made
+        // by earlier sections are in scope. Each section starts with them.
+        let mut earlier: Vec<String> = Vec::new();
         for (line, code) in split(&src) {
             if code.starts_with("define ") && !group.is_empty() {
                 // What was read just before a function is part of its setup.
@@ -218,9 +221,16 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
                     })
                     .collect();
                 groups.push(std::mem::take(&mut group));
+                group.extend(earlier.iter().map(|code| Stmt {
+                    code: code.clone(),
+                    case: None,
+                }));
                 group.extend(reads.into_iter().rev());
             }
             let Some((expr, label)) = parse_vrfy(&code) else {
+                if is_declaration(&code) {
+                    earlier.push(code.clone());
+                }
                 group.push(Stmt { code, case: None });
                 continue;
             };
@@ -248,6 +258,12 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
         groups.push(group);
     }
     groups
+}
+
+/// A whole function definition or a `global` statement.
+fn is_declaration(code: &str) -> bool {
+    let whole_function = code.starts_with("define ") && (code.ends_with('}') || code.contains('='));
+    whole_function || code.starts_with("global ")
 }
 
 fn is_blocked(code: &str) -> bool {

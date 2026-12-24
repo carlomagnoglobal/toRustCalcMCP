@@ -252,6 +252,8 @@ pub struct Interp {
     pub obj_types: HashMap<String, Rc<ObjType>>,
     /// Levels set by `config("resource_debug", n)` and the like.
     pub debug_levels: HashMap<String, i64>,
+    /// Text settings changed with `config()`.
+    pub config_strings: HashMap<String, String>,
     catching: u32,   // Depth of places where a failure becomes an error value
     line_open: bool, // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
@@ -286,6 +288,7 @@ impl Default for Interp {
             output: Vec::new(),
             obj_types: HashMap::new(),
             debug_levels: HashMap::new(),
+            config_strings: HashMap::new(),
             catching: 0,
             line_open: false,
             read_done: HashSet::new(),
@@ -629,7 +632,7 @@ impl Interp {
                     .to_u8()
                     .ok_or("quomod: bad rnd")?
             }
-            None => 0,
+            None => builtins::config_mode(self, "quomod"),
         };
         // calc rounds the quotient by the same rules as `appr`.
         let (quotient, remainder) = if y.is_zero() {
@@ -1405,7 +1408,7 @@ impl Interp {
         for a in &args[1..=parts] {
             places.push(self.resolve(a)?);
         }
-        let (reduced, values) = builtins::split_angle(name, &argv)?;
+        let (reduced, values) = builtins::split_angle(self, name, &argv)?;
         for (place, value) in places.iter().zip(values) {
             self.store(place, Value::Number(value))?;
         }
@@ -1469,6 +1472,12 @@ impl Interp {
             *slot = fill[usize::from(diagonal)].clone();
         }
         Ok(Value::Null)
+    }
+
+    /// calc's `config("quo")` or `config("mod")`, for `//` and `%`.
+    fn divide_mode(&self, op: BinOp) -> u8 {
+        let item = if op == BinOp::IntDiv { "quo" } else { "mod" };
+        builtins::config_mode(self, item)
     }
 
     pub fn unary_value(&mut self, op: UnOp, v: Value) -> Result<Value, String> {
@@ -1674,7 +1683,7 @@ impl Interp {
                 if !li.is_zero() || !ri.is_zero() {
                     return Err("// and % are not supported for complex numbers".to_string());
                 }
-                Value::Number(divide(op, &lr, &rr))
+                Value::Number(divide(op, &lr, &rr, self.divide_mode(op)))
             }
             BinOp::Eq => Value::boolean(lr == rr && li == ri),
             BinOp::Ne => Value::boolean(lr != rr || li != ri),
@@ -1766,10 +1775,8 @@ fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
     Ok(result)
 }
 
-/// `//` and `%` with calc's default rounding: the quotient truncates toward
-/// zero, the remainder takes the sign of the divisor, and dividing by zero
-/// gives a zero quotient.
-fn divide(op: BinOp, x: &Num, y: &Num) -> Num {
+/// `x // y` or `x % y`, rounding the quotient by the given `appr` mode.
+fn divide(op: BinOp, x: &Num, y: &Num, mode: u8) -> Num {
     if y.is_zero() {
         return if op == BinOp::Mod {
             x.clone()
@@ -1777,11 +1784,10 @@ fn divide(op: BinOp, x: &Num, y: &Num) -> Num {
             Num::zero()
         };
     }
-    let q = x / y;
     if op == BinOp::IntDiv {
-        q.trunc()
+        number::appr(&(x / y), &Num::from_integer(1.into()), mode)
     } else {
-        x - y * q.floor()
+        x - number::appr(x, y, mode)
     }
 }
 

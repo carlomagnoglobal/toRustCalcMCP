@@ -4697,3 +4697,18 @@ fn test_calc_rand_from_a_table() {
         "1"
     );
 }
+
+#[test]
+fn test_angle_parts_and_exact_conversions() {
+    assert_eq!(
+        render("global d, m, s; x = d2dms(-12.3456, d, m, s); d; m; s"),
+        "347\n39\n15.84"
+    );
+    assert_eq!(render("r2d(d2r(40)) == 40"), "1");
+}
+
+#[test]
+fn test_rounding_settings() {
+    assert_eq!(render("x = config(\"mod\", 1); -7 % 2"), "1");
+    assert_eq!(render("config(\"sqrt\")"), "24");
+}
