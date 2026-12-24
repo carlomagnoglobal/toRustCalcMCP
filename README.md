@@ -139,8 +139,8 @@ rather than shipping fake stubs:
   `[q, r]`; `search`/`rsearch` return an index or null.
 - In-place/lvalue builtins return new values: `modify`, `copy`, `swap`
   (builtins receive values, not references).
-- `base2()` reads as 0 (no secondary base); setting it errors — the renderer
-  has a single output base.
+- `base()` and `base2()` select the output mode, as in `calc`; neither changes
+  the input base. `sha1` hashes strings only.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
 ### Full language features
@@ -152,7 +152,7 @@ rather than shipping fake stubs:
 - ✅ Lists and indexing (0-based, negative indices supported)
 - ✅ Complex numbers with full arithmetic
 - ✅ String literals and a complete string-function suite
-- ✅ Base conversion (2-36, input and output)
+- ✅ Base conversion (2-36 through `config`), and calc's output modes
 - ✅ Arbitrary-precision arithmetic (exact rationals; exact 1/10^20 epsilon)
 - ✅ File loading (`-f filename`), file I/O builtins, REPL, pipe mode
 
