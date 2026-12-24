@@ -309,6 +309,10 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 }
                 toks.push(number);
             }
+            '.' => {
+                chars.next();
+                toks.push(Tok::Ident(".".to_string()));
+            }
             _ if ch.is_ascii_alphabetic() || ch == '_' => {
                 let tok = lex_ident(&mut chars);
                 toks.push(tok);
@@ -327,7 +331,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
 fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool {
     rest.next(); // the second sign
     let after = rest.find(|c| !c.is_whitespace());
-    let names = |c: char| c.is_ascii_alphabetic() || c == '_';
+    let names = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '.';
     match toks.last() {
         Some(Tok::Ident(_) | Tok::RBracket) => {
             !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(')

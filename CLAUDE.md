@@ -729,7 +729,7 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.0 Upstream test suite — vendored, parity NOT reached
    - ✅ `regress.cal` + `test*.cal` from lcn2/calc in `tests/upstream/` (LGPL-2.1, do not edit)
    - ✅ `tests/upstream_regress.rs` runs each `vrfy` on its own; baseline in `tests/upstream/passing.txt`
-   - ⬜ 3,753 cases, 1,555 pass in release (1,551 in the debug baseline). Triage with
+   - ⬜ 3,753 cases, 1,749 pass in release (1,745 in the debug baseline). Triage with
      `target/upstream_failures.tsv`; after fixes, regenerate the baseline (see `tests/upstream/README.md`)
 
 ### 17.1 Language: braced functions and logic operators — DONE
@@ -764,6 +764,11 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
 ### 17.6 Assignment to expressions — DONE
    - ✅ `(v = 3) = 4`, `++(b = a)`, `++++a`; `%= //= ^= **= &= |= <<= >>=`
    - ✅ Compound assignments group to the left, as calc; `undefine f, g` and `undefine *`
+
+### 17.7 Last result, optional `eps`, inverse series — DONE
+   - ✅ `.` holds the last value of a line; `randbit(n)`; `bit` of fractions and strings
+   - ✅ Transcendental builtins accept calc's trailing `eps` (limit `1e-90`, or `1e-2000` for `exp`, `ln`, `hypot`)
+   - ✅ Fixed wrong digits in `atan(1)`, `asin(1)`, `atan2(1,1)`; `acsch` of negatives
 
 ## 100% Coverage Achieved
 

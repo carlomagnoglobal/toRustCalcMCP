@@ -71,6 +71,15 @@ impl Default for Interp {
     }
 }
 
+/// Whether a statement only assigns, so its value does not become `.`.
+fn is_assignment(expr: &Expr) -> bool {
+    match expr {
+        Expr::Assign(..) => true,
+        Expr::Block(items) => items.last().is_some_and(is_assignment),
+        _ => false,
+    }
+}
+
 impl Interp {
     pub fn new() -> Self {
         Self::default()
@@ -82,8 +91,11 @@ impl Interp {
         if let Some(v) = self.scope_stack.last().and_then(|s| s.get(name)) {
             return Some(v.clone());
         }
-        // Check global scope
-        self.global_vars.get(name).cloned()
+        // Check global scope; `.` is null until a line leaves a value.
+        self.global_vars
+            .get(name)
+            .cloned()
+            .or_else(|| (name == ".").then_some(Value::Null))
     }
 
     // Set a variable in the current scope
@@ -114,6 +126,7 @@ impl Interp {
     pub fn eval_all(&mut self, src: &str) -> Result<Vec<Value>, String> {
         let stmts = crate::parser::parse(src)?;
         let mut out = Vec::with_capacity(stmts.len());
+        let mut last = None;
         for s in stmts {
             let value = self.eval(&s);
             // A `return` outside a function ends that statement only.
@@ -121,7 +134,14 @@ impl Interp {
                 Some(Flow::Return(v)) => value.map(|_| v),
                 _ => value,
             }?;
+            if !matches!(value, Value::Null) && !is_assignment(&s) {
+                last = Some(value.clone());
+            }
             out.push(value);
+        }
+        // As in calc, `.` changes once the whole line has run.
+        if let Some(value) = last {
+            self.global_vars.insert(".".to_string(), value);
         }
         Ok(out)
     }
@@ -311,7 +331,7 @@ impl Interp {
                 let Some(f) = self.builtins.get(name).copied() else {
                     return Err(format!("undefined function: {name}()"));
                 };
-                f(self, &argv)
+                builtins::call(self, name, f, &argv)
             }
             Expr::Define(name, params, body) => {
                 let func = Value::Function(params.clone(), std::rc::Rc::new((**body).clone()));
