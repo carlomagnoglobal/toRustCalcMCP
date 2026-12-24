@@ -2182,8 +2182,6 @@ fn f_hnrmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Phase 5.3: Rational Approximations
 
-/// calc's default rounding mode: nearest, ties to an even multiple.
-
 /// The optional rounding mode at position `i`; only its five low bits matter.
 fn mode_arg(name: &str, a: &[Value], i: usize, default: u8) -> Result<u8, String> {
     if a.len() <= i {
