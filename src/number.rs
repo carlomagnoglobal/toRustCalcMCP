@@ -384,14 +384,15 @@ fn ln_series(y: &Num, epsilon: &Num) -> Num {
     let two = Num::from_integer(bi(2));
     let num = y - &one;
     let denom = y + &one;
-    let z = &num / &denom;
-    let z_sq = &z * &z;
+    // Rounded as it goes, or the digits of the powers grow without end.
+    let z = round_to_epsilon(&(&num / &denom), epsilon);
+    let z_sq = round_to_epsilon(&(&z * &z), epsilon);
 
     let mut result = z.clone();
     let mut z_pow = z.clone();
     for n in 1..2000 {
-        z_pow = &z_pow * &z_sq;
-        let term = &z_pow / Num::from_integer(bi(2 * n as i64 + 1));
+        z_pow = round_to_epsilon(&(&z_pow * &z_sq), epsilon);
+        let term = round_to_epsilon(&(&z_pow / Num::from_integer(bi(2 * n as i64 + 1))), epsilon);
         result += &term;
         if &term.abs() < epsilon {
             break;
@@ -442,8 +443,11 @@ pub fn ln(x: &Num, epsilon: &Num) -> Result<Num, String> {
         k -= 1;
     }
 
-    let ln_y = ln_series(&y, epsilon);
-    let result = &ln_y + Num::from_integer(bi(k)) * ln2(epsilon);
+    // Work finer than asked, the more so the larger `k` multiplies ln(2).
+    let guard = 10 + k.unsigned_abs().to_string().len() as u32;
+    let work = epsilon / Num::from_integer(BigInt::from(10).pow(guard));
+    let ln_y = ln_series(&round_to_epsilon(&y, &work), &work);
+    let result = &ln_y + Num::from_integer(bi(k)) * ln2(&work);
 
     Ok(round_to_epsilon(&result, epsilon))
 }
@@ -453,8 +457,9 @@ pub fn logn(x: &Num, n: &Num, epsilon: &Num) -> Result<Num, String> {
     if n <= &Num::zero() || n == &Num::one() {
         return Err("logn: base must be positive and not 1".to_string());
     }
-    let ln_x = ln(x, epsilon)?;
-    let ln_n = ln(n, epsilon)?;
+    let fine = epsilon / Num::from_integer(BigInt::from(10).pow(10));
+    let ln_x = ln(x, &fine)?;
+    let ln_n = ln(n, &fine)?;
     Ok(round_to_epsilon(&(&ln_x / &ln_n), epsilon))
 }
 
