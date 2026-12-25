@@ -1423,9 +1423,10 @@ fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Set random seed
 fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("seed", a, 1)?;
-    let s = int(a, 0)?.to_u64().ok_or("seed: value out of range")?;
-    it.rng_seed = s;
-    Ok(Value::Number(Num::from_integer(BigInt::from(s as i64))))
+    // Any integer seeds it: the low 64 bits are taken.
+    let low = int(a, 0)?.magnitude().iter_u64_digits().next().unwrap_or(0);
+    it.rng_seed = low;
+    Ok(Value::Number(Num::from_integer(BigInt::from(low as i64))))
 }
 
 /// calc's `srand([seed, table or state])`, returning the state before. An

@@ -5023,3 +5023,8 @@ fn test_address_of_referred_argument_and_braces_through_a_value() {
 fn test_large_integer_power_of_a_complex_number() {
     assert_eq!(render("x = (1+1i)^(2^20); x == 2^(2^19)"), "1");
 }
+
+#[test]
+fn test_seed_takes_any_integer() {
+    assert_eq!(render("x = srand(2^95 - 19); x = seed(-7); 1"), "1");
+}
