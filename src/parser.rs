@@ -518,17 +518,7 @@ impl Parser {
         };
         let mut steps = Vec::new();
         if self.peek() == Some(&Tok::LBrace) {
-            self.pos += 1;
-            let mut fields = Vec::new();
-            while let Some(Tok::Ident(field)) = self.peek() {
-                fields.push(field.clone());
-                self.pos += 1;
-                if self.peek() == Some(&Tok::Comma) {
-                    self.pos += 1;
-                }
-            }
-            self.expect(Tok::RBrace)?;
-            steps.push(Expr::ObjDef(kind.clone(), fields));
+            steps.push(Expr::ObjDef(kind.clone(), self.parse_fields()?));
             // `obj t {a,b} = {1,2}` also gives an object, which becomes `.`.
             if self.peek() == Some(&Tok::Equal) && self.toks.get(self.pos + 1) == Some(&Tok::LBrace)
             {
@@ -569,6 +559,21 @@ impl Parser {
             1 => Ok(steps.remove(0)),
             _ => Ok(Expr::Block(steps)),
         }
+    }
+
+    /// The names in braces that define an object type.
+    fn parse_fields(&mut self) -> Result<Vec<String>, String> {
+        self.expect(Tok::LBrace)?;
+        let mut fields = Vec::new();
+        while let Some(Tok::Ident(field)) = self.peek() {
+            fields.push(field.clone());
+            self.pos += 1;
+            if self.peek() == Some(&Tok::Comma) {
+                self.pos += 1;
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(fields)
     }
 
     /// Whether `read` here is the command and not a variable of that name.
@@ -1427,10 +1432,16 @@ impl Parser {
                 self.parse_mat_shape()
             }
             Some(Tok::Ident(s)) if s == "obj" && matches!(self.peek(), Some(Tok::Ident(_))) => {
-                match self.advance() {
-                    Some(Tok::Ident(kind)) => Ok(Expr::ObjNew(kind)),
-                    _ => Err("expected object type name".to_string()),
+                let Some(Tok::Ident(kind)) = self.advance() else {
+                    return Err("expected object type name".to_string());
+                };
+                if self.peek() != Some(&Tok::LBrace) {
+                    return Ok(Expr::ObjNew(kind));
                 }
+                // `obj t {a,b}`, with values or not, defines the type too.
+                let define = Expr::ObjDef(kind.clone(), self.parse_fields()?);
+                let value = self.parse_initialisers(Expr::ObjNew(kind))?;
+                Ok(Expr::Block(vec![define, value]))
             }
             Some(Tok::Ident(s)) => Ok(Expr::Var(self.files.name(&s))),
             Some(Tok::LParen) => {
@@ -1522,6 +1533,33 @@ fn statics_ended(body: &Expr, name: &str) -> bool {
             statics_ended(then, name) || other.as_ref().is_some_and(|e| statics_ended(e, name))
         }
         _ => false,
+    }
+}
+
+/// The names that `body` declares global.
+pub fn globals_in(body: &Expr) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_globals(body, &mut names);
+    names
+}
+
+fn collect_globals(e: &Expr, names: &mut Vec<String>) {
+    match e {
+        Expr::Global(vars) => names.extend(vars.iter().map(|(n, _)| n.clone())),
+        Expr::Decl(Scope::Global, vars) => names.extend(vars.iter().map(|(n, _)| n.clone())),
+        Expr::Block(items) => items.iter().for_each(|e| collect_globals(e, names)),
+        Expr::If(_, then, other) => {
+            collect_globals(then, names);
+            if let Some(other) = other {
+                collect_globals(other, names);
+            }
+        }
+        Expr::While(_, body)
+        | Expr::For(.., body)
+        | Expr::CFor(.., body)
+        | Expr::DoWhile(body, _)
+        | Expr::Label(_, body) => collect_globals(body, names),
+        _ => {}
     }
 }
 

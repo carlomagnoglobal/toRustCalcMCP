@@ -300,6 +300,8 @@ pub struct Permissions {
 pub struct Interp {
     pub cfg: Config,
     pub global_vars: HashMap<String, Value>,
+    /// The user's functions, whose names are apart from those of variables.
+    pub functions: HashMap<String, Value>,
     pub scope_stack: Vec<HashMap<String, Value>>, // Stack of local scopes
     pub(crate) frames: Vec<Frame>,                // One for each local scope
     statics: HashMap<StaticKey, Value>,           // Kept between calls
@@ -360,6 +362,7 @@ impl Default for Interp {
         let mut it = Interp {
             cfg: Config::default(),
             global_vars: HashMap::new(),
+            functions: HashMap::new(),
             scope_stack: Vec::new(),
             frames: Vec::new(),
             statics: HashMap::new(),
@@ -481,6 +484,31 @@ fn slots(value: &mut Value) -> Option<&mut Vec<Value>> {
     }
 }
 
+/// Where a scanning function reads from.
+enum ScanSource {
+    Text(Vec<u8>),
+    /// The index of an open file.
+    File(usize),
+    Terminal,
+}
+
+/// Whether this is calc's form of a scanning function. The port's own form,
+/// with only a format, gives the values as a list.
+fn scans_into_variables(name: &str, args: &[Expr]) -> bool {
+    match name {
+        "scan" => !args.is_empty(),
+        "scanf" => args.len() > 1,
+        "strscan" | "fscan" => args.len() > 2 || args.get(1).is_some_and(writable),
+        "strscanf" | "fscanf" => args.len() > 2,
+        _ => false,
+    }
+}
+
+/// Whether a statement is `local ..`.
+fn declares_local(statement: &Expr) -> bool {
+    matches!(statement, Expr::Local(_) | Expr::Decl(Scope::Local, _))
+}
+
 /// Whether a statement only assigns. As in calc, such a statement prints
 /// nothing and its value does not become `.`.
 fn is_assignment(expr: &Expr) -> bool {
@@ -532,6 +560,8 @@ impl Interp {
             .get(name)
             .cloned()
             .or_else(|| (name == ".").then_some(Value::Null))
+            // The port's own: a function's name stands for the function.
+            .or_else(|| self.functions.get(name).cloned())
     }
 
     // Set a variable in the current scope
@@ -547,10 +577,11 @@ impl Interp {
             }
         }
         let is_global = self.global_vars.contains_key(&name);
+        let in_function = !self.frames.is_empty();
         if let Some(scope) = self
             .scope_stack
             .last_mut()
-            .filter(|s| !is_global || s.contains_key(&name))
+            .filter(|s| (in_function && !is_global) || s.contains_key(&name))
         {
             scope.insert(name, value);
         } else {
@@ -603,9 +634,8 @@ impl Interp {
 
     /// Remove the named user functions, or all of them when `names` is empty.
     fn undefine_functions(&mut self, names: &[String]) {
-        self.global_vars.retain(|name, value| {
-            !matches!(value, Value::Function(..)) || !(names.is_empty() || names.contains(name))
-        });
+        self.functions
+            .retain(|name, _| !names.is_empty() && !names.contains(name));
     }
 
     /// The number of global variables, not counting `.`.
@@ -803,7 +833,7 @@ impl Interp {
     /// The user's functions, by name, and how many arguments they take.
     pub fn functions(&self) -> impl Iterator<Item = (&String, usize)> {
         let mut all: Vec<_> = self
-            .global_vars
+            .functions
             .iter()
             .filter_map(|(name, value)| match value {
                 Value::Function(params, _) => Some((name, params.len())),
@@ -842,7 +872,7 @@ impl Interp {
         // As in calc, a variable does not hide a function of its name.
         self.get_var(name)
             .filter(is_function)
-            .or_else(|| self.global_vars.get(name).cloned().filter(is_function))
+            .or_else(|| self.functions.get(name).cloned())
     }
 
     /// The text of a value; an object with a `type_print` function prints itself.
@@ -985,30 +1015,34 @@ impl Interp {
         }
     }
 
-    /// `fscanf(file, format, a, b, ..)`: read into the variables, returning
-    /// how many were assigned, or null at the end of the file.
-    fn fscanf_into(&mut self, args: &[Expr]) -> Result<Value, String> {
-        let [file, format, targets @ ..] = args else {
-            return Err("fscanf: expected (file, format, ..)".to_string());
-        };
-        let Value::File(fd) = self.eval(file)? else {
-            return Err("E_FSCANF_1".to_string());
+    /// The `scanf` family with variables, as in `fscanf(file, format, a, b)`:
+    /// how many were assigned, or null at the end of the input.
+    fn scanf_into(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
+        let (source, args) = self.scan_source(name, args)?;
+        let [format, targets @ ..] = args else {
+            return Err(format!("{name}: missing format"));
         };
         let Value::Str(format) = self.eval(format)? else {
-            return Err("E_FSCANF_2".to_string());
+            return Err(match name {
+                "scanf" => "E_SCANF".to_string(),
+                _ => format!("E_{}_2", name.to_uppercase()),
+            });
         };
-        let slot = usize::try_from(fd - 3)
-            .ok()
-            .filter(|&i| i < self.open_files.len() && self.file_modes[i].read)
-            .ok_or("E_FSCANF_3")?;
-        let (path, position) = self.open_files[slot].clone();
-        let input = std::fs::read(path).map_err(|e| format!("fscanf: {e}"))?;
-        let position = usize::try_from(position).unwrap_or(usize::MAX);
+        let (input, position) = match &source {
+            ScanSource::Text(text) => (text.clone(), 0),
+            ScanSource::File(slot) => self.rest_of_file(name, *slot)?,
+            ScanSource::Terminal => {
+                let line = self.read_terminal(name, "")?;
+                (line.unwrap_or_default().into_bytes(), 0)
+            }
+        };
         if position >= input.len() {
             return Ok(Value::Null);
         }
         let (found, reached) = scan::scan(&input, position, format.as_bytes(), targets.len());
-        self.open_files[slot].1 = reached as u64;
+        if let ScanSource::File(slot) = source {
+            self.open_files[slot].1 = reached as u64;
+        }
         let count = found.len();
         for (target, value) in targets.iter().zip(found) {
             let value = match value {
@@ -1022,10 +1056,98 @@ impl Interp {
                     value
                 }
             };
+            self.store_scanned(target, value)?;
+        }
+        Ok(Value::Number(Num::from_integer(count.into())))
+    }
+
+    /// The `scan` family, as in `strscan(text, a, b)`: evaluate fields between
+    /// white space, giving their values to the variables, and count them.
+    fn scan_into(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
+        let (source, targets) = self.scan_source(name, args)?;
+        let (mut input, mut at) = match &source {
+            ScanSource::Text(text) => (text.clone(), 0),
+            ScanSource::File(slot) => self.rest_of_file(name, *slot)?,
+            ScanSource::Terminal => (Vec::new(), 0),
+        };
+        let mut count = 0;
+        for target in targets {
+            let blank = |c: &u8| c.is_ascii_whitespace();
+            loop {
+                while input.get(at).is_some_and(blank) {
+                    at += 1;
+                }
+                if at < input.len() || !matches!(source, ScanSource::Terminal) {
+                    break;
+                }
+                let Some(line) = self.read_terminal(name, "")? else {
+                    break;
+                };
+                (input, at) = (line.into_bytes(), 0);
+            }
+            let start = at.min(input.len());
+            while at < input.len() && !blank(&input[at]) {
+                at += 1;
+            }
+            if start == at.min(input.len()) {
+                break;
+            }
+            // Before evaluating, as the field may itself use the file.
+            if let ScanSource::File(slot) = source {
+                self.open_files[slot].1 = at as u64;
+            }
+            let field = String::from_utf8_lossy(&input[start..at]).into_owned();
+            let eval = *self.builtins.get("eval").ok_or("missing builtin")?;
+            let value = builtins::call(self, "eval", eval, &[Value::Str(field)])
+                .or_else(|message| self.raise_or("E_EVAL", &message))?;
+            self.store_scanned(target, value)?;
+            count += 1;
+        }
+        Ok(Value::Number(Num::from_integer(count.into())))
+    }
+
+    /// What a scanning function reads, and its arguments after that.
+    fn scan_source<'a>(
+        &mut self,
+        name: &str,
+        args: &'a [Expr],
+    ) -> Result<(ScanSource, &'a [Expr]), String> {
+        if name.starts_with("scan") {
+            return Ok((ScanSource::Terminal, args));
+        }
+        let [from, rest @ ..] = args else {
+            return Err(format!("{name}: nothing to scan"));
+        };
+        let site = name.to_uppercase();
+        let source = match self.eval(from)? {
+            Value::Str(text) if name.starts_with("str") => ScanSource::Text(text.into_bytes()),
+            _ if name == "strscan" => return Err("E_STRSCAN".to_string()),
+            Value::File(0) if name.starts_with('f') => ScanSource::Terminal,
+            Value::File(fd) if name.starts_with('f') => {
+                let readable = |&i: &usize| i < self.open_files.len() && self.file_modes[i].read;
+                let slot = usize::try_from(fd - 3).ok().filter(readable);
+                let missing = if name == "fscan" { 2 } else { 3 };
+                ScanSource::File(slot.ok_or_else(|| format!("E_{site}_{missing}"))?)
+            }
+            _ => return Err(format!("E_{site}_1")),
+        };
+        Ok((source, rest))
+    }
+
+    /// The contents of an open file and the position in it.
+    fn rest_of_file(&self, name: &str, slot: usize) -> Result<(Vec<u8>, usize), String> {
+        let (path, position) = &self.open_files[slot];
+        let input = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        Ok((input, usize::try_from(*position).unwrap_or(usize::MAX)))
+    }
+
+    /// Give a scanned value to its argument, if that is a variable.
+    fn store_scanned(&mut self, target: &Expr, value: Value) -> Result<(), String> {
+        if writable(target) {
             let place = self.resolve(target)?;
             self.store(&place, value)?;
         }
-        Ok(Value::Number(Num::from_integer(count.into())))
+        Ok(())
     }
 
     /// `quomod(x, y, q, r[, rnd])`: store the quotient and remainder in the
@@ -1487,9 +1609,9 @@ impl Interp {
                         let high = self.index_value(high)?;
                         (low.min(high), low.max(high))
                     }
-                    None if low > 0 => (0, low - 1),
-                    None if low < 0 => (low + 1, 0),
-                    None => return Err("matrix dimension of zero size".to_string()),
+                    // As in calc, the bounds are 0 and n - 1 in order, so
+                    // that `mat a[0]` has the elements -1 and 0.
+                    None => (0.min(low.saturating_sub(1)), 0.max(low.saturating_sub(1))),
                 };
                 let size = high
                     .checked_sub(low)
@@ -1591,15 +1713,31 @@ impl Interp {
         // The file's `static` names are its own.
         let mut names = Default::default();
         let lines = crate::parser::parse_within(&source, &mut names).map_err(fail)?;
-        let stmts: Vec<Expr> = lines.into_iter().flatten().collect();
         self.read_stack
             .push(path.parent().map(PathBuf::from).unwrap_or_default());
         let mut failed = None;
-        let result = self.run_statements(&stmts, |it, stmt, value| {
-            if let Err(e) = it.echo(stmt, &value) {
-                failed = failed.take().or(Some(e));
+        let mut result = Ok(());
+        for line in lines {
+            let ran = self.run_statements(&line, |it, stmt, value| {
+                if let Err(e) = it.echo(stmt, &value) {
+                    failed = failed.take().or(Some(e));
+                }
+            });
+            // As in calc, `.` changes with each line of a file too.
+            result = ran.map(|value| {
+                if let Some(value) = value {
+                    self.global_vars.insert(".".to_string(), value);
+                }
+            });
+            // `quit` in a function ends the line that called it.
+            if result.is_err() && self.halted == Some(Halt::Line) {
+                self.halted = None;
+                result = Ok(());
             }
-        });
+            if result.is_err() || failed.is_some() {
+                break;
+            }
+        }
         if let Some(e) = failed {
             self.read_stack.pop();
             return Err(e);
@@ -1610,7 +1748,7 @@ impl Interp {
             self.halted = None;
             return Ok(());
         }
-        result.map(|_| ())
+        result
     }
 
     /// `x = v` of an object whose type has a `_assign` function calls that,
@@ -1849,7 +1987,7 @@ impl Interp {
                 self.combine(*op, (l, lv), (r, rv))
             }
             Expr::Call(name, args)
-                if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
+                if name == "quomod" && args.len() >= 4 && self.function(name).is_none() =>
             {
                 self.quomod_into(args)
             }
@@ -1896,14 +2034,21 @@ impl Interp {
                 Ok(result)
             }
             Expr::Call(name, args)
-                if name == "fscanf" && args.len() > 2 && args[2..].iter().all(writable) =>
+                if scans_into_variables(name, args) && self.function(name).is_none() =>
             {
-                self.fscanf_into(args)
+                let scanned = match name.ends_with('f') {
+                    true => self.scanf_into(name, args),
+                    false => self.scan_into(name, args),
+                };
+                scanned.or_else(|message| match errors::code(&message) {
+                    Some(_) => self.raise_or(&message, &message),
+                    None => Err(message),
+                })
             }
             // `d2dms(x, d, m, s[, rnd])` and relatives store the parts.
             Expr::Call(name, args)
                 if builtins::split_shape(name).is_some_and(|(_, parts)| {
-                    args.len() > parts && self.get_var(name).is_none()
+                    args.len() > parts && self.function(name).is_none()
                 }) =>
             {
                 self.split_into(name, args)
@@ -1912,7 +2057,7 @@ impl Interp {
             Expr::Call(name, args)
                 if list_change(name, args.len())
                     && args.first().is_some_and(writable)
-                    && self.get_var(name).is_none()
+                    && self.function(name).is_none()
                     && matches!(self.eval(&args[0])?, Value::List(_)) =>
             {
                 self.change_list(name, args)
@@ -2006,7 +2151,12 @@ impl Interp {
                     Some(_) => "redefined",
                     None => "defined",
                 };
-                self.set_var(name.clone(), func);
+                self.functions.insert(name.clone(), func);
+                // As in calc, `global g` in the body makes `g` known at once.
+                for global in crate::parser::globals_in(body) {
+                    let zero = || Value::Number(Num::zero());
+                    self.global_vars.entry(global).or_insert_with(zero);
+                }
                 self.announce(&format!("{name}({}) {change}", params.join(",")));
                 Ok(Value::Null)
             }
@@ -2050,7 +2200,7 @@ impl Interp {
                     },
                     None => String::new(),
                 };
-                self.halted = Some(match (abort, self.scope_stack.is_empty()) {
+                self.halted = Some(match (abort, self.frames.is_empty()) {
                     (true, _) => Halt::Everything,
                     (false, true) => Halt::Input,
                     (false, false) => Halt::Line,
@@ -2093,6 +2243,15 @@ impl Interp {
                     self.eval(step)?;
                 }
                 Ok(Value::Null)
+            }
+            // `{ local i; .. }` outside functions has variables of its own.
+            Expr::Block(stmts)
+                if self.scope_stack.is_empty() && stmts.iter().any(declares_local) =>
+            {
+                self.scope_stack.push(HashMap::new());
+                let result = self.eval_raw(e);
+                self.scope_stack.pop();
+                result
             }
             Expr::Block(stmts) => {
                 let mut result = Value::Null;
@@ -2805,6 +2964,11 @@ impl Interp {
 
     /// Turn a failure into its error value where one is wanted.
     fn failure(&mut self, site: &str, args: &[Value], message: String) -> Result<Value, String> {
+        // A wrong number of arguments is a mistake in the script; calc does not
+        // even compile it.
+        if message.contains("() expects ") {
+            return Err(message);
+        }
         match errors::classify(site, args, &message) {
             Some(code) if self.wants_errors() => self.raise(code),
             _ => Err(message),
@@ -3028,7 +3192,7 @@ impl Interp {
             return Ok(Value::Number(Num::zero()));
         }
         let (re, im) = if real && y.0.is_integer() && x.1.is_zero() {
-            return Ok(Value::Number(number::pow(&x.0, &y.0)?));
+            return Ok(Value::Number(number::pow_int(&x.0, &y.0.to_integer())?));
         } else if real && y.0.is_integer() {
             complex_pow(x, &y.0)?
         } else {
@@ -3087,7 +3251,7 @@ fn divide(op: BinOp, x: &Num, y: &Num, mode: u8) -> Num {
         };
     }
     if op == BinOp::IntDiv {
-        number::appr(&(x / y), &Num::from_integer(1.into()), mode)
+        number::appr(x, y, mode) / y
     } else {
         x - number::appr(x, y, mode)
     }

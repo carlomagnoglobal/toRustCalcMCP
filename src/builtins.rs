@@ -344,15 +344,16 @@ fn f_sqrt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Some(Value::Null) | None => it.epsilon(),
         Some(_) => n(a, 1)?.clone(),
     };
-    if !eps.is_positive() || eps >= Num::one() {
-        return Err("sqrt: eps must be between 0 and 1".to_string());
+    if eps.is_zero() {
+        return Err("sqrt: eps must not be zero".to_string());
     }
     let z = match a.get(2) {
         Some(_) => int(a, 2)?,
         None => BigInt::from(config_number(it, "sqrt")),
     };
     let z = z.mod_floor(&BigInt::from(128)).to_u8().unwrap_or(0);
-    let fine = &eps * &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let small = eps.abs().min(Num::one());
+    let fine = &small * &small / Num::from_integer(BigInt::from(10).pow(10));
     let (mut re, mut im, exact) = square_root(&x, &y, &fine)?;
     if z & 64 != 0 {
         (re, im) = (-re, -im);
@@ -391,10 +392,16 @@ fn square_root(x: &Num, y: &Num, fine: &Num) -> Result<(Num, Num, bool), String>
     }
     let (size, first) = part(&(x * x + y * y))?;
     let two = Num::from_integer(BigInt::from(2));
-    let (re, second) = part(&((&size + x) / &two).abs())?;
-    let (im, third) = part(&((&size - x) / &two).abs())?;
+    // The larger part by a root, and from it the other, as a difference of
+    // near equals would lose its digits.
+    let (large, second) = part(&((&size + x.abs()) / &two))?;
+    let other = y.abs() / (&large * &two);
+    let (re, im) = match x.is_negative() {
+        true => (other, large),
+        false => (large, other),
+    };
     let im = if y.is_negative() { -im } else { im };
-    Ok((re, im, first && second && third))
+    Ok((re, im, first && second))
 }
 
 // Nth root
@@ -1720,6 +1727,13 @@ fn f_systime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_ctime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    // calc's form, for the time now, ends in a new line.
+    if a.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        return Ok(Value::Str(number::ctime(now)? + "\n"));
+    }
     argc("ctime", a, 1)?;
     let timestamp = int(a, 0)?.to_i64().ok_or("ctime: timestamp out of range")?;
     let result = number::ctime(timestamp)?;
@@ -2528,7 +2542,7 @@ fn f_quo(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(if y.is_zero() {
         Num::zero()
     } else {
-        number::appr(&(x / y), &Num::one(), mode)
+        number::appr(x, y, mode) / y
     }))
 }
 
@@ -3029,7 +3043,9 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         }
         return Ok(Value::List(joined));
     }
-    argc("join", a, 2)?;
+    if a.len() != 2 {
+        return Err("join: arguments must be lists".to_string());
+    }
     let sep = match &a[1] {
         Value::Str(s) => s.clone(),
         _ => return Err("join: separator must be a string".to_string()),
@@ -3140,6 +3156,8 @@ fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let a = match a {
         [] => &unnamed[..],
         [Value::Str(s)] if s.is_empty() => &unnamed[..],
+        [Value::Str(_)] => a,
+        [_] => &unnamed[..],
         _ => a,
     };
     // calc's form takes only the message and picks the next free code.
@@ -3411,22 +3429,16 @@ fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // files([fd]): list of open descriptors, or the filename of one descriptor
 fn f_files(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("files", a, 0, 1)?;
+    // The number of files that calc can have open.
     if a.is_empty() {
-        let fds: Vec<Value> = (0..it.open_files.len())
-            .filter(|&i| !it.open_files[i].0.is_empty())
-            .map(|i| Value::File(i as i64 + 3))
-            .collect();
-        return Ok(Value::List(fds));
+        return Ok(integer(BigInt::from(20)));
     }
     let fd = fd_arg("files", a)?;
-    // 0, 1 and 2 are the standard streams.
-    if (0..3).contains(&fd) {
-        return Ok(Value::File(fd));
-    }
-    match fd_index("files", it, fd) {
-        Ok(_) => Ok(Value::File(fd)),
-        Err(_) => Ok(Value::Null),
-    }
+    // Any file that has been opened, though it may be closed by now.
+    Ok(match (0..it.next_fd).contains(&fd) {
+        true => Value::File(fd),
+        false => Value::Null,
+    })
 }
 
 // isatty(fd): 1 if the descriptor is a terminal (only possible for std fds)
@@ -3717,7 +3729,19 @@ fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Rewind file to beginning
 fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("rewind", a, 1)?;
+    // Without arguments every open file, and otherwise each one given.
+    if a.is_empty() {
+        for file in &mut it.open_files {
+            file.1 = 0;
+        }
+        return Ok(Value::Null);
+    }
+    if a.len() > 1 {
+        for file in a {
+            f_rewind(it, std::slice::from_ref(file))?;
+        }
+        return Ok(Value::Null);
+    }
     let fd = fd_arg("rewind", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
@@ -4264,7 +4288,8 @@ fn f_blocks(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 /// Free every named block, returning how many there were.
 fn f_free(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("free", a, 0)?;
+    // `free(x, ..)` of variables has cleared them before this.
+    let _ = a;
     let count = live_blocks(it);
     it.named_blocks.iter().for_each(Block::free);
     Ok(integer(BigInt::from(count)))
@@ -7167,7 +7192,8 @@ fn f_test(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // null(): the null value
 fn f_null(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("null", a, 0)?;
+    // Its arguments are evaluated for what they do.
+    let _ = a;
     Ok(Value::Null)
 }
 
@@ -7302,7 +7328,7 @@ fn f_vars(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_isdefined(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isdefined", a, 1)?;
     let name = str_arg("isdefined", a, 0)?;
-    let kind = if matches!(it.global_vars.get(name), Some(Value::Function(..))) {
+    let kind = if it.functions.contains_key(name) {
         2
     } else {
         i64::from(it.builtins.contains_key(name))
@@ -7318,6 +7344,7 @@ fn f_defined(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     let exists = it.global_vars.contains_key(&name)
+        || it.functions.contains_key(&name)
         || it
             .scope_stack
             .iter()
@@ -7339,6 +7366,7 @@ fn f_undefine(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     it.global_vars.remove(&name);
+    it.functions.remove(&name);
     Ok(Value::Number(Num::zero()))
 }
 
@@ -7959,13 +7987,13 @@ fn f_variance(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Calculate standard deviation of list
-fn f_stdev(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_stdev(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("stdev", a, 1)?;
-    let variance = f_variance(_it, a)?;
+    let variance = f_variance(it, a)?;
 
     match variance {
         Value::Number(v) => {
-            let result = number::sqrt(&v, &Num::from_float(1e-15).unwrap())?;
+            let result = number::sqrt(&v, &it.cfg.epsilon)?;
             Ok(Value::Number(result))
         }
         _ => Ok(variance),
@@ -8124,7 +8152,7 @@ fn f_popcount(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Root mean square
-fn f_rms(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rms(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rms", a, 1)?;
     let items = match &a[0] {
         Value::List(items) => items.clone(),
@@ -8150,12 +8178,12 @@ fn f_rms(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
 
     let mean_sq = &sum / &Num::from_integer(BigInt::from(count));
-    let result = number::sqrt(&mean_sq, &Num::from_float(1e-15).unwrap())?;
+    let result = number::sqrt(&mean_sq, &it.cfg.epsilon)?;
     Ok(Value::Number(result))
 }
 
 // Geometric mean
-fn f_gmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_gmean(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("gmean", a, 1)?;
     let items = match &a[0] {
         Value::List(items) => items.clone(),
@@ -8185,15 +8213,11 @@ fn f_gmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     // nth root using root function
     let n_inv = Num::from_integer(BigInt::from(1)) / &Num::from_integer(BigInt::from(count));
-    let result = number::pow(&product, &n_inv)?;
-    Ok(Value::Number(result))
+    it.power_of((product, Num::zero()), (n_inv, Num::zero()))
 }
 
 // Harmonic mean
 fn f_hmean(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Err("hmean: expects at least 1 argument".to_string());
-    }
     fn flatten(a: &[Value], out: &mut Vec<Value>) {
         for v in a {
             match v {
@@ -8495,7 +8519,7 @@ fn f_dot(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Vector norm (magnitude)
-fn f_norm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_norm(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("norm", a, 1)?;
     let v = match &a[0] {
         Value::List(items) => items.clone(),
@@ -8515,7 +8539,7 @@ fn f_norm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         }
     }
 
-    let result = number::sqrt(&sum, &Num::from_float(1e-15).unwrap())?;
+    let result = number::sqrt(&sum, &it.cfg.epsilon)?;
     Ok(Value::Number(result))
 }
 
@@ -8972,6 +8996,18 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
 }
 
 fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    let result = call_checked(it, name, f, a);
+    // Some take more forms here than in calc, so only a failure is explained.
+    match &result {
+        Err(_) => match crate::argcheck::wrong_count(name, a.len()) {
+            Some(complaint) => Err(complaint),
+            None => result,
+        },
+        Ok(_) => result,
+    }
+}
+
+fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
     if it.wants_errors() {
         if let Some(error) = crate::argcheck::check(name, a) {
             return Err(error);

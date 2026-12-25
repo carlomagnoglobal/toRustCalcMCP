@@ -129,21 +129,7 @@ pub fn pow_int(base: &Num, exp: &BigInt) -> Result<Num, String> {
     Ok(if neg { result.recip() } else { result })
 }
 
-/// General power. Integer exponents are exact; otherwise we approximate via f64.
-pub fn pow(base: &Num, exp: &Num) -> Result<Num, String> {
-    if exp.is_integer() {
-        return pow_int(base, &exp.to_integer());
-    }
-    let b = base.to_f64().ok_or("base out of f64 range")?;
-    let e = exp.to_f64().ok_or("exponent out of f64 range")?;
-    let r = b.powf(e);
-    if !r.is_finite() {
-        return Err("power result is not finite".into());
-    }
-    Num::from_float(r).ok_or_else(|| "could not represent power result".into())
-}
-
-/// Square root to within `epsilon`, computed by Newton's method on rationals.
+/// Square root to within `epsilon`.
 /// Perfect squares return exactly.
 pub fn sqrt(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_negative() {
@@ -160,26 +146,16 @@ pub fn sqrt(x: &Num, epsilon: &Num) -> Result<Num, String> {
             return Ok(Num::from_integer(r));
         }
     }
-    // Initial guess from f64 (good to ~15 digits), then refine.
-    let mut g = match x.to_f64().map(|v| v.sqrt()) {
-        Some(v) if v.is_finite() && v > 0.0 => {
-            Num::from_float(v).unwrap_or_else(|| x.clone() / Num::from_integer(bi(2)))
-        }
-        _ => x.clone() / Num::from_integer(bi(2)),
-    };
-    let two = Num::from_integer(bi(2));
-    let work = epsilon / Num::from_integer(bi(10_000_000_000));
-    for _ in 0..200 {
-        // Each step would otherwise double the digits of the fraction.
-        let next = (&g + x / &g) / &two;
-        let next = round_to_epsilon(&next, &work);
-        let diff = (&next * &next - x).abs();
-        g = next;
-        if &diff < epsilon {
-            break;
-        }
+    // So does a square fraction, before the rounding.
+    let (over, under) = (x.numer().sqrt(), x.denom().sqrt());
+    if &over * &over == *x.numer() && &under * &under == *x.denom() {
+        return Ok(round_to_epsilon(&Num::new(over, under), epsilon));
     }
-    Ok(round_to_epsilon(&g, epsilon))
+    // The whole root of x * 4^bits is the root of x in units of 2^-bits.
+    let bits = (precision(epsilon)? + 34).max(0) as usize;
+    let root = ((x.numer() << (2 * bits)) / x.denom()).sqrt();
+    let root = Num::new(root, BigInt::from(1) << bits);
+    Ok(round_to_epsilon(&root, epsilon))
 }
 
 /// Complex square root: returns (real, imaginary) parts.

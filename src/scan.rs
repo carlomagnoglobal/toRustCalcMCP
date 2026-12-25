@@ -57,12 +57,15 @@ pub fn scan(input: &[u8], mut at: usize, format: &[u8], wanted: usize) -> (Vec<S
             f += 1;
         }
         let limit = if width == 0 { usize::MAX } else { width };
-        // Anything before the letter that names the conversion is ignored.
-        while format.get(f).is_some_and(|c| !b"csnferi[".contains(c)) {
-            f += 1;
-        }
-        let Some(&kind) = format.get(f) else { break };
+        // As in calc, the scan ends at the end of the input or at a letter
+        // that names no conversion, `d` among them.
+        let Some(&kind) = format.get(f).filter(|c| b"csnferi[".contains(c)) else {
+            break;
+        };
         f += 1;
+        if at >= input.len() {
+            break;
+        }
         if !skip && found.len() == wanted {
             break;
         }
@@ -71,6 +74,9 @@ pub fn scan(input: &[u8], mut at: usize, format: &[u8], wanted: usize) -> (Vec<S
             b'c' => Scanned::Text(take(&mut at, width.max(1), &|_| true)),
             b's' => {
                 skip_space(&mut at);
+                if at >= input.len() {
+                    break;
+                }
                 Scanned::Text(take(&mut at, limit, &|c| !space(&c)))
             }
             b'[' => {
