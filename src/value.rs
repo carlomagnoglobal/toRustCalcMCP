@@ -108,8 +108,7 @@ impl Atom {
     }
 }
 
-/// An association, in the order of its indices.
-pub type Assoc = std::collections::BTreeMap<Vec<Atom>, Value>;
+pub use crate::assoc::Assoc;
 
 /// What `protect()` can forbid; see `help protect`.
 pub mod guard {
@@ -276,7 +275,7 @@ impl Value {
             Value::List(items) if items.is_empty() => matrix::list_text(items, cfg),
             Value::List(items) => framed(matrix::list_text(items, cfg), cfg),
             Value::Hash(map) => framed(matrix::assoc_text(map, cfg), cfg),
-            Value::Settings(_) => "config state".to_string(),
+            Value::Settings(all) => matrix::settings_text(all, cfg),
             Value::Block(b) => b.show(),
             Value::Pointer(_) | Value::Literal(_) => "ptr".to_string(),
             Value::Rand(_) => "RAND state".to_string(),
@@ -287,7 +286,7 @@ impl Value {
 
 /// One real number in the given display mode.
 fn framed(text: String, cfg: &Config) -> String {
-    match cfg.framed {
+    match cfg.framed && cfg.maxprint > 0 {
         true => format!("\n{text}\n"),
         false => text,
     }

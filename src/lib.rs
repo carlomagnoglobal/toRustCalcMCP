@@ -4,6 +4,7 @@
 
 pub const RCALC_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod assoc;
 pub mod block;
 pub mod blum;
 pub mod builtins;
@@ -25,6 +26,7 @@ pub mod place;
 pub mod rand;
 pub mod scan;
 pub mod sha1;
+pub mod show;
 pub mod value;
 
 /// Run `f` on a thread whose stack is large enough for the evaluator's deepest

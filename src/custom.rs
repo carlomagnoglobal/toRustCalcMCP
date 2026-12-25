@@ -10,7 +10,7 @@ use num_traits::{Signed, ToPrimitive};
 /// Name, fewest and most arguments (`None` for any number), and what it does.
 type Entry = (&'static str, usize, Option<usize>, &'static str);
 
-const FUNCTIONS: [Entry; 7] = [
+pub const FUNCTIONS: [Entry; 7] = [
     ("argv", 0, None, "describe the arguments and count them"),
     ("devnull", 0, None, "do nothing"),
     ("help", 1, Some(1), "describe a custom function"),

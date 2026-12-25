@@ -27,6 +27,8 @@ pub struct Matrix {
 /// An object type made by `obj name {a, b}`.
 #[derive(Debug, PartialEq)]
 pub struct ObjType {
+    /// How many types were defined before this one.
+    pub index: usize,
     pub name: String,
     pub fields: Vec<String>,
 }
@@ -150,16 +152,25 @@ fn element_text(v: &Value, cfg: &Config) -> String {
         Value::Str(s) => format!("\"{}\"", s.split('\0').next().unwrap_or_default()),
         Value::Matrix(m) => matrix_header(m),
         Value::List(items) => format!("list {}", counts(items.len(), items)),
+        Value::Hash(map) => assoc_header(map),
         other => other.render(cfg),
     }
 }
 
-/// The header and first sixteen lines of a listing.
-fn listing(header: String, lines: impl ExactSizeIterator<Item = String>) -> String {
+fn assoc_header(map: &Assoc) -> String {
+    let plural = if map.len() == 1 { "" } else { "s" };
+    format!("assoc ({} element{plural})", map.len())
+}
+
+/// The header and as many lines of a listing as `config("maxprint")` allows.
+fn listing(header: String, lines: impl ExactSizeIterator<Item = String>, most: usize) -> String {
+    if most == 0 {
+        return header;
+    }
     let total = lines.len();
     let mut out = vec![header];
-    out.extend(lines.take(16));
-    if total > 16 {
+    out.extend(lines.take(most));
+    if total > most {
         out.push("  ...".to_string());
     }
     if total > 0 {
@@ -174,7 +185,7 @@ pub fn matrix_text(m: &Matrix, cfg: &Config) -> String {
         let indices: Vec<String> = m.indices(at).iter().map(i64::to_string).collect();
         format!("  [{}] = {}", indices.join(","), element_text(value, cfg))
     });
-    listing(matrix_header(m), lines)
+    listing(matrix_header(m), lines, cfg.maxprint)
 }
 
 /// calc's listing of a list.
@@ -183,21 +194,47 @@ pub fn list_text(items: &[Value], cfg: &Config) -> String {
         .iter()
         .enumerate()
         .map(|(at, value)| format!("\t[[{at}]] = {}", element_text(value, cfg)));
-    listing(format!("list {}", counts(items.len(), items)), lines)
+    listing(
+        format!("list {}", counts(items.len(), items)),
+        lines,
+        cfg.maxprint,
+    )
 }
 
-/// calc's listing of an association, here in key order.
+/// calc's listing of an association, in its own order.
 pub fn assoc_text(map: &Assoc, cfg: &Config) -> String {
-    let plural = if map.len() == 1 { "" } else { "s" };
-    let mut out = vec![format!("  assoc ({} element{plural}):", map.len())];
-    out.extend(map.iter().take(16).map(|(key, value)| {
-        let indices: Vec<String> = key.iter().map(|k| element_text(&k.value(), cfg)).collect();
+    if cfg.maxprint == 0 {
+        return assoc_header(map);
+    }
+    // calc shows the indices as fractions.
+    let exact = Config {
+        mode: crate::config::Mode::Frac,
+        ..cfg.clone()
+    };
+    let mut out = vec![format!("  {}:", assoc_header(map))];
+    out.extend(map.iter().take(cfg.maxprint).map(|(key, value)| {
+        let indices = key.iter().map(|k| element_text(&k.value(), &exact));
+        let indices: Vec<String> = indices.collect();
         format!("  [{}] = {}", indices.join(","), element_text(value, cfg))
     }));
-    if map.len() > 16 {
+    if map.len() > cfg.maxprint {
         out.push("  ...".to_string());
     }
     out.join("\n")
+}
+
+/// calc's listing of its settings, one to a line.
+pub fn settings_text(settings: &Assoc, cfg: &Config) -> String {
+    let own = |item: &&&str| !matches!(**item, "ibase" | "obase");
+    let lines = crate::builtins::CONFIG_ITEMS
+        .iter()
+        .filter(own)
+        .map(|item| {
+            let value = settings.get(&[crate::value::Atom::Str(item.to_string())]);
+            let text = value.map_or(String::new(), |v| element_text(v, cfg));
+            format!("{item:<16}{text}")
+        });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 pub fn object_text(o: &Object, cfg: &Config) -> String {

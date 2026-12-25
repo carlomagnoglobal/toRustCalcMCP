@@ -4450,6 +4450,107 @@ fn test_values_that_used_to_hang_are_errors() {
 }
 
 #[test]
+fn test_association_order_and_hash() {
+    // Each result is what calc 2.15.1 gives.
+    let fill = |n: usize| format!("a = assoc(); for (i = 0; i < {n}; i++) a[i] = i; ");
+    for (n, src, expected) in [
+        (90, "print a[[0]], a[[1]], a[[2]], a[[3]]", "72 39 6 71"),
+        (
+            90,
+            "print search(a, 40), rsearch(a, 40), size(a)",
+            "88 88 90",
+        ),
+        (
+            2600,
+            "print a[[0]], a[[1]], a[[100]], a[[2599]]",
+            "1065 1848 1838 2395",
+        ),
+        (
+            2600,
+            "b = a; print b[[0]], b[[1]], b[[100]], b == a",
+            "791 539 781 1",
+        ),
+    ] {
+        assert_eq!(render(&(fill(n) + src)), expected, "{n}: {src}");
+    }
+    for (src, expected) in [
+        ("mat m[2] = {1,2}; print hash(m)", "2802284220"),
+        ("mat m[-1:2,3:9]; print hash(m)", "2976681186"),
+        ("a = assoc(); a[1] = 2; print hash(a)", "218917302"),
+        (
+            "print hash(files(0)), hash(files(1))",
+            "252472541 252472540",
+        ),
+        (
+            "print hash(blk(3)), hash(\"\\351\")",
+            "1253111735 4210270966",
+        ),
+    ] {
+        assert_eq!(render(src), expected, "{src}");
+    }
+}
+
+#[test]
+fn test_config_checks_and_effects() {
+    assert_eq!(
+        render("c = config(\"maxprint\", 2); print list(1,2,3)"),
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 1\n\t[[1]] = 2\n  ..."
+    );
+    assert_eq!(
+        render("c = config(\"triground\", 1); print sin(1), exp(1)"),
+        "0.84147098480789650666 2.71828182845904523536"
+    );
+    assert_eq!(
+        render("c = config(\"blkbase\", \"oct\"); print config(\"blkbase\"), config(\"maxerr\")"),
+        "octal 20"
+    );
+    let all = render("config(\"all\")");
+    assert!(all.starts_with("mode            \"real\"\nmode2           \"off\""));
+    assert!(all.ends_with("hz              0"));
+    for src in [
+        "config(\"tilde\", \"maybe\")",
+        "config(\"version\", \"x\")",
+        "config(\"mod\", -1)",
+        "config(\"blkfmt\", \"nope\")",
+        "config(\"mul2\", 1)",
+    ] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn test_show() {
+    for (src, expected) in [
+        (
+            "define g(a, b) = a; define f(x) = x; show func",
+            "Name\tArguments\n----\t---------\nf           \t1 \ng           \t2 \nNumber: 2",
+        ),
+        ("obj p {a, b}; show objtypes", "\tp\t{a,b}"),
+        ("e = newerror(\"boo\"); show errors", "20000: boo"),
+        (
+            "b = blk(\"nm\", 4); show blocks",
+            " id   name\n----  -----\n  0   nm\n",
+        ),
+        (
+            "x = 33/7; h = 2^100; s = \"abc\"; show globals",
+            "Name    Level    Type\n----    -----    -----\n\
+             h          0     real = (31)             12676506002282...01496703205376\n\
+             s          0     string = \"abc\"\n\
+             x          0     real = (2/1)            33/7\nNumber: 3",
+        ),
+    ] {
+        assert_eq!(
+            render(src).trim_end_matches('\n'),
+            expected.trim_end_matches('\n'),
+            "{src}"
+        );
+    }
+    for src in ["show opcodes", "show xyzw", "show obj", "show custom"] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
+}
+
+#[test]
 fn test_protect() {
     // Each result is what calc 2.15.1 gives.
     for (src, expected) in [

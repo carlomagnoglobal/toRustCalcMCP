@@ -74,7 +74,7 @@ fn child<'a>(
         (Value::Hash(map), Access::Index(all)) => {
             let key = all[used..].to_vec();
             if create {
-                Ok((map.entry(key).or_insert(Value::Null), 0))
+                Ok((map.element(key), 0))
             } else {
                 Ok((map.get_mut(&key).ok_or(NO_ELEMENT)?, 0))
             }
@@ -774,14 +774,49 @@ impl Interp {
             (_, Value::File(fd)) => self.file_details(*fd)?,
             _ => self.show(value)?,
         };
+        let shown = !matches!(stmt, Expr::Print(..));
+        if shown && self.console && builtins::config_number(self, "tab") != 0 {
+            self.emit("\t");
+        }
         let open = matches!(stmt, Expr::Print(_, Some(_)));
         self.emit(&(text + if open { "" } else { "\n" }));
         Ok(())
     }
 
+    /// The global variables, by name.
+    pub fn variables(&self) -> impl Iterator<Item = (&String, &Value)> {
+        let mut all: Vec<_> = self.global_vars.iter().collect();
+        all.retain(|(name, value)| *name != "." && !matches!(value, Value::Function(..)));
+        all.sort_by_key(|(name, _)| *name);
+        all.into_iter()
+            .map(|(name, value)| (name, value.bare_ref()))
+    }
+
+    /// The `static` variables of functions, by name.
+    pub fn static_variables(&self) -> impl Iterator<Item = (&String, &Value)> {
+        let mut all: Vec<_> = self.statics.iter().collect();
+        all.sort_by_key(|((_, name), _)| name);
+        all.into_iter()
+            .map(|((_, name), value)| (name, value.bare_ref()))
+    }
+
+    /// The user's functions, by name, and how many arguments they take.
+    pub fn functions(&self) -> impl Iterator<Item = (&String, usize)> {
+        let mut all: Vec<_> = self
+            .global_vars
+            .iter()
+            .filter_map(|(name, value)| match value {
+                Value::Function(params, _) => Some((name, params.len())),
+                _ => None,
+            })
+            .collect();
+        all.sort();
+        all.into_iter()
+    }
+
     /// An open file as a statement of its own shows it.
-    fn file_details(&mut self, fd: i64) -> Result<String, String> {
-        let name = self.show(&Value::File(fd))?;
+    pub fn file_details(&self, fd: i64) -> Result<String, String> {
+        let name = self.file_name(fd);
         let at = usize::try_from(fd - 3).ok();
         let file = at.and_then(|at| Some((self.open_files.get(at)?, self.file_modes.get(at)?)));
         Ok(match (fd, file) {
@@ -838,18 +873,23 @@ impl Interp {
         }
         // calc prints the name of a file, or nothing once it is closed.
         if let Value::File(fd) = value {
-            let name = match fd {
-                0 => "(stdin)",
-                1 => "(stdout)",
-                2 => "(stderr)",
-                _ => usize::try_from(fd - 3)
-                    .ok()
-                    .and_then(|at| self.open_files.get(at))
-                    .map_or("", |file| &file.0),
-            };
-            return Ok(format!("\"{name}\""));
+            return Ok(self.file_name(*fd));
         }
         Ok(value.render(&self.cfg))
+    }
+
+    /// The name of an open file in quotes.
+    fn file_name(&self, fd: i64) -> String {
+        let name = match fd {
+            0 => "(stdin)",
+            1 => "(stdout)",
+            2 => "(stderr)",
+            _ => usize::try_from(fd - 3)
+                .ok()
+                .and_then(|at| self.open_files.get(at))
+                .map_or("", |file| &file.0),
+        };
+        format!("\"{name}\"")
     }
 
     /// Call a function value (user-defined) with the given arguments.
@@ -1418,7 +1458,7 @@ impl Interp {
                     }
                     continue;
                 }
-                other => self.eval_raw(other)?,
+                other => self.eval_copy(other)?,
             };
             if let Err(error) = set_item(&mut value, at, new) {
                 self.note(&error)?;
@@ -1607,6 +1647,21 @@ impl Interp {
         self.eval_raw(e).map(Value::bare)
     }
 
+    /// The value as a variable or argument gets it, status and all.
+    fn eval_copy(&mut self, e: &Expr) -> Result<Value, String> {
+        let value = self.eval_raw(e)?;
+        Ok(match value.bare_ref() {
+            Value::Hash(_) if writable(e) => {
+                let status = value.status();
+                match value.bare() {
+                    Value::Hash(map) => Value::Hash(map.copied()).guarded(status),
+                    other => other,
+                }
+            }
+            _ => value,
+        })
+    }
+
     /// The value with the status it is stored with, for where it is copied.
     fn eval_raw(&mut self, e: &Expr) -> Result<Value, String> {
         match e {
@@ -1644,7 +1699,7 @@ impl Interp {
                     self.set_var(name.clone(), new.clone());
                     return Ok(new);
                 }
-                let v = self.catching(|it| it.eval_raw(rhs))?;
+                let v = self.catching(|it| it.eval_copy(rhs))?;
                 if let Some(result) = self.assign_object(name, v.bare_ref()) {
                     return result;
                 }
@@ -1691,7 +1746,7 @@ impl Interp {
                         self.put(&place, new.clone())?;
                         return Ok(new);
                     }
-                    other => self.eval_raw(other)?,
+                    other => self.eval_copy(other)?,
                 };
                 if new.status() & guard::NO_ASSIGN_FROM != 0 && writable(rhs) {
                     return self.raise_or("E_ASSIGN_6", "the value is protected");
@@ -1751,7 +1806,9 @@ impl Interp {
                     }
                     Some(_) => {}
                     None => {
+                        let index = self.obj_types.get(name).map(|kind| kind.index);
                         let kind = ObjType {
+                            index: index.unwrap_or(self.obj_types.len()),
                             name: name.clone(),
                             fields: fields.clone(),
                         };
@@ -1906,9 +1963,17 @@ impl Interp {
             Expr::Call(name, args) => {
                 // These look at error values, so they capture them.
                 let inspects = matches!(name.as_str(), "iserror" | "errsym" | "strerror");
+                // Only a function of the user's gets copies.
+                let copies = name == "list" || self.function(name).is_some();
                 let eval_args = |it: &mut Self| {
                     args.iter()
-                        .map(|a| it.eval_raw(a))
+                        .map(|a| {
+                            if copies {
+                                it.eval_copy(a)
+                            } else {
+                                it.eval_raw(a)
+                            }
+                        })
                         .collect::<Result<Vec<Value>, String>>()
                 };
                 let argv = match inspects {
@@ -2056,6 +2121,11 @@ impl Interp {
                 Ok(Value::Null)
             }
             Expr::Label(_, statement) => self.exec(statement),
+            Expr::Show(what) => {
+                let text = crate::show::show(self, what)?;
+                self.emit(&text);
+                Ok(Value::Null)
+            }
             Expr::Undefine(names) => {
                 // As in calc, naming something that is not a function is harmless.
                 let known = |name: &&String| self.function(name).is_some();
@@ -2108,7 +2178,7 @@ impl Interp {
             }
             Expr::Return(value) => {
                 let value = match value {
-                    Some(e) => self.eval_raw(e)?,
+                    Some(e) => self.eval_copy(e)?,
                     None => Value::Null,
                 };
                 self.flow = Some(Flow::Return(value));
@@ -2187,7 +2257,7 @@ impl Interp {
     fn change_list(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
         let mut values = Vec::new();
         for a in &args[1..] {
-            values.push(self.eval_raw(a)?);
+            values.push(self.eval_copy(a)?);
         }
         let place = self.resolve(&args[0])?;
         let Value::List(items) = self.at(&place, false)? else {

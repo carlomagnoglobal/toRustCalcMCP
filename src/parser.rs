@@ -62,6 +62,7 @@ pub enum Expr {
     Break,
     Continue,
     Step(String, i8, bool),        // name, +1 or -1, prefix
+    Show(String),                  // what `show` is to list
     Undefine(Vec<String>),         // user functions to remove; empty for all
     DoWhile(Box<Expr>, Box<Expr>), // body, cond
     /// The value and each `case` (`None` for `default`) with its statements.
@@ -641,6 +642,15 @@ impl Parser {
         // `undefine("x")` is still the builtin that deletes a variable.
         if undefine && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_) | Tok::Star)) {
             return self.parse_undefine();
+        }
+        if let (Some(Tok::Ident(show)), Some(Tok::Ident(what))) =
+            (self.peek(), self.toks.get(self.pos + 1))
+        {
+            if show == "show" {
+                let what = what.clone();
+                self.pos += 2;
+                return Ok(Expr::Show(what));
+            }
         }
         // `name: statement` is a label to `goto`.
         if let (Some(Tok::Ident(label)), Some(Tok::Colon)) =

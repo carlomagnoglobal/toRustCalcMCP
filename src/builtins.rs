@@ -2,7 +2,7 @@
 
 use crate::block::{self, copy_into, Block};
 use crate::blum::{self, Blum};
-use crate::config::{Config, Mode};
+use crate::config::Mode;
 use crate::errors;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
@@ -1678,60 +1678,60 @@ fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // config(name [, value]): read or set a named config item; returns the old value
 /// The settings `config("all")` saves and restores.
-const CONFIG_ITEMS: [&str; 53] = [
+pub const CONFIG_ITEMS: [&str; 53] = [
     "mode",
     "mode2",
     "display",
     "epsilon",
     "ibase",
     "obase",
-    "tilde",
-    "tilde_space",
-    "leadzero",
-    "fullzero",
-    "outround",
-    "fraction_space",
-    "complex_space",
-    "mod",
-    "quo",
-    "quomod",
-    "round",
-    "appr",
-    "cfappr",
-    "cfsim",
-    "sqrt",
-    "triground",
+    "trace",
     "maxprint",
-    "maxscan",
     "mul2",
     "sq2",
     "pow2",
     "redc2",
+    "tilde",
+    "tilde_space",
+    "fraction_space",
+    "complex_space",
     "tab",
-    "trace",
-    "baseb",
+    "quomod",
+    "quo",
+    "mod",
+    "sqrt",
+    "appr",
+    "cfappr",
+    "cfsim",
+    "outround",
+    "round",
+    "triground",
+    "leadzero",
+    "fullzero",
+    "maxscan",
+    "prompt",
+    "more",
     "blkmaxprint",
     "blkverbose",
-    "allow_custom",
-    "compile_custom",
-    "hz",
-    "windows",
-    "cygwin",
-    "verbose_quit",
-    "redecl_warn",
-    "dupvar_warn",
+    "blkbase",
+    "blkfmt",
     "resource_debug",
     "lib_debug",
     "calc_debug",
     "user_debug",
-    "basename",
-    "blkbase",
-    "blkfmt",
+    "verbose_quit",
     "ctrl_d",
-    "more",
-    "prompt",
     "program",
+    "basename",
+    "windows",
+    "cygwin",
+    "compile_custom",
+    "allow_custom",
     "version",
+    "baseb",
+    "redecl_warn",
+    "dupvar_warn",
+    "hz",
 ];
 
 /// calc's settings kept as plain numbers, with their defaults. `mod`, `quo`,
@@ -1782,6 +1782,58 @@ const CONFIG_STRINGS: [(&str, &str); 8] = [
     ("version", "2.15.1.0"),
 ];
 
+/// The settings that are on or off.
+const CONFIG_FLAGS: [&str; 5] = [
+    "tab",
+    "blkverbose",
+    "verbose_quit",
+    "redecl_warn",
+    "dupvar_warn",
+];
+
+/// Those a program can only read.
+const CONFIG_FIXED: [&str; 9] = [
+    "program",
+    "basename",
+    "windows",
+    "cygwin",
+    "compile_custom",
+    "allow_custom",
+    "version",
+    "baseb",
+    "hz",
+];
+
+/// calc's names for the values of the settings that take one of a few words;
+/// the first of each row is the one it reports.
+const CONFIG_WORDS: [(&str, &[&str]); 12] = [
+    ("blkbase", &["hexadecimal", "hex", "default"]),
+    ("blkbase", &["octal", "oct"]),
+    ("blkbase", &["character", "char"]),
+    ("blkbase", &["binary", "bin"]),
+    ("blkbase", &["raw", "none"]),
+    ("blkfmt", &["lines", "line"]),
+    ("blkfmt", &["strings", "string", "str"]),
+    ("blkfmt", &["od_style", "odstyle", "od"]),
+    ("blkfmt", &["hd_style", "hdstyle", "hd", "default"]),
+    ("ctrl_d", &["virgin_eof", "virgineof", "virgin", "default"]),
+    ("ctrl_d", &["never_eof", "nevereof", "never"]),
+    ("ctrl_d", &["empty_eof", "emptyeof", "empty"]),
+];
+
+/// Whether a setting is turned on, by a number or one of calc's words.
+fn truth(name: &str, value: &Value) -> Result<bool, String> {
+    match value {
+        Value::Number(x) => Ok(!x.is_zero()),
+        Value::Str(s) => match s.as_str() {
+            "true" | "t" | "on" | "yes" | "y" | "set" | "1" => Ok(true),
+            "false" | "f" | "off" | "no" | "n" | "unset" | "0" => Ok(false),
+            _ => Err(format!("config: {name} is on or off")),
+        },
+        _ => Err(format!("config: {name} is on or off")),
+    }
+}
+
 /// The value of a numeric setting.
 pub fn config_number(it: &Interp, name: &str) -> i64 {
     let preset = CONFIG_NUMBERS.iter().find(|(item, _)| *item == name);
@@ -1797,8 +1849,15 @@ pub fn config_mode(it: &Interp, name: &str) -> u8 {
 fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
     let name = str_arg("config", a, 0)?.to_string();
-    if name == "all" {
-        return config_all(it, a);
+    // calc's older or other spellings.
+    let name = match name.as_str() {
+        "all" => return config_all(it, a),
+        "maxerr" => "maxscan".to_string(),
+        "ctrl-d" => "ctrl_d".to_string(),
+        _ => name,
+    };
+    if a.len() == 2 && CONFIG_FIXED.contains(&name.as_str()) {
+        return Err(format!("config: {name} can only be read"));
     }
     let flag = |on: bool| Value::boolean(on);
     let old = match name.as_str() {
@@ -1818,10 +1877,26 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ if CONFIG_NUMBERS.iter().any(|(item, _)| *item == name) => {
             let old = config_number(it, &name);
             if let Some(value) = a.get(1) {
-                let value = match value {
-                    Value::Str(s) => i64::from(matches!(s.as_str(), "on" | "yes" | "true")),
-                    _ => int(a, 1)?.to_i64().ok_or("config: value out of range")?,
+                let value = match CONFIG_FLAGS.contains(&name.as_str()) {
+                    true => i64::from(truth(&name, value)?),
+                    false => int(a, 1)?.to_i64().ok_or("config: value out of range")?,
                 };
+                let value = match name.as_str() {
+                    // Zero asks for calc's own threshold.
+                    "mul2" | "sq2" | "pow2" | "redc2" if value == 0 => {
+                        let preset = CONFIG_NUMBERS.iter().find(|(item, _)| *item == name);
+                        preset.map_or(0, |(_, value)| *value)
+                    }
+                    "mul2" | "sq2" if value < 2 => {
+                        return Err(format!("config: bad value for {name}"))
+                    }
+                    "trace" | "resource_debug" | "lib_debug" | "calc_debug" | "user_debug" => value,
+                    _ if value < 0 => return Err(format!("config: bad value for {name}")),
+                    _ => value,
+                };
+                if name == "maxprint" {
+                    it.cfg.maxprint = usize::try_from(value).unwrap_or(usize::MAX);
+                }
                 it.debug_levels.insert(name, value);
             }
             return Ok(Value::Number(Num::from_integer(BigInt::from(old))));
@@ -1832,7 +1907,14 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             let old = it.config_strings.get(&name).map_or(preset, String::as_str);
             let old = Value::Str(old.to_string());
             if a.len() == 2 {
-                let value = str_arg("config", a, 1)?.to_string();
+                let mut value = str_arg("config", a, 1)?.to_string();
+                if CONFIG_WORDS.iter().any(|(item, _)| *item == name) {
+                    let row = CONFIG_WORDS
+                        .iter()
+                        .find(|(item, words)| *item == name && words.contains(&value.as_str()));
+                    let (_, words) = row.ok_or_else(|| format!("config: bad value for {name}"))?;
+                    value = words[0].to_string();
+                }
                 it.config_strings.insert(name, value);
             }
             return Ok(old);
@@ -1881,10 +1963,7 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             }
             "tilde" | "tilde_space" | "leadzero" | "fullzero" | "fraction_space"
             | "complex_space" => {
-                let on = match &a[1] {
-                    Value::Str(s) => matches!(s.as_str(), "on" | "yes" | "true" | "1"),
-                    _ => !n(a, 1)?.is_zero(),
-                };
+                let on = truth(&name, &a[1])?;
                 let setting = match name.as_str() {
                     "tilde" => &mut it.cfg.tilde,
                     "tilde_space" => &mut it.cfg.tilde_space,
@@ -1927,7 +2006,10 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             ],
             _ => return Err(format!("config: unknown configuration {name}")),
         };
-        it.cfg = crate::config::Config::default();
+        it.cfg = crate::config::Config {
+            framed: it.cfg.framed,
+            ..Default::default()
+        };
         it.debug_levels.clear();
         it.config_strings.clear();
         for (item, value) in changes {
@@ -1938,7 +2020,10 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             return Err("config: \"all\" takes a saved configuration".to_string());
         };
         for item in CONFIG_ITEMS {
-            if let Some(value) = saved.get(&vec![Atom::Str(item.to_string())]) {
+            if CONFIG_FIXED.contains(&item) {
+                continue;
+            }
+            if let Some(value) = saved.get(&[Atom::Str(item.to_string())]) {
                 f_config(it, &[Value::Str(item.to_string()), value.clone()])?;
             }
         }
@@ -2014,61 +2099,17 @@ fn f_base2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(old))
 }
 
-// hash(...): stable FNV-1a hash of the rendered arguments
-/// One step of the 32-bit FNV hash `hash()` is built from.
-fn fnv_step(h: u32, word: u32) -> u32 {
-    h.wrapping_mul(0x0100_0193) ^ word
-}
-
-fn hash_integer(h: u32, n: &BigInt) -> u32 {
-    // The type's tag, then the sign, then the magnitude in 32-bit words.
-    let (sign, mut words) = n.to_u32_digits();
-    if words.is_empty() {
-        words.push(0);
-    }
-    let h = fnv_step(
-        h.wrapping_add(2),
-        u32::from(sign == num_bigint::Sign::Minus),
-    );
-    words.into_iter().fold(h, fnv_step)
-}
-
-/// A fraction is its denominator and then its numerator.
-fn hash_number(h: u32, n: &Num) -> u32 {
-    let h = match n.is_integer() {
-        true => h,
-        false => hash_integer(h, n.denom()),
-    };
-    hash_integer(h, n.numer())
-}
-
-/// Feeds one value into `hash()`. These steps were found from what `calc`
-/// returns for strings, numbers, null and lists; other types do not match it.
-fn hash_value(h: u32, v: &Value, cfg: &Config) -> u32 {
-    let bytes = |h, text: &str| text.bytes().fold(h, |h, b| fnv_step(h, b.into()));
-    match v {
-        Value::Null => h,
-        Value::Str(s) => bytes(h, s),
-        Value::Number(n) => hash_number(h, n),
-        Value::Complex(re, im) => hash_number(hash_number(h, im), re),
-        // calc looks only at the last element of a list and then the first.
-        Value::List(items) => {
-            let h = h.wrapping_add(7);
-            match items.as_slice() {
-                [] => h,
-                [only] => hash_value(h, only, cfg),
-                [first, .., last] => hash_value(hash_value(h, last, cfg), first, cfg),
-            }
-        }
-        other => bytes(h, &other.render(cfg)),
-    }
-}
-
-fn f_hash(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+/// `hash(x, ...)`: calc's quick hash of its arguments.
+fn f_hash(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("hash", a, 1, 1024)?;
-    let h = a
-        .iter()
-        .fold(0x811c_9dc5_u32, |h, v| hash_value(h, v, &it.cfg));
+    let unknown = |v: &Value| {
+        let pointer = matches!(v, Value::Pointer(_) | Value::Literal(_));
+        pointer || matches!(v, Value::Error(_) | Value::Function(..))
+    };
+    if a.iter().any(unknown) {
+        return Err("hash: this type has no hash".to_string());
+    }
+    let h = a.iter().fold(crate::assoc::BASIS, crate::assoc::hash);
     Ok(Value::Number(Num::from_integer(BigInt::from(h))))
 }
 
@@ -2870,7 +2911,7 @@ fn f_delete(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("delete: first argument must be a hash".to_string());
     };
     let mut new_map = map.clone();
-    new_map.remove(&vec![Atom::from_value(&a[1])?]);
+    new_map.remove(&[Atom::from_value(&a[1])?]);
     Ok(Value::Hash(new_map))
 }
 
@@ -8926,6 +8967,12 @@ fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<V
             return result;
         }
     }
+    let mode = config_mode(it, "triground");
+    if mode != 24 && !matches!(name, "exp" | "log" | "log2" | "logn") {
+        if let Some(arity) = arity_before_eps(name) {
+            return rounded_as_set(it, name, f, a, arity, mode);
+        }
+    }
     let arity = arity_before_eps(name);
     if arity.map(|arity| arity + 1) != Some(a.len()) {
         return call_plain(it, name, f, a);
@@ -9045,6 +9092,32 @@ fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<V
         }
         other => other,
     })
+}
+
+/// An elementary function whose last digit `config("triground")` rounds.
+fn rounded_as_set(
+    it: &mut Interp,
+    name: &str,
+    f: BuiltinFn,
+    a: &[Value],
+    arity: usize,
+    mode: u8,
+) -> Result<Value, String> {
+    let eps = match a.get(arity) {
+        Some(Value::Number(e)) if e.is_positive() => e.clone(),
+        Some(_) => return Err(format!("{name}: eps must be a positive number")),
+        None => it.epsilon(),
+    };
+    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let mut args = a[..a.len().min(arity)].to_vec();
+    args.push(Value::Number(fine));
+    it.debug_levels.insert("triground".to_string(), 24);
+    let result = call_bare(it, name, f, &args);
+    it.debug_levels.insert("triground".to_string(), mode.into());
+    match result? {
+        x @ (Value::Number(_) | Value::Complex(..)) => appr_value(&x, &eps, mode),
+        other => Ok(other),
+    }
 }
 
 pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::BuiltinFn>) {
