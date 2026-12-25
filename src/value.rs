@@ -21,23 +21,16 @@ pub enum Value {
     Hash(Assoc),
     /// What `config("all")` saves.
     Settings(Assoc),
-    File(i64),             // descriptor of an open or closed file
-    Sha1(Box<sha1::Sha1>), // calc's HASH state
+    File(i64),                     // descriptor of an open or closed file
+    Sha1(Box<crate::sha1::State>), // calc's HASH state
     Matrix(Box<Matrix>),
     Object(Box<Object>),
     Block(Box<crate::block::Block>),
     Pointer(Box<crate::place::Place>),
     /// A state of calc's `rand()`.
     Rand(Box<crate::rand::Generator>),
-    /// A state of the port's own generator, as `srandom` returns it.
-    Random(u64),
-}
-
-/// The digest of everything fed into a HASH state so far.
-pub fn sha1_digest(state: &sha1::Sha1) -> BigInt {
-    use sha1::Digest;
-    let digest = state.clone().finalize();
-    BigInt::from_bytes_be(num_bigint::Sign::Plus, &digest)
+    /// A state of calc's `random()`.
+    Random(Box<crate::blum::Blum>),
 }
 
 /// One index of an association element: calc allows any number of them.
@@ -120,7 +113,7 @@ impl PartialEq for Value {
             (Value::Null, Value::Null) => true,
             (Value::Error(a), Value::Error(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
-            (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
+            (Value::Sha1(a), Value::Sha1(b)) => a == b,
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
             (Value::Random(a), Value::Random(b)) => a == b,

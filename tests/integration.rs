@@ -4396,7 +4396,45 @@ fn test_sha1_states() {
                ishash(h); ishash(assoc())";
     assert_eq!(render(src), "sha1 hash state\n1\n0\n2\n0");
     assert_eq!(render("sha1()"), "sha1 hash state");
-    assert!(Interp::new().eval_str("sha1(1)").is_err());
+    // Values taken from calc 2.15.1.0.
+    for (call, value) in [
+        (
+            "sha1(sha1(0))",
+            "1238263552470981319204338703015263243165325410833",
+        ),
+        (
+            "sha1(sha1(-5/3))",
+            "203678276073475266291639180470308542488882937060",
+        ),
+        (
+            "sha1(sha1(3+4i))",
+            "1306997063458985032134852242389342370071754488431",
+        ),
+        (
+            "sha1(sha1(null()))",
+            "1245845410931227995499360226027473197403882391305",
+        ),
+        (
+            "sha1(sha1(\"this is\", 7^19-8, \"hash\"))",
+            "713846355024665029215981979890677740388774110042",
+        ),
+        (
+            "sha1(sha1(list(1, \"abcd\", list()), mat[2]))",
+            "1437577894002013118850965731028883549390654017151",
+        ),
+        (
+            "sha1(sha1(srandom()))",
+            "1132952066206335122829086325123229234603135662186",
+        ),
+    ] {
+        assert_eq!(render(call), value, "{call}");
+    }
+    assert_eq!(
+        render("sha1(1) == sha1(2); sha1(sha1(1), 2) == sha1(1, 2)"),
+        "0\n1"
+    );
+    // calc cannot finish this either.
+    assert!(Interp::new().eval_str("sha1(sha1(list(\"abc\")))").is_err());
 }
 
 #[test]

@@ -4547,28 +4547,40 @@ fn f_havercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 use crc::{Crc, CRC_32_CKSUM};
 use md5;
-use sha1::{Digest, Sha1};
 
 // SHA-1 hash, with calc's state model: sha1() is the initial state,
 // sha1(h, x, ...) feeds a state, sha1(x, ...) feeds a new one, and sha1(h)
 // gives the number.
-fn f_sha1(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_sha1(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let (mut state, data) = match a.first() {
-        Some(Value::Sha1(state)) if a.len() == 1 => {
-            return Ok(integer(crate::value::sha1_digest(state)));
-        }
+        Some(Value::Sha1(state)) if a.len() == 1 => return state.finish().map(integer),
         Some(Value::Sha1(state)) => (state.clone(), &a[1..]),
-        _ => (Box::new(Sha1::new()), a),
+        _ => (Box::default(), a),
     };
     for value in data {
         match value {
-            Value::Str(s) => state.update(s.as_bytes()),
-            // calc hashes other types from its internal encoding, so a
-            // digest of them here would not agree with calc's.
-            _ => return Err("sha1: only strings can be hashed".to_string()),
+            Value::File(fd) => {
+                let facts = file_facts(it, *fd)?;
+                state.file(facts);
+            }
+            value => state.value(value)?,
         }
     }
     Ok(Value::Sha1(state))
+}
+
+/// The size, position, device and inode of an open file.
+fn file_facts(it: &Interp, fd: i64) -> Result<[u64; 4], String> {
+    let (path, position) = &it.open_files[fd_index("sha1", it, fd)?];
+    let about = std::fs::metadata(path).map_err(|e| format!("sha1: cannot stat {path}: {e}"))?;
+    #[cfg(unix)]
+    let (device, inode) = {
+        use std::os::unix::fs::MetadataExt;
+        (about.dev(), about.ino())
+    };
+    #[cfg(not(unix))]
+    let (device, inode) = (0, 0);
+    Ok([about.len(), *position, device, inode])
 }
 
 // MD5 hash
@@ -10310,7 +10322,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         // Cryptographic & hashing (Phase 6.6)
         (
             "sha1",
-            "sha1([h,] s...)",
+            "sha1([h,] x...)",
             "SHA-1 state; sha1(h) gives the number",
         ),
         ("md5", "md5(str)", "MD5 hash (returns hex string)"),
