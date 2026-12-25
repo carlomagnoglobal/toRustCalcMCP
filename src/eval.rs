@@ -234,6 +234,7 @@ fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
 /// What an `fopen` mode allows.
 #[derive(Clone, Copy, Debug)]
 pub struct FileMode {
+    pub read: bool,
     pub write: bool,
     pub append: bool,
 }
@@ -352,7 +353,12 @@ fn is_assignment(expr: &Expr) -> bool {
         | Expr::PlaceStep(..)
         | Expr::Init(..)
         | Expr::Decl(..)
-        | Expr::ObjDef(..) => true,
+        | Expr::ObjDef(..)
+        // Nor does a loop.
+        | Expr::While(..)
+        | Expr::For(..)
+        | Expr::CFor(..)
+        | Expr::DoWhile(..) => true,
         Expr::Block(items) => items.last().is_some_and(is_assignment),
         Expr::If(_, then, other) => {
             is_assignment(then) && other.as_deref().is_none_or(is_assignment)

@@ -93,6 +93,35 @@ struct Split {
     gates: Vec<Gate>,
 }
 
+/// Whether a statement being collected is a `do` loop.
+fn starts_do(cur: &str) -> bool {
+    cur.trim_start()
+        .strip_prefix("do")
+        .is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace))
+}
+
+/// The length of the `while (..);` at the start of `rest`, or zero.
+fn do_tail(rest: &str) -> usize {
+    let Some(after) = rest.trim_start().strip_prefix("while") else {
+        return 0;
+    };
+    let mut depth = 0usize;
+    for (at, c) in after.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => {
+                let tail = &after[at + 1..];
+                let semicolon = tail.trim_start().strip_prefix(';');
+                let left = semicolon.unwrap_or(tail).len();
+                return rest.len() - left;
+            }
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    0
+}
+
 fn split(src: &str) -> Vec<Split> {
     let mut out = Vec::new();
     let (mut cur, mut line, mut start, mut depth) = (String::new(), 1, 1, 0usize);
@@ -154,11 +183,30 @@ fn split(src: &str) -> Vec<Split> {
                     }
                     cur.push(d);
                 }
+                let mut ends = ends;
+                if starts_do(&cur) {
+                    let tail = end + do_tail(&src[end..]);
+                    while let Some((_, d)) = chars.next_if(|&(i, _)| i < tail) {
+                        line += usize::from(d == '\n');
+                        cur.push(d);
+                    }
+                    ends = tail > end;
+                }
                 // Comments inside are dropped by a second pass over the block.
                 if ends && !src[end..].trim_start().starts_with("else") {
                     out.push(piece(start, strip_comments(cur.trim()), &braces, &blocks));
                     cur.clear();
                 }
+            }
+            ';' if depth == 0 && starts_do(&cur) => {
+                cur.push(c);
+                let end = at + 1 + do_tail(&src[at + 1..]);
+                while let Some((_, d)) = chars.next_if(|&(i, _)| i < end) {
+                    line += usize::from(d == '\n');
+                    cur.push(d);
+                }
+                out.push(piece(start, cur.trim().to_string(), &braces, &blocks));
+                cur.clear();
             }
             ';' | '{' | '}' if depth == 0 => {
                 if let (Some(Some(saved)), Some(name)) =
@@ -384,6 +432,10 @@ fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
         .as_ref()
         .and_then(|_| it.global_vars.get(".").cloned());
     let result = it.eval_str(&stmt.code);
+    // `vrfy` itself takes errors it did not expect into `ecnt`.
+    if stmt.case.is_some() {
+        let _ = it.eval_str("if (errcount() > ecnt) ecnt = errcount();");
+    }
     if let Some(dot) = dot {
         it.global_vars.insert(".".into(), dot);
         // What the condition itself assigns to `.` stays.

@@ -445,6 +445,11 @@ pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
 /// to a variable. Otherwise it is two ordinary signs, so `2--3` stays `5`.
 fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool {
     rest.next(); // the second sign
+                 // What is on a later line does not follow the operator.
+    let new_line = rest
+        .clone()
+        .take_while(|c| c.is_whitespace())
+        .any(|c| c == '\n');
     let after = rest.find(|c| !c.is_whitespace());
     let names = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '.';
     // Postfix steps may repeat, so look past the ones already read.
@@ -452,10 +457,18 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
         .iter()
         .rev()
         .find(|t| !matches!(t, Tok::PlusPlus | Tok::MinusMinus));
-    match toks.last() {
+    // `for (..) ++x`, `do ++x` and `else ++x` start a statement.
+    let starts = match toks.last() {
+        Some(Tok::RParen) => closes_header(toks),
+        Some(Tok::Ident(word)) => word == "do" || word == "else",
+        _ => false,
+    };
+    match toks.last().filter(|_| !starts) {
         // `x++`, `(x)++`, `x----`, `(x)----`.
-        _ if matches!(operand, Some(Tok::Ident(_) | Tok::RBracket | Tok::RParen))
-            && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(') =>
+        _ if !starts
+            && matches!(operand, Some(Tok::Ident(_) | Tok::RBracket | Tok::RParen))
+            && (new_line
+                || !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(')) =>
         {
             true
         }
@@ -471,6 +484,25 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
 }
 
 /// Whether the `)` ending `toks` closes a group that starts with `*`.
+/// Whether the `)` ending `toks` closes the condition of `if`, `for` or `while`.
+fn closes_header(toks: &[Tok]) -> bool {
+    let mut depth = 0usize;
+    for (at, tok) in toks.iter().enumerate().rev() {
+        match tok {
+            Tok::RParen => depth += 1,
+            Tok::LParen => {
+                depth -= 1;
+                if depth == 0 {
+                    let head = at.checked_sub(1).map(|i| &toks[i]);
+                    return matches!(head, Some(Tok::If | Tok::For | Tok::While));
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether the next token starts a new line outside all brackets.
 fn begins_line(toks: &[Tok], lines: &[usize]) -> bool {
     lines.last() == Some(&toks.len())

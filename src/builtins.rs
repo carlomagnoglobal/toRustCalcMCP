@@ -2938,6 +2938,7 @@ fn open_with_mode(name: &str, path: &str, mode: &str) -> Result<FileMode, String
         .open(path)
         .map_err(|e| format!("{name}: cannot open {path}: {e}"))?;
     Ok(FileMode {
+        read: plus || kind == "r",
         write: plus || kind != "r",
         append: kind == "a",
     })
@@ -3124,7 +3125,8 @@ fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
     it.file_modes[idx] = open_with_mode("freopen", &name, &mode)?;
     it.open_files[idx] = (name, 0);
-    Ok(Value::Number(Num::from_integer(BigInt::from(fd))))
+    // As in calc, success gives nothing.
+    Ok(Value::Null)
 }
 
 // files([fd]): list of open descriptors, or the filename of one descriptor
@@ -3745,10 +3747,11 @@ fn f_fscanf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Additional File I/O functions (Phase 6.1 final - file system operations)
 
 // Get file size in bytes
-fn f_fsize(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_fsize(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fsize", a, 1)?;
     let filename = match &a[0] {
         Value::Str(s) => s.clone(),
+        Value::File(fd) => it.open_files[fd_index("fsize", it, *fd)?].0.clone(),
         _ => return Err("fsize: filename must be a string".to_string()),
     };
 
@@ -6709,9 +6712,10 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
     };
     // Text is searched for a substring, anything else for an element.
     let text = match (&a[0], file) {
-        (_, Some(idx)) => {
+        (_, Some(idx)) if it.file_modes[idx].read => {
             Some(std::fs::read(&it.open_files[idx].0).map_err(|e| format!("{name}: {e}"))?)
         }
+        (_, Some(_)) => Some(Vec::new()),
         (Value::Str(s), None) => Some(s.clone().into_bytes()),
         _ => None,
     };
@@ -6728,6 +6732,9 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
         (Some(_), _) => return Err(format!("{name}: argument 2 must be a string")),
         _ => &[],
     };
+    if file.is_some_and(|idx| !it.file_modes[idx].read) {
+        return Err(format!("E_{}_6", name.to_uppercase()));
+    }
     // The first position past the last at which a match could start.
     let width = if text.is_some() {
         needle.len() as i64
@@ -6781,7 +6788,7 @@ fn search(it: &mut Interp, name: &str, a: &[Value], backwards: bool) -> Result<V
     // Leave a file where calc would: after or at the end of a match.
     if let Some(idx) = file {
         let next = match found {
-            Some(at) if backwards => Some((at + width - 1).max(0)),
+            Some(at) if backwards => Some((at + width - i64::from(width > 0)).max(0)),
             Some(at) => Some(at + width),
             None if low > high => None,
             None if backwards => Some(low),

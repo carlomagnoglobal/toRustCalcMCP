@@ -4952,3 +4952,12 @@ fn test_param_statics_goto_and_error_names() {
         "1\n1\n0"
     );
 }
+
+#[test]
+fn test_prefix_steps_after_headers_and_quiet_loops() {
+    assert_eq!(
+        render("mat v[2]; for (i = 0; i < 2; i++) ++v[[i]]; j = 0; while (j < 3) ++j; v[0]; j"),
+        "1\n3"
+    );
+    assert_eq!(render("j = 0\nwhile (j < 3) j++\nj"), "3");
+}
