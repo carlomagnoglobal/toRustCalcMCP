@@ -245,16 +245,68 @@ fn f_mod(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Square root
+// sqrt(x [, eps [, z]]), as `help sqrt` describes it.
 fn f_sqrt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("sqrt", a, 1)?;
-    let x = n(a, 0)?;
-    let eps = it.epsilon();
-    if x.is_negative() {
-        let (real, imag) = number::sqrt_complex(x, &Num::zero(), &eps)?;
-        Ok(Value::Complex(real, imag))
-    } else {
-        Ok(Value::Number(number::sqrt(x, &eps)?))
+    argc_range("sqrt", a, 1, 3)?;
+    let (x, y) = match &a[0] {
+        Value::Complex(re, im) => (re.clone(), im.clone()),
+        _ => (n(a, 0)?.clone(), Num::zero()),
+    };
+    let eps = match a.get(1) {
+        Some(Value::Null) | None => it.epsilon(),
+        Some(_) => n(a, 1)?.clone(),
+    };
+    if !eps.is_positive() || eps >= Num::one() {
+        return Err("sqrt: eps must be between 0 and 1".to_string());
     }
+    let z = match a.get(2) {
+        Some(_) => int(a, 2)?,
+        None => BigInt::from(config_number(it, "sqrt")),
+    };
+    let z = z.mod_floor(&BigInt::from(128)).to_u8().unwrap_or(0);
+    let fine = &eps * &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let (mut re, mut im, exact) = square_root(&x, &y, &fine)?;
+    if z & 64 != 0 {
+        (re, im) = (-re, -im);
+    }
+    if !(exact && z & 32 != 0) {
+        re = number::appr(&re, &eps, z & 31);
+        im = number::appr(&im, &eps, z & 31);
+    }
+    Ok(match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
+    })
+}
+
+/// The square root of a rational, if it is one.
+fn exact_sqrt(x: &Num) -> Option<Num> {
+    if x.is_negative() {
+        return None;
+    }
+    let root = Num::new(x.numer().sqrt(), x.denom().sqrt());
+    (&root * &root == *x).then_some(root)
+}
+
+/// The principal square root of `x + yi`, and whether it is exact.
+fn square_root(x: &Num, y: &Num, fine: &Num) -> Result<(Num, Num, bool), String> {
+    let part = |v: &Num| match exact_sqrt(v) {
+        Some(root) => Ok((root, true)),
+        None => number::sqrt(v, fine).map(|root| (root, false)),
+    };
+    if y.is_zero() {
+        let (root, exact) = part(&x.abs())?;
+        return Ok(match x.is_negative() {
+            true => (Num::zero(), root, exact),
+            false => (root, Num::zero(), exact),
+        });
+    }
+    let (size, first) = part(&(x * x + y * y))?;
+    let two = Num::from_integer(BigInt::from(2));
+    let (re, second) = part(&((&size + x) / &two).abs())?;
+    let (im, third) = part(&((&size - x) / &two).abs())?;
+    let im = if y.is_negative() { -im } else { im };
+    Ok((re, im, first && second && third))
 }
 
 // Nth root

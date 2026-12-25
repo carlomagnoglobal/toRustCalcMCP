@@ -73,6 +73,15 @@ fn plain_block(src: &str) -> Option<usize> {
     None
 }
 
+/// Whether a `{ ... }` block after `head` closes the statement.
+fn ends_statement(head: &str) -> bool {
+    head.is_empty()
+        || head.ends_with(')')
+        || head.ends_with("else")
+        || head == "do"
+        || head.starts_with("define ")
+}
+
 /// Split source into statements at `;`, `{` and `}` outside brackets and
 /// strings, dropping comments and line continuations. A block without any
 /// `vrfy` stays whole, so loops, branches and helper functions run as written.
@@ -133,6 +142,8 @@ fn split(src: &str) -> Vec<Split> {
             }
             '{' if depth == 0 && plain_block(&src[at..]).is_some() => {
                 let end = at + plain_block(&src[at..]).unwrap_or(1);
+                // An initialiser's brace does not end the statement.
+                let ends = ends_statement(cur.trim());
                 cur.push(c);
                 while let Some((_, d)) = chars.next_if(|&(i, _)| i < end) {
                     if d == '\n' {
@@ -141,7 +152,7 @@ fn split(src: &str) -> Vec<Split> {
                     cur.push(d);
                 }
                 // Comments inside are dropped by a second pass over the block.
-                if !src[end..].trim_start().starts_with("else") {
+                if ends && !src[end..].trim_start().starts_with("else") {
                     out.push(piece(start, strip_comments(cur.trim()), &braces));
                     cur.clear();
                 }

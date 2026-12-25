@@ -46,3 +46,7 @@ path = "src/bin_web.rs"
 [profile.release]
 opt-level = 3
 lto = true
+
+# The big-number crates carry the tests, which are far too slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 3
