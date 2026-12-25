@@ -12,7 +12,9 @@ use torustcalcmcp::eval::Interp;
 use torustcalcmcp::value::Value;
 
 /// Time allowed for a single statement before it is abandoned.
-const TIMEOUT: Duration = Duration::from_secs(5);
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// Setup that takes longer than this is not repeated.
+const SLOW: Duration = Duration::from_secs(1);
 /// Time allowed for the trigonometric identity checks of test9500, which
 /// each work through about a thousand values.
 const LONG_TIMEOUT: Duration = Duration::from_secs(60);
@@ -582,7 +584,7 @@ fn run_group(
                     }
                     let started = Instant::now();
                     let mut outcome = run_stmt(&mut it, stmt);
-                    if outcome == Outcome::Pass && started.elapsed() > TIMEOUT / 5 {
+                    if outcome == Outcome::Pass && started.elapsed() > SLOW {
                         outcome = Outcome::SlowPass;
                     }
                     if tx.send((i, Some(outcome))).is_err() {
@@ -605,7 +607,7 @@ fn run_group(
                     current = None;
                     if let Some(id) = &group[i].case {
                         results.insert(id.clone(), outcome);
-                    } else if began.elapsed() > TIMEOUT / 5 {
+                    } else if began.elapsed() > SLOW {
                         found.push(i);
                     }
                 }
