@@ -49,6 +49,8 @@ fn civil(day: i64) -> (i64, usize, i64) {
 
 /// `seconds` moved from UTC to local time.
 #[cfg(unix)]
+// The offset is an `i32` on 32-bit systems.
+#[allow(clippy::useless_conversion)]
 fn local(seconds: i64) -> Option<i64> {
     // Past this many years from now the calendar is no longer of use.
     if seconds.unsigned_abs() > 1 << 50 {
