@@ -458,12 +458,16 @@ impl Interp {
     }
 
     /// Evaluate each statement, noting whether its value is to be shown.
-    fn run(&mut self, src: &str, each: impl FnMut(&mut Self, &Expr, Value)) -> Result<(), String> {
-        let stmts = crate::parser::parse(src)?;
-        let last = self.run_statements(&stmts, each)?;
-        // As in calc, `.` changes once the whole line has run.
-        if let Some(value) = last {
-            self.global_vars.insert(".".to_string(), value);
+    fn run(
+        &mut self,
+        src: &str,
+        mut each: impl FnMut(&mut Self, &Expr, Value),
+    ) -> Result<(), String> {
+        for line in crate::parser::parse_lines(src)? {
+            // As in calc, `.` changes once a whole line has run.
+            if let Some(value) = self.run_statements(&line, &mut each)? {
+                self.global_vars.insert(".".to_string(), value);
+            }
         }
         Ok(())
     }

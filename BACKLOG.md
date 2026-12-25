@@ -46,9 +46,8 @@ running them; the rest are read off the error messages and test source.
 | 1 | `. .one`, a member of `.` | savedot tests |
 | 73 | smaller sections, mostly not examined: globals in functions 9, `search` on files 6, powers of `1/0` and complex timeouts 6, error values 6, config 5, others under 5 | |
 
-Two gaps the tests don't count, both in `-f` files: `.` changes once for the
-whole file, where `calc` changes it after every line*, and statements on
-separate lines still need `;`*.
+One difference the tests don't count: after `for (..)` or `while (..)` at the
+end of a line, `calc` takes an empty body, and the port takes the next line.
 
 **Not gaps in the port: 320**
 
