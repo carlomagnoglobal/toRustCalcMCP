@@ -3417,6 +3417,8 @@ regress.cal:L3872
 regress.cal:L3874
 regress.cal:L3876
 regress.cal:L3879
+regress.cal:L3884
+regress.cal:L3887
 regress.cal:L3890
 regress.cal:L3892
 regress.cal:L3895
@@ -3444,6 +3446,8 @@ regress.cal:L3958
 regress.cal:L3960
 regress.cal:L3962
 regress.cal:L3965
+regress.cal:L3970
+regress.cal:L3972
 regress.cal:L3975
 regress.cal:L3978
 regress.cal:L3981
@@ -3457,7 +3461,10 @@ regress.cal:L4001
 regress.cal:L4003
 regress.cal:L4005
 regress.cal:L4008
+regress.cal:L4013
 regress.cal:L4015
+regress.cal:L4018
+regress.cal:L4021
 regress.cal:L4029
 regress.cal:L4031
 regress.cal:L4034
@@ -3468,7 +3475,11 @@ regress.cal:L4044
 regress.cal:L4046
 regress.cal:L4048
 regress.cal:L4051
+regress.cal:L4056
+regress.cal:L4058
 regress.cal:L4061
+regress.cal:L4064
+regress.cal:L4067
 regress.cal:L4072
 regress.cal:L4074
 regress.cal:L4077

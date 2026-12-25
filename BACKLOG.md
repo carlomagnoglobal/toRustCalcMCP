@@ -4,7 +4,7 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,564 of 3,753** pass in release, 187 fail, 2 are skipped. Three of the
+- Upstream: **3,575 of 3,753** pass in release, 176 fail, 2 are skipped. Three of the
   passes (5350, 5366, 5367) match one random bit of `calc`'s by chance and are
   kept out of the baseline.
 - Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
@@ -34,21 +34,25 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.
 
-**Not closable as things are: 175**
+**Not closable as things are: 164**
 
 | Cases | Why |
 |------:|-----|
 | 141 | need the exact numbers of `random()`, or RAND's digits |
 | 12 | `sha1` and `hash()` of non-strings |
 | 5 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either |
-| 12 | `acovercos`, `ahacoversin`, `ahavercos`, `ahacovercos`: the port follows `calc help`, `calc` itself does otherwise |
-| 4 | the last digits expected are `calc`'s own rounding error, so they need its algorithm |
+| 5 | the last digits expected are `calc`'s own rounding error, so they need its algorithm |
 | 1 | the text of `calc`'s error messages, which is in its LGPL source |
 
 ## Needs your decision
 
-- **The four versines:** following `calc`'s actual results would pass about 12
-  more cases, but the functions would stop being true inverses.
+- **The four versines** now give `calc`'s values, which for much of the range do
+  not invert their functions (`calc help` says they do). Reverting the commit
+  "Give calc's values for acovercos, .." restores true inverses and fails 11
+  cases.
+- **`E_INVALID_ADDR_OP`:** the tests reject all arithmetic on value addresses,
+  which `calc` 2.15.1.0 and upstream's `sumtimes.cal` both use. The port keeps
+  allowing it.
 - **`rand()` with `calc`'s default table:** works from the user's own copy of
   RAND's digits file (`RCALC_RAND_DIGITS`), untried against the real file.
   Check `srand(0); rand() == 0x1fe5b46fba7e069d`, then the seeded cases
@@ -58,7 +62,8 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
   the port's own generator. `calc`'s default modulus is only in `calc`'s LGPL source,
   so it cannot be reproduced under the port's MIT license.
 - **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
-  which is not documented. Only strings are hashed.
+  which is not documented, and simple guesses checked against `calc`'s output
+  did not match. Only strings are hashed.
 
 ## Behaviour changes since `v0.8.0`
 
@@ -78,6 +83,10 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
   clears variables; `files(n)` gives the file, not its name.
 - `strprintf("%r", ..)` of a complex number gives both parts as fractions.
 - Any value can index an association.
+- `acovercos`, `ahavercos`, `ahacoversin` and `ahacovercos` give `calc`'s values
+  and no longer always invert their functions.
+- `strcpy` and `strncpy` keep the first string's size and change it, as `calc`;
+  strings echo up to their first NUL.
 - `rand` and `random` take a range; `seed()` and negative `randombit` work as in
   `calc`; `srandom` gets, sets and returns the generator state (it was an alias
   of `seed`).
@@ -144,9 +153,7 @@ For the release notes:
 - `fopen` returns a file value shown as `file(3)`, no longer the number `3`.
 - `euler` and `sizeof` return different (now `calc`-matching) values.
 - 0.9.0: functions accept a trailing `eps`; `.` is the last result.
-- `acovercos`, `ahacoversin`, `ahavercos` and `ahacovercos` follow `calc help`,
-  but `calc` itself returns different values. All the inverse versines now take
-  complex and out-of-range arguments.
+- All the inverse versines take complex and out-of-range arguments.
 - 0.8.0: `+=` and friends group to the left, `--(expr)` is a
   decrement, and `cfsim`'s second argument is a rounding mode, and `fprintf`
   formats its second argument.
