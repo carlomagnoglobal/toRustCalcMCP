@@ -270,6 +270,9 @@ const MAX_CALL_DEPTH: usize = 512;
 /// Most lines kept from `print` inside blocks, so a runaway loop stays bounded.
 const MAX_OUTPUT_LINES: usize = 100_000;
 
+/// The state the port's random number generator starts in.
+pub(crate) const FIRST_SEED: u64 = 1;
+
 pub struct Interp {
     pub cfg: Config,
     pub global_vars: HashMap<String, Value>,
@@ -323,7 +326,7 @@ impl Default for Interp {
             builtins: HashMap::new(),
             calc_rand: None,
             rand_defaults: None,
-            rng_seed: 1, // Default seed
+            rng_seed: FIRST_SEED,
             error_count: 0,
             error_max: 0, // 0 = unlimited
             last_errno: 0,

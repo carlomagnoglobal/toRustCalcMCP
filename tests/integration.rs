@@ -1097,9 +1097,9 @@ fn test_srand() {
 #[test]
 fn test_srandom() {
     let mut it = Interp::new();
-    // srandom is an alias for seed
-    let result = it.eval_render("srandom(999)").unwrap();
-    assert_eq!(result, "999");
+    // As in calc, the state before is returned, and it can be restored.
+    let result = it.eval_render("s = srandom(); x = srandom(999); x = srandom(s); srandom() == s");
+    assert_eq!(result.unwrap(), "1");
 }
 
 #[test]
@@ -5070,5 +5070,28 @@ fn test_prefix_step_of_a_stepped_element() {
     assert_eq!(
         render("B = blk() = {3,4,8,8,5}; p = &B[2]; a = ++(*++p)++; a; B[3]"),
         "9\n10"
+    );
+}
+
+#[test]
+fn test_random_ranges() {
+    assert_eq!(
+        render(
+            "x = rand(5); x >= 0 && x < 5 ? 1 : 0; y = random(10, 12); y >= 10 && y < 12 ? 1 : 0"
+        ),
+        "1\n1"
+    );
+    assert_eq!(render("z = rand(1<<100, (1<<100)+1); z == 1<<100"), "1");
+}
+
+#[test]
+fn test_generator_state_and_new_random_forms() {
+    assert_eq!(
+        render("s = srandom(); x = rand(1000000); t = srandom(s); rand(1000000) == x; israndom(s)"),
+        "1\n1"
+    );
+    assert_eq!(
+        render("a = seed(); a >= 0 && a < 2^64 ? 1 : 0; randombit(-20)"),
+        "1\n20"
     );
 }

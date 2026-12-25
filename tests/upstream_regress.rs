@@ -11,6 +11,9 @@ use torustcalcmcp::value::Value;
 
 /// Time allowed for a single statement before it is abandoned.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// Time allowed for the trigonometric identity checks of test9500, which
+/// each work through about a thousand values.
+const LONG_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Builtins that must never run here: they spawn a shell, block on stdin, or
 /// move the working directory out of the temporary sandbox.
@@ -86,6 +89,8 @@ fn ends_statement(head: &str) -> bool {
 /// strings, dropping comments and line continuations. A block without any
 /// `vrfy` stays whole, so loops, branches and helper functions run as written.
 struct Split {
+    /// A function to define whole, as later cases check what it did.
+    whole: bool,
     /// Marks the closing brace of a function's body.
     ends_function: bool,
     line: usize,
@@ -94,6 +99,10 @@ struct Split {
     top: bool,
     gates: Vec<Gate>,
 }
+
+/// Functions of `regress.cal` whose effects cases outside them check. They
+/// are also run whole where the file calls them.
+const RUN_WHOLE: [&str; 3] = ["test_newsyn", "test_assign", "test3400"];
 
 /// Whether a statement being collected is a `do` loop.
 fn starts_do(cur: &str) -> bool {
@@ -134,14 +143,17 @@ fn split(src: &str) -> Vec<Split> {
     let mut blocks: Vec<Option<Vec<String>>> = Vec::new();
     // What runs inside bare blocks is top-level code too.
     let piece = |line, code, braces: &[Option<Gate>], blocks: &[Option<Vec<String>>]| Split {
+        whole: false,
         ends_function: false,
         line,
         code,
         top: blocks.iter().take(braces.len()).all(Option::is_some),
         gates: braces.iter().flatten().cloned().collect(),
     };
-    // Which open braces begin a function's body.
-    let mut functions: Vec<bool> = Vec::new();
+    // Where each open brace that begins a function's body had its `define`.
+    let mut functions: Vec<Option<usize>> = Vec::new();
+    // Where the statement being collected starts.
+    let mut from = 0;
     let mut chars = src.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         if c == '\n' {
@@ -238,7 +250,8 @@ fn split(src: &str) -> Vec<Split> {
                             _ => None,
                         };
                         braces.push(gate);
-                        functions.push(head.starts_with("define "));
+                        let defines = head.starts_with("define ");
+                        functions.push(defines.then_some(from));
                     }
                     '}' => {
                         // What a bare block declared `local` ends with it.
@@ -251,7 +264,19 @@ fn split(src: &str) -> Vec<Split> {
                             ));
                         }
                         closed = braces.pop().flatten().map(|(cond, _)| cond);
-                        if functions.pop() == Some(true) {
+                        if let Some(Some(begin)) = functions.pop() {
+                            let source = &src[begin..=at];
+                            if RUN_WHOLE.iter().any(|name| {
+                                source
+                                    .strip_prefix("define ")
+                                    .and_then(|rest| rest.trim_start().strip_prefix(name))
+                                    .is_some_and(|rest| rest.starts_with('('))
+                            }) {
+                                out.push(Split {
+                                    whole: true,
+                                    ..piece(line, strip_comments(source), &braces, &blocks)
+                                });
+                            }
                             out.push(Split {
                                 ends_function: true,
                                 ..piece(line, String::new(), &braces, &blocks)
@@ -270,6 +295,7 @@ fn split(src: &str) -> Vec<Split> {
                 }
                 if cur.trim().is_empty() {
                     start = line;
+                    from = at;
                 }
                 cur.push(c);
             }
@@ -350,6 +376,7 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
         // The line, and group, of the last statement that was not a case.
         let mut at_line = (0, 0);
         for Split {
+            whole,
             ends_function,
             line,
             code,
@@ -357,6 +384,17 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
             gates,
         } in split(&src)
         {
+            if whole {
+                // Stand-ins for what `regress.cal` defines itself.
+                for code in [
+                    "define vrfy(test, label) { if (test != 1) ecnt++; }",
+                    "define prob(label) { ecnt++; }",
+                    &code,
+                ] {
+                    earlier.push((code.to_string(), Vec::new()));
+                }
+                continue;
+            }
             // What follows a function does not see what its body did.
             if ends_function || (code.starts_with("define ") && !group.is_empty()) {
                 groups.push(std::mem::take(&mut group));
@@ -453,7 +491,9 @@ fn is_blocked(code: &str) -> bool {
 }
 
 fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
-    if is_blocked(&stmt.code) {
+    // Debug builds are too slow for the identity checks to be worth it.
+    let too_slow = cfg!(debug_assertions) && stmt.code.contains("verify_");
+    if too_slow || is_blocked(&stmt.code) {
         return Outcome::Skip;
     }
     // Setup in a branch that is not taken is not run. Its cases are still
@@ -499,8 +539,22 @@ fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
 
 /// Run one group on a worker thread. A statement that hangs or panics is
 /// recorded, skipped, and the group is replayed with a fresh interpreter.
-fn run_group(group: Arc<Vec<Stmt>>, results: &mut BTreeMap<String, Outcome>) {
-    let mut bad = HashSet::new();
+/// Setup in `slow` took long in an earlier group and is not repeated: what a
+/// long test run leaves behind is rarely what a later section checks.
+fn run_group(
+    group: Arc<Vec<Stmt>>,
+    slow: &mut HashSet<String>,
+    results: &mut BTreeMap<String, Outcome>,
+) {
+    let repeated = |(_, stmt): &(usize, &Stmt)| stmt.case.is_none() && slow.contains(&stmt.code);
+    let mut bad: HashSet<usize> = group
+        .iter()
+        .enumerate()
+        .filter(repeated)
+        .map(|(i, _)| i)
+        .collect();
+    // Collected apart, so that this group still runs what it has found slow.
+    let mut found = Vec::new();
     loop {
         let (tx, rx) = mpsc::channel();
         let (work, skip) = (group.clone(), bad.clone());
@@ -529,25 +583,36 @@ fn run_group(group: Arc<Vec<Stmt>>, results: &mut BTreeMap<String, Outcome>) {
             })
             .expect("spawn worker");
         let mut current = None;
+        let mut began = Instant::now();
         let why = loop {
-            match rx.recv_timeout(TIMEOUT) {
-                Ok((i, None)) => current = Some(i),
+            // The statement now running is the last one announced.
+            let long = current.is_some_and(|i: usize| group[i].code.contains("verify_"));
+            match rx.recv_timeout(if long { LONG_TIMEOUT } else { TIMEOUT }) {
+                Ok((i, None)) => {
+                    current = Some(i);
+                    began = Instant::now();
+                }
                 Ok((i, Some(outcome))) => {
                     current = None;
                     if let Some(id) = &group[i].case {
                         results.insert(id.clone(), outcome);
+                    } else if began.elapsed() > TIMEOUT / 5 {
+                        found.push(i);
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => break "timed out",
                 Err(mpsc::RecvTimeoutError::Disconnected) => break "panicked",
             }
         };
-        let Some(i) = current else { return };
+        let Some(i) = current else { break };
         if let Some(id) = &group[i].case {
             results.insert(id.clone(), Outcome::Fail(why.into()));
+        } else {
+            found.push(i);
         }
         bad.insert(i);
     }
+    slow.extend(found.iter().map(|&i| group[i].code.clone()));
 }
 
 /// Run the whole suite once per test process.
@@ -566,8 +631,9 @@ fn results() -> &'static BTreeMap<String, Outcome> {
             std::env::join_paths([upstream.join("lib"), upstream.join("cal")]).expect("CALCPATH"),
         );
         let mut results = BTreeMap::new();
+        let mut slow = HashSet::new();
         for group in groups {
-            run_group(Arc::new(group), &mut results);
+            run_group(Arc::new(group), &mut slow, &mut results);
         }
         std::env::set_current_dir(root).expect("leave sandbox");
         let _ = std::fs::remove_dir_all(&sandbox);

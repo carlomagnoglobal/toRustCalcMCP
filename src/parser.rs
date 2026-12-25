@@ -978,7 +978,11 @@ impl Parser {
             stmts.push(self.parse_statement()?);
             if self.peek() == Some(&Tok::Semicolon) {
                 self.advance();
-            } else if self.peek() != Some(&Tok::RBrace) && !self.after_block() {
+            } else if self.peek() != Some(&Tok::RBrace)
+                && !self.after_block()
+                // `do .. while (..)` needs no `;` after its condition.
+                && !matches!(stmts.last(), Some(Expr::DoWhile(..)))
+            {
                 break;
             }
         }

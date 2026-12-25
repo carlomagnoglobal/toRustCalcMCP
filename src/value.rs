@@ -29,6 +29,8 @@ pub enum Value {
     Pointer(Box<crate::place::Place>),
     /// A state of calc's `rand()`.
     Rand(Box<crate::rand::Generator>),
+    /// A state of the port's own generator, as `srandom` returns it.
+    Random(u64),
 }
 
 /// The digest of everything fed into a HASH state so far.
@@ -121,6 +123,7 @@ impl PartialEq for Value {
             (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
+            (Value::Random(a), Value::Random(b)) => a == b,
             (Value::Settings(a), Value::Settings(b)) => a == b,
             (Value::Block(a), Value::Block(b)) => a == b,
             (Value::Pointer(a), Value::Pointer(b)) => a == b,
@@ -196,6 +199,7 @@ impl Value {
             Value::Block(b) => b.show(),
             Value::Pointer(_) => "ptr".to_string(),
             Value::Rand(_) => "RAND state".to_string(),
+            Value::Random(_) => "RANDOM state".to_string(),
         }
     }
 }
