@@ -4,7 +4,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,119 of 3,753** pass in release, 632 fail, 2 are skipped.
+- Upstream: **3,169 of 3,753** pass in release, 582 fail, 2 are skipped.
 - `calc-compat-12` is merged (PR #15): blocks, pointers, more error values and
   `calc`'s `rand()`. CI passed on the PR, macOS included.
 - `calc-compat-11` is merged (PR #14): association indexing, `mod` over lists,
@@ -32,8 +32,7 @@ from before the string and matrix work, which removed the two largest groups):
 | Cases | Cause | Notes |
 |------:|-------|-------|
 | 35 | `goto` labels and other increment forms | `test_newop`; causes not all checked |
-| 30 | Pointer corners: `` `A[0] `` arguments, `***q`, `&*a` | `test_ptr` |
-| 30 | Builtin details: `xor` of one argument, `isqrt` of fractions, `popcnt` of rationals, `cfappr`'s third argument, `jacobi` | `test_functions` |
+| 20 | Pointers to numbers and strings (`&*a`), and a few one-offs | `test_ptr`; the `E_INVALID_ADDR_OP` cases fail in `calc` 2.15.1.0 too |
 | 20 | `ptest` and friends on large numbers | `test_prime` |
 | 10 | `param(n)` as something to assign to | `g_param`, `h_param` |
 | 10 | Matrix leftovers: rows as values (`mat_C[0]`), `quomod` into elements | `test_matrix` |
@@ -67,6 +66,11 @@ Also open: `calc` error values from more builtins.
 - Strings take `calc`'s operators and `s[i]`; `""` and all-NUL strings are
   false; a string prints up to its first NUL; `size` counts every octet.
 - `avg` takes lists; `dp` and a leading `/` are new.
+- `cfappr` follows `calc`: its second argument is an error bound or a largest
+  denominator, defaulting to epsilon (it defaulted to denominator 1000000),
+  and it takes a rounding mode.
+- `getenv` of an unset variable and `sleep` return null; `putenv` returns 0.
+- An octet of a block is passed to a function by reference.
 - `d2dm`, `d2dms`, `g2gm`, `g2gms`, `h2hm` and `h2hms` store into variables
   when given them; `d2r`, `r2d`, `g2r` and `r2g` multiply by pi exactly.
 - `config()` knows `calc`'s other items; `mod`, `quo`, `quomod`, `round`,

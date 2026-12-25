@@ -430,6 +430,10 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
         Some(Tok::Ident(_) | Tok::RBracket) => {
             !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(')
         }
+        // `(*p)++` steps what the pointer reads.
+        Some(Tok::RParen) if closes_deref(toks) => {
+            !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(')
+        }
         Some(Tok::Number(_) | Tok::RParen) => false,
         // A prefix step applies to a name, a parenthesis or another step.
         _ => {
@@ -439,6 +443,24 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
             })
         }
     }
+}
+
+/// Whether the `)` ending `toks` closes a group that starts with `*`.
+fn closes_deref(toks: &[Tok]) -> bool {
+    let mut depth = 0;
+    for (at, tok) in toks.iter().enumerate().rev() {
+        match tok {
+            Tok::RParen => depth += 1,
+            Tok::LParen => {
+                depth -= 1;
+                if depth == 0 {
+                    return toks.get(at + 1) == Some(&Tok::Star);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Append the character named by the escape that follows a backslash.

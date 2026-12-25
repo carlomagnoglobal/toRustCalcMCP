@@ -1202,7 +1202,7 @@ fn test_putenv() {
     let result = it
         .eval_render("putenv(\"NEW_VAR\", \"new_value\")")
         .unwrap();
-    assert_eq!(result, "\"new_value\"");
+    assert_eq!(result, "0");
     // Verify it was set
     let check = std::env::var("NEW_VAR").unwrap_or_default();
     assert_eq!(check, "new_value");
@@ -4758,5 +4758,36 @@ fn test_matrix_rounding_and_average() {
     assert_eq!(
         render("mat A[2] = {1, 2}; mat B[2] = {3, 4}; dp(A, B)"),
         "11"
+    );
+}
+
+#[test]
+fn test_cfappr_follows_calc() {
+    // Expected values are calc's.
+    assert_eq!(render("cfappr(43/30, 10, 0) == 10/7"), "1");
+    assert_eq!(render("cfappr(43/30, 10, 1) == 13/9"), "1");
+    assert_eq!(render("cfappr(-3/2, 1, 16)"), "-2");
+    assert_eq!(render("cfappr(pi(), 0.001) == 201/64"), "1");
+}
+
+#[test]
+fn test_builtin_details() {
+    assert_eq!(
+        render("xor(5, 3, 7, 2, 9); popcnt(3/2); isqrt(8.5)"),
+        "10\n3\n2"
+    );
+    assert_eq!(
+        render("jacobi(3, 8); isnull(getenv(\"rcalc_unset\"))"),
+        "0\n1"
+    );
+}
+
+#[test]
+fn test_double_pointers_and_stepping() {
+    assert_eq!(render("x = 5; p = &x; q = &p; **q"), "5");
+    assert_eq!(render("x = 5; p = &x; (*p)++; x"), "6");
+    assert_eq!(
+        render("B = blk() = {1, 2}; define f(a) = a = 9; y = f(B[0]); B[0]"),
+        "9"
     );
 }

@@ -275,10 +275,8 @@ pub fn isqrt(x: &Num) -> Result<Num, String> {
     if x.is_negative() {
         return Err("isqrt: negative argument".to_string());
     }
-    if !x.is_integer() {
-        return Err("isqrt: argument must be an integer".to_string());
-    }
-    let bi_x = x.to_integer();
+    // The root of the whole part has the same whole part.
+    let bi_x = x.floor().to_integer();
     let result = bi_x.sqrt();
     Ok(Num::from_integer(result))
 }
@@ -288,9 +286,8 @@ pub fn iroot(x: &Num, k: i64) -> Result<Num, String> {
     if k == 0 {
         return Err("iroot: k must be nonzero".to_string());
     }
-    if !x.is_integer() {
-        return Err("iroot: argument must be an integer".to_string());
-    }
+    let whole = x.floor();
+    let x = &whole;
     if k < 0 {
         return Err("iroot: k must be positive".to_string());
     }
@@ -1956,63 +1953,108 @@ pub fn appr(x: &Num, epsilon: &Num, mode: u8) -> Num {
     chosen * epsilon
 }
 
-/// Continued fraction approximation with max denominator constraint
-pub fn cfappr(x: &Num, maxd: i64) -> Result<Num, String> {
-    if maxd <= 0 {
-        return Err("cfappr: maxd must be positive".to_string());
+/// The rational of smallest denominator in `[low, high]`, an interval
+/// shorter than 1.
+fn simplest(low: Num, high: Num) -> Num {
+    if !low.is_positive() && !high.is_negative() {
+        return Num::zero();
     }
+    let negative = high.is_negative();
+    let (mut low, mut high) = if negative { (-high, -low) } else { (low, high) };
+    // Continued fraction terms shared by both ends.
+    let mut terms = Vec::new();
+    let mut value = loop {
+        let above = low.ceil();
+        if above <= high {
+            break above;
+        }
+        let term = low.floor();
+        (low, high) = ((&high - &term).recip(), (&low - &term).recip());
+        terms.push(term);
+    };
+    for term in terms.into_iter().rev() {
+        value = term + value.recip();
+    }
+    if negative {
+        -value
+    } else {
+        value
+    }
+}
 
-    let max_denom = Num::from_integer(bi(maxd));
+/// The closest fractions below and above `x` with denominator at most `limit`,
+/// where `x` has a larger one.
+fn neighbors(x: &Num, limit: &BigInt) -> (Num, Num) {
+    let (mut num, mut den) = (x.numer().clone(), x.denom().clone());
+    let (mut p0, mut q0, mut p1, mut q1) = (bi(0), bi(1), bi(1), bi(0));
+    while !den.is_zero() {
+        let term = Num::new(num.clone(), den.clone()).floor().to_integer();
+        let next = &term * &q1 + &q0;
+        if next > *limit {
+            break;
+        }
+        (p0, p1) = (p1.clone(), &term * &p1 + &p0);
+        (q0, q1) = (q1.clone(), next);
+        (num, den) = (den.clone(), num - &term * &den);
+    }
+    let steps = (limit - &q0) / &q1;
+    let other = Num::new(&p0 + &steps * &p1, &q0 + &steps * &q1);
+    let last = Num::new(p1, q1);
+    if last < other {
+        (last, other)
+    } else {
+        (other, last)
+    }
+}
 
-    // If x already has a small denominator, return it
-    let denom = x.denom();
-    if Num::from_integer(denom.clone()) <= max_denom {
+/// calc's `cfappr(x, y, rnd)`. With `|y| < 1`, the simplest fraction within
+/// `|y|` of `x` on the side `rnd` picks; with `y >= 1`, the closest one with
+/// denominator at most `y`.
+pub fn cfappr(x: &Num, y: &Num, rnd: i64) -> Result<Num, String> {
+    if x.is_integer() || y.is_zero() {
         return Ok(x.clone());
     }
-
-    let mut num = x.clone();
-    let mut h_prev = Num::from_integer(bi(1));
-    let mut h_curr = num.floor();
-    let mut k_prev = Num::from_integer(bi(0));
-    let mut k_curr = Num::from_integer(bi(1));
-
-    let mut best_num = h_curr.clone();
-    let mut best_denom = k_curr.clone();
-
-    for iteration in 0..30 {
-        if k_curr > max_denom {
-            break;
-        }
-
-        let frac = &num - &h_curr;
-        if frac.is_zero() {
-            best_num = h_curr.clone();
-            best_denom = k_curr.clone();
-            break;
-        }
-
-        if iteration >= 20 {
-            break;
-        }
-
-        num = Num::from_integer(bi(1)) / &frac;
-        let int_part = num.floor();
-
-        let h_next = &(&int_part * &h_curr) + &h_prev;
-        let k_next = &(&int_part * &k_curr) + &k_prev;
-
-        if k_next <= max_denom {
-            best_num = h_next.clone();
-            best_denom = k_next.clone();
-        }
-
-        h_prev = h_curr.clone();
-        h_curr = h_next;
-        k_prev = k_curr.clone();
-        k_curr = k_next;
+    let one = Num::one();
+    let width = y.abs();
+    if width >= one && *x.denom() <= width.floor().to_integer() {
+        return Ok(x.clone());
     }
-
-    Ok(best_num / &best_denom)
+    if *y <= -one.clone() {
+        return Err("cfappr: the bound must be at least 1".to_string());
+    }
+    // The sign wanted for `x - result`.
+    let side = |x: &Num| {
+        let sign = |n: &Num| if n.is_negative() { -1 } else { 1 };
+        match rnd & 7 {
+            0 => sign(y),
+            1 => -sign(y),
+            2 => sign(x),
+            3 => -sign(x),
+            4 => 1,
+            5 => -1,
+            6 => sign(x) * sign(y),
+            _ => -sign(x) * sign(y),
+        }
+    };
+    if width < one {
+        let (low, high) = if rnd & 16 != 0 {
+            let half = &width / Num::from_integer(bi(2));
+            (x - &half, x + &half)
+        } else if side(x) > 0 {
+            (x - &width, x.clone())
+        } else {
+            (x.clone(), x + &width)
+        };
+        return Ok(simplest(low, high));
+    }
+    let (low, high) = neighbors(x, &width.floor().to_integer());
+    // Nearest, except that halves go by the other bits.
+    if rnd & 16 != 0 && *x.denom() != bi(2) {
+        let (below, above) = (x - &low, &high - x);
+        let low_wins = below < above || (below == above && low.denom() <= high.denom());
+        return Ok(if low_wins { low } else { high });
+    }
+    Ok(if side(x) > 0 { low } else { high })
 }
 
 /// Continued fraction simplification with max denominator
