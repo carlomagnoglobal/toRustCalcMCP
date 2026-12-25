@@ -3783,7 +3783,8 @@ fn test_files_and_freopen() {
     let mut it = Interp::new();
     it.eval_render(&format!("fd = fopen(\"{}\", \"r\")", p1.to_str().unwrap()))
         .unwrap();
-    let name = it.eval_render("files(fd)").unwrap();
+    // As in calc, `files` gives the file itself.
+    let name = it.eval_render("name(files(fd))").unwrap();
     assert!(name.contains("torustcalc_b7_f1.txt"));
     it.eval_render(&format!("freopen(fd, \"r\", \"{}\")", p2.to_str().unwrap()))
         .unwrap();
@@ -5035,4 +5036,15 @@ fn test_complement_of_an_object_calls_its_comp_function() {
         render("obj flip {v}; define flip_comp(a) = a.v + 1; obj flip F = {2}; ~F"),
         "3"
     );
+}
+
+#[test]
+fn test_levels_names_and_saveval() {
+    assert_eq!(
+        render("calclevel(); inputlevel(); eval(\"inputlevel()\"); name(files(1)); name(5)"),
+        "0\n0\n1\n\"(stdout)\""
+    );
+    assert_eq!(render("saveval(1)\na = 2\nsaveval(0)\na = 9\n."), "2");
+    assert_eq!(render("obj pr {one,two} = {1,2}\nprint . .one"), "1");
+    assert_eq!(render("x = \"abc\"; sizeof(x) < memsize(x)"), "1");
 }

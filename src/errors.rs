@@ -60,6 +60,9 @@ pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
     if first.starts_with("E_") {
         return code(first);
     }
+    if message == "power: result too large" {
+        return code("E_POWER_4");
+    }
     let site = match site {
         "INVERSE" if !message.contains("division by zero") => return code("E_INV"),
         "AVG" => return code("E_ADD"),

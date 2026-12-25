@@ -305,6 +305,10 @@ pub struct Interp {
     line_open: bool, // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
     read_stack: Vec<PathBuf>, // Directories of the files being read
+    /// Whether values become `.`, which `saveval` sets.
+    pub(crate) saving: bool,
+    /// How many `eval` calls are running.
+    pub(crate) evaluating: usize,
 }
 
 impl Default for Interp {
@@ -340,6 +344,8 @@ impl Default for Interp {
             line_open: false,
             read_done: HashSet::new(),
             read_stack: Vec::new(),
+            saving: true,
+            evaluating: 0,
         };
         builtins::register(&mut it.builtins);
         it
@@ -515,7 +521,10 @@ impl Interp {
                 _ => value,
             }?;
             // As in calc, `.` follows assignments too, but not `print`.
-            if !matches!(value, Value::Null) && !matches!(s, Expr::Print(_)) {
+            // A call that gives null takes the place of the line's earlier values.
+            if self.saving && matches!(value, Value::Null) && matches!(s, Expr::Call(..)) {
+                last = None;
+            } else if self.saving && !matches!(value, Value::Null) && !matches!(s, Expr::Print(_)) {
                 last = Some(value.clone());
             }
             each(self, s, value);
@@ -1140,8 +1149,24 @@ impl Interp {
 
     /// Find the file `read name` means: as given or with `.cal`, beside the
     /// file being read, in the current directory, then along `CALCPATH`.
+    /// The directories `read` searches.
+    pub(crate) fn calcpath() -> String {
+        std::env::var("CALCPATH").unwrap_or_else(|_| DEFAULT_CALCPATH.to_string())
+    }
+
+    /// Take what is evaluated from here on as read from a file, for
+    /// `inputlevel`.
+    pub fn begin_file(&mut self) {
+        self.read_stack.push(PathBuf::new());
+    }
+
+    /// How many files and `eval` strings are being read.
+    pub(crate) fn input_level(&self) -> usize {
+        self.read_stack.len() + self.evaluating
+    }
+
     fn find_file(&self, name: &str) -> Option<PathBuf> {
-        let calcpath = std::env::var("CALCPATH").unwrap_or_else(|_| DEFAULT_CALCPATH.to_string());
+        let calcpath = Self::calcpath();
         let dirs = self
             .read_stack
             .last()
@@ -1380,6 +1405,16 @@ impl Interp {
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
             {
                 self.quomod_into(args)
+            }
+            // `free(a, b)` frees the values of variables.
+            Expr::Call(name, args)
+                if name == "free" && !args.is_empty() && args.iter().all(writable) =>
+            {
+                for target in args {
+                    let place = self.resolve(target)?;
+                    self.store(&place, Value::Null)?;
+                }
+                Ok(Value::Null)
             }
             Expr::Call(name, args)
                 if name == "fscanf" && args.len() > 2 && args[2..].iter().all(writable) =>

@@ -462,6 +462,8 @@ fn run_group(group: Arc<Vec<Stmt>>, results: &mut BTreeMap<String, Outcome>) {
             .stack_size(64 << 20)
             .spawn(move || {
                 let mut it = Interp::new();
+                // calc runs these as a file being read.
+                it.begin_file();
                 for (i, stmt) in work.iter().enumerate() {
                     if skip.contains(&i) {
                         continue;

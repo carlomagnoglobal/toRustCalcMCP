@@ -519,6 +519,11 @@ impl Parser {
             }
             self.expect(Tok::RBrace)?;
             steps.push(Expr::ObjDef(kind.clone(), fields));
+            // `obj t {a,b} = {1,2}` also gives an object, which becomes `.`.
+            if self.peek() == Some(&Tok::Equal) && self.toks.get(self.pos + 1) == Some(&Tok::LBrace)
+            {
+                steps.push(self.parse_initialisers(Expr::ObjNew(kind.clone()))?);
+            }
         }
         let mut vars: Vec<(String, Expr)> = Vec::new();
         // Names written without commas share the initialiser after them.

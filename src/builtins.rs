@@ -3154,7 +3154,7 @@ fn f_files(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Ok(Value::File(fd));
     }
     match fd_index("files", it, fd) {
-        Ok(idx) => Ok(Value::Str(it.open_files[idx].0.clone())),
+        Ok(_) => Ok(Value::File(fd)),
         Err(_) => Ok(Value::Null),
     }
 }
@@ -4114,11 +4114,10 @@ fn f_eval(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let exprs = crate::parser::parse(&expr_str).map_err(|e| format!("eval: parse error: {}", e))?;
 
     // Evaluate all expressions and return the last result
-    let mut result = Value::Null;
-    for expr in exprs {
-        result = it.eval(&expr)?;
-    }
-    Ok(result)
+    it.evaluating += 1;
+    let result = exprs.iter().try_fold(Value::Null, |_, expr| it.eval(expr));
+    it.evaluating -= 1;
+    result
 }
 
 // Phase 6.5: Obscure Trigonometric Variants
@@ -7087,6 +7086,53 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Get size representation of value
+// memsize(x): `sizeof` and the port's own overhead for holding the value
+fn f_memsize(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("memsize", a, 1)?;
+    let overhead = std::mem::size_of::<Value>() as u64;
+    Ok(integer(BigInt::from(storage_size(&a[0]) + overhead)))
+}
+
+// name(x): the name of a named block or open file, otherwise null
+fn f_name(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("name", a, 1)?;
+    let name = match &a[0] {
+        Value::Block(b) => b.named.as_ref().map(|(_, name)| name.to_string()),
+        Value::File(0) => Some("(stdin)".to_string()),
+        Value::File(1) => Some("(stdout)".to_string()),
+        Value::File(2) => Some("(stderr)".to_string()),
+        Value::File(fd) => fd_index("name", it, *fd)
+            .ok()
+            .map(|i| it.open_files[i].0.clone()),
+        _ => None,
+    };
+    Ok(name.map_or(Value::Null, Value::Str))
+}
+
+// calclevel(): how many functions and `eval`s are running
+fn f_calclevel(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("calclevel", a, 0)?;
+    Ok(integer(BigInt::from(it.frames.len() + it.evaluating)))
+}
+
+// inputlevel(): how many files and `eval` strings are being read
+fn f_inputlevel(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("inputlevel", a, 0)?;
+    Ok(integer(BigInt::from(it.input_level())))
+}
+
+fn f_calcpath(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("calcpath", a, 0)?;
+    Ok(Value::Str(Interp::calcpath()))
+}
+
+// saveval(x): whether values go on becoming `.`
+fn f_saveval(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("saveval", a, 1)?;
+    it.saving = it.test_value(&a[0])?;
+    Ok(Value::Null)
+}
+
 fn f_sizeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("sizeof", a, 1)?;
     Ok(Value::Number(Num::from_integer(BigInt::from(
@@ -9107,6 +9153,12 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("del".to_string(), f_del as BuiltinFn);
     builtins.insert("type".to_string(), f_type_name as BuiltinFn);
     builtins.insert("sizeof".to_string(), f_sizeof as BuiltinFn);
+    builtins.insert("memsize".to_string(), f_memsize as BuiltinFn);
+    builtins.insert("name".to_string(), f_name as BuiltinFn);
+    builtins.insert("calclevel".to_string(), f_calclevel as BuiltinFn);
+    builtins.insert("inputlevel".to_string(), f_inputlevel as BuiltinFn);
+    builtins.insert("calcpath".to_string(), f_calcpath as BuiltinFn);
+    builtins.insert("saveval".to_string(), f_saveval as BuiltinFn);
     builtins.insert("env".to_string(), f_env as BuiltinFn);
     builtins.insert("dump".to_string(), f_dump as BuiltinFn);
 
@@ -10123,6 +10175,16 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("del", "del(name)", "alias for undefine"),
         ("type", "type(x)", "get type name of value"),
         ("sizeof", "sizeof(x)", "get approximate size in bytes"),
+        ("memsize", "memsize(x)", "memory used to hold x"),
+        ("name", "name(x)", "name of a named block or open file"),
+        ("calclevel", "calclevel()", "depth of running calculations"),
+        (
+            "inputlevel",
+            "inputlevel()",
+            "depth of files and eval strings being read",
+        ),
+        ("calcpath", "calcpath()", "search path of read"),
+        ("saveval", "saveval(x)", "set whether values become ."),
         (
             "env",
             "env()",
