@@ -22,5 +22,5 @@ Names may have letters, digits and underscores, and an extension: any length.
   show statics          the static ones
   free(x, y)            set variables to zero and free what they held
   freeglobals()         the same for all of them
-  protect(x, status)    guard a variable; see help protect
+  protect(x, status)    guard a variable; see rhelp protect
 ```

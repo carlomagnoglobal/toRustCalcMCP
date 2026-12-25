@@ -1,0 +1,99 @@
+.\" Made by tests/reference.rs; do not edit.
+.TH RCALC\-WEB 1 "" "toRustCalcMCP 0.9.0" "User Commands"
+.SH NAME
+rcalc\-web \- the calculator rcalc in a web browser
+.SH SYNOPSIS
+.nf
+rcalc\-web
+.fi
+.SH "DESCRIPTION"
+.PP
+rcalc\-web starts a small web server on this computer and serves a page where calc's language can be typed, with the engine of rcalc behind it. Open http://localhost:8888 in a browser. Ctrl\-C stops the server.
+.PP
+It takes no options and reads no startup files. If port 8888 is in use it stops with an error.
+.PP
+There is one session: every page that is open shares its variables, functions and settings, and they last until the server stops.
+.SH "THE PAGE"
+.TP
+.B Enter
+run what is typed
+.TP
+.B Shift\-Enter
+start a new line, as for a function
+.TP
+.B Tab
+complete the name being typed; the names that fit are shown above, and the arrows choose among them
+.TP
+.B Up, Down
+go through what was run before, also on earlier visits
+.TP
+.B Ctrl\-L
+clear what is shown; variables stay
+.TP
+.B Edit, Copy
+beside each line: type it again, or copy its result
+.TP
+.B Numbers
+show numbers as decimals, fractions, in another base and so on, and with how many decimal places; results are worked out as closely
+.TP
+.B Functions and commands
+all of them, with a box to find one; a click shows its help
+.TP
+.B Help
+the topics of rhelp, calc's own help and the three manuals; rhelp, help and ? may also be typed
+.SH "APPEARANCE"
+.PP
+At the top are the language of the page, its colours and its width. The browser keeps these choices.
+.TP
+.B Language
+English, French, Spanish, Portuguese, Italian, German or Hebrew, at first that of the browser; help and error texts are in English
+.TP
+.B Colours
+those of the system, light, or dark
+.TP
+.B Width
+a column of limited width, or the whole screen
+.SH "ADDRESSES"
+.TP
+.B GET /
+the page
+.TP
+.B GET /api/functions
+the functions and commands as JSON, with name, usage and about
+.TP
+.B GET /manual/
+the manual of rcalc
+.TP
+.B GET /manual/NAME.html
+the manual of rcalc, rcalc\-web or toRustCalcMCP
+.TP
+.B POST /api/calc
+run an expression, given as JSON; the answer has success, expression, and result or error
+.RS
+.PP
+.nf
+$ curl \-d '{"expression": "2^100"}' http://localhost:8888/api/calc
+{"expression":"2^100","result":"1267650600228229401496703205376","success":true}
+.fi
+.RE
+.SH "SECURITY"
+.PP
+The server listens on 127.0.0.1 only, so other computers cannot reach it. It asks for no password, and calc's language can read and write files and run programs with the rights of whoever started it.
+.PP
+It does not check which page a request comes from. A web site that is open in a browser on this computer could send it commands. Stop the server when it is not in use.
+.SH "AUTHORS"
+.PP
+.nf
+calc was first written by David I. Bell. Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work. Others are named in calc's own
+help credit. calc is under LGPL\-2.1: https://github.com/lcn2/calc
+
+This port is separate Rust code under the MIT License, except for the parts
+taken from calc in src/calc/, which are under calc's LGPL 2.1.
+.fi
+.SH "SEE ALSO"
+.BR rcalc (1),
+.BR toRustCalcMCP (1),
+.BR calc (1)
+.PP
+https://github.com/carlomagnoglobal/toRustCalcMCP

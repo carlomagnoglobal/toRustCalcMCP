@@ -30,6 +30,14 @@ Small ones left:
 - In `read a $b`, an error while `a` runs does not keep `$b` from being read;
   calc then takes `$b` for a new command.
 
+Found by running the examples of calc's help files, and still open:
+
+- `p->one` for an element of the object that `p` points to.
+- `deg=` for a variable that a function fills, as in `d2dms(x, deg=, min=, sec=)`.
+- `*(p + 1)` where `p` points to an element; `max`, `min` and `sum` of objects;
+  `ptest(91,-1,0)`; `mmin` and `pmod` with a negative modulus; `comb` of very
+  large numbers; and examples of `protect`, `variable` and `mat` to look into.
+
 Cannot be matched, or would mean nothing here:
 
 - `memsize`, `show sizes`, `opcodes`, `numbers`, `strings`, `literals`,
@@ -72,6 +80,7 @@ bytes from beyond its string.
   without `-c`; the 21st error value ends the session (`errmax`).
 - `help` shows calc's own help files, through `$PAGER` on a terminal. This port's
   own help is shown by `rhelp [NAME]`; a variable may still be called `rhelp`.
+- `count`, `select`, `forall` and `modify` take the name of a function as text.
 - `m[]` of a matrix with dimensions is an error, as in calc; it gave the first
   element. `x.name` of a matrix or list is the element with that name's number.
 - `config` and `epsilon` take only what calc takes (`epsilon` must be below 1).

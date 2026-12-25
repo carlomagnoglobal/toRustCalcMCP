@@ -42,7 +42,13 @@
 - [Math Functions](functions-math.md)
 - [String Functions](functions-string.md)
 - [List Functions](functions-list.md)
-- [Full Builtin Reference (487 entries)](../mcp_functions/README.md)
+- [Every Function, with Examples](../functions/README.md)
+- [Every Command, with Examples](../commands/README.md)
+
+## Manuals
+- [rcalc](../man/rcalc.md)
+- [rcalc-web](../man/rcalc-web.md)
+- [toRustCalcMCP](../man/toRustCalcMCP.md)
 
 ## Examples
 - [Examples](examples.md)

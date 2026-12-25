@@ -2980,7 +2980,7 @@ fn f_delete(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Count the number of key-value pairs in a hash
-fn f_count(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_count(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if a.len() == 1 {
         // Hash count: count(hash) - counts key-value pairs
         match &a[0] {
@@ -2989,6 +2989,14 @@ fn f_count(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             )))),
             _ => Err("count: argument must be a hash or list".to_string()),
         }
+    } else if matches!(a, [_, Value::Str(name)] if it.function(name).is_some()) {
+        // calc's: how many elements the function is true for.
+        let mut count = 0;
+        for item in elements("count", a)? {
+            let value = it.call_value(&a[1], &[item])?;
+            count += i64::from(it.test_value(&value)?);
+        }
+        Ok(integer(count.into()))
     } else if a.len() == 2 {
         // List count: count(list, value) - counts occurrences of value
         let items = match &a[0] {
@@ -4396,9 +4404,7 @@ fn f_memread(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let data = bytes
         .get(at..at.saturating_add(size))
         .ok_or("memread: read extends beyond the block")?;
-    Ok(Value::Str(
-        String::from_utf8_lossy(data).into_owned().into(),
-    ))
+    Ok(Value::Str(crate::octets::string(data).into()))
 }
 
 // Phase 6.4: Command & Script Functions
@@ -7026,10 +7032,18 @@ fn f_select(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::List(out))
 }
 
+/// The elements of the list or matrix that comes first.
+fn elements(name: &str, a: &[Value]) -> Result<Vec<Value>, String> {
+    match a.first() {
+        Some(Value::Matrix(m)) => Ok(m.data.clone()),
+        _ => Ok(list_arg(name, a, 0)?.to_vec()),
+    }
+}
+
 // forall(list, f): call f on every element (for side effects); returns null
 fn f_forall(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("forall", a, 2)?;
-    let items = list_arg("forall", a, 0)?.to_vec();
+    let items = elements("forall", a)?;
     let func = a[1].clone();
     for item in items {
         it.call_value(&func, &[item])?;
@@ -9767,7 +9781,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "read or set a named config item",
         ),
         ("display", "display([n])", "read or set displayed digits"),
-        ("epsilon", "epsilon([e])", "read or set the session epsilon"),
+        (
+            "epsilon",
+            "epsilon([e])",
+            "read or set the largest error of results that are not exact",
+        ),
         (
             "places",
             "places(x[,base])",
@@ -9776,15 +9794,19 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         (
             "base2",
             "base2([b])",
-            "secondary display base (not supported)",
+            "read or set the second base that numbers are shown in, 0 for none",
         ),
         ("hash", "hash(x,...)", "stable hash of values"),
         (
             "scan",
-            "scan()",
-            "read stdin line as whitespace-separated values",
+            "scan(x, ...)",
+            "read a line of standard input and store the values it holds",
         ),
-        ("scanf", "scanf(fmt)", "read stdin line per scanf format"),
+        (
+            "scanf",
+            "scanf(fmt, x, ...)",
+            "read standard input by a format and store what it finds",
+        ),
         ("rcin", "rcin(x,m)", "convert into REDC form: x*R mod m"),
         ("rcout", "rcout(x,m)", "convert out of REDC form: x/R mod m"),
         ("rcpow", "rcpow(x,k,m)", "x^k within the REDC domain"),
@@ -9885,7 +9907,16 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ),
         ("isatty", "isatty(fd)", "1 if descriptor is a terminal"),
         ("ungetc", "ungetc(fd)", "push last-read byte back"),
-        ("cp", "cp(src,dst)", "copy a file (returns bytes copied)"),
+        (
+            "cp",
+            "cp(a, b)",
+            "cross product of two matrices with 3 elements",
+        ),
+        (
+            "cp",
+            "cp(\"from\", \"to\")",
+            "copy a file; gives its size in octets",
+        ),
         (
             "rm",
             "rm([\"-f\",] name, ...)",
@@ -9912,11 +9943,19 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("makelist", "makelist(n)", "list of n nulls"),
         (
             "select",
-            "select(list,f)",
-            "elements where f(element) is nonzero",
+            "select(list, \"f\")",
+            "the elements for which the function f is true",
         ),
-        ("forall", "forall(list,f)", "call f on every element"),
-        ("modify", "modify(list,f)", "list of f(element)"),
+        (
+            "forall",
+            "forall(list, \"f\")",
+            "call the function f on every element",
+        ),
+        (
+            "modify",
+            "modify(list, \"f\")",
+            "replace each element by f(element)",
+        ),
         (
             "search",
             "search(list,value[,start])",
@@ -9929,8 +9968,8 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ),
         (
             "copy",
-            "copy(src,dst)",
-            "dst with leading elements from src",
+            "copy(src, dst [,ssi [,num [,dsi]]])",
+            "copy elements, octets or characters into a list, matrix, block or string",
         ),
         ("cmp", "cmp(a,b)", "compare values (-1/0/1)"),
         ("swap", "swap(a,b)", "exchange the values of two variables"),
@@ -9946,8 +9985,8 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "residue of x mod m with minimal absolute value",
         ),
         ("minv", "minv(a,m)", "modular inverse of a mod m"),
-        ("meq", "meq(a,b,m)", "1 if a == b (mod m)"),
-        ("mne", "mne(a,b,m)", "1 if a != b (mod m)"),
+        ("meq", "meq(a, b, m)", "1 if a and b are equal mod m"),
+        ("mne", "mne(a, b, m)", "1 if a and b differ mod m"),
         ("power", "power(x,y[,eps])", "x^y computed to epsilon"),
         (
             "poly",
@@ -9960,14 +9999,22 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "complex from polar coordinates",
         ),
         ("ssq", "ssq(x,...)", "sum of squares (lists included)"),
-        ("setbit", "setbit(x,n[,v])", "set or clear bit n of x"),
+        (
+            "setbit",
+            "setbit(s, n [,v])",
+            "set bit n of a string, or clear it when v is 0",
+        ),
         ("randombit", "randombit([n])", "integer of n random bits"),
         ("popcnt", "popcnt(x)", "count set bits (alias for popcount)"),
-        ("d2dm", "d2dm(x)", "degrees to [deg, min] (deg mod 360)"),
+        (
+            "d2dm",
+            "d2dm(x, d, m [,rnd])",
+            "store x as degrees and minutes, and give x mod 360",
+        ),
         (
             "d2dms",
-            "d2dms(x)",
-            "degrees to [deg, min, sec] (deg mod 360)",
+            "d2dms(x, d, m, s [,rnd])",
+            "store x as degrees, minutes and seconds, and give x mod 360",
         ),
         ("dm2d", "dm2d(d,m)", "degrees+minutes to degrees"),
         (
@@ -9975,11 +10022,15 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "dms2d(d,m,s)",
             "degrees+minutes+seconds to degrees",
         ),
-        ("g2gm", "g2gm(x)", "gradians to [grad, min] (grad mod 400)"),
+        (
+            "g2gm",
+            "g2gm(x, g, m [,rnd])",
+            "store x as gradians and minutes, and give x mod 400",
+        ),
         (
             "g2gms",
-            "g2gms(x)",
-            "gradians to [grad, min, sec] (grad mod 400)",
+            "g2gms(x, g, m, s [,rnd])",
+            "store x as gradians, minutes and seconds, and give x mod 400",
         ),
         ("gm2g", "gm2g(g,m)", "gradians+minutes to gradians"),
         (
@@ -9987,19 +10038,23 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "gms2g(g,m,s)",
             "gradians+minutes+seconds to gradians",
         ),
-        ("h2hm", "h2hm(x)", "hours to [hour, min] (hour mod 24)"),
+        (
+            "h2hm",
+            "h2hm(x, h, m [,rnd])",
+            "store x as hours and minutes, and give x mod 24",
+        ),
         (
             "h2hms",
-            "h2hms(x)",
-            "hours to [hour, min, sec] (hour mod 24)",
+            "h2hms(x, h, m, s [,rnd])",
+            "store x as hours, minutes and seconds, and give x mod 24",
         ),
         ("hm2h", "hm2h(h,m)", "hours+minutes to hours"),
         ("hms2h", "hms2h(h,m,s)", "hours+minutes+seconds to hours"),
         ("r2g", "r2g(x)", "radians to gradians"),
         (
             "near",
-            "near(x,y[,eps])",
-            "-1/0/1 as |x-y| is less/equal/greater than eps",
+            "near(x, y [,eps])",
+            "-1, 0 or 1 as |x-y| is less than, equal to or greater than eps",
         ),
         ("aversin", "aversin(x [,eps])", "inverse versine: acos(1-x)"),
         (
@@ -10062,11 +10117,15 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "strncasecmp(s1,s2,n)",
             "case-insensitive compare of first n chars",
         ),
-        ("strcpy", "strcpy(dst,src)", "copy of src"),
+        (
+            "strcpy",
+            "strcpy(dst, src)",
+            "copy a string into another, which keeps its length",
+        ),
         (
             "strncpy",
-            "strncpy(dst,src,n)",
-            "copy of first n chars of src",
+            "strncpy(dst, src, n)",
+            "copy at most n characters of a string into another",
         ),
         (
             "strpos",
@@ -10082,10 +10141,14 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("digit", "digit(x,n[,base])", "digit of x at base^n place"),
         (
             "strscan",
-            "strscan(s,fmt)",
-            "scan values from string per scanf format (returns list)",
+            "strscan(s, x, ...)",
+            "store the values that a string holds; gives how many",
         ),
-        ("strscanf", "strscanf(s,fmt)", "alias for strscan"),
+        (
+            "strscanf",
+            "strscanf(s, fmt, x, ...)",
+            "read a string by a format and store what it finds",
+        ),
         (
             "strtolower",
             "strtolower(s)",
@@ -10111,16 +10174,12 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("isnull", "isnull(x)", "1 if x is null"),
         ("isassoc", "isassoc(x)", "1 if x is an associative array"),
         ("ishash", "ishash(x)", "2 for a SHA-1 state, else 0"),
-        (
-            "ismat",
-            "ismat(x)",
-            "1 if x is a matrix (list of equal-length lists)",
-        ),
+        ("ismat", "ismat(x)", "1 if x is a matrix"),
         ("isident", "isident(m)", "1 if m is an identity matrix"),
         (
             "iserror",
             "iserror(x)",
-            "1 if x is an error value (always 0 here)",
+            "the number of an error value, 0 for other values",
         ),
         (
             "ismult",
@@ -10141,26 +10200,14 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "isdefined(name)",
             "1 builtin, 2 user function, 0 neither",
         ),
-        (
-            "isrand",
-            "isrand(x)",
-            "1 if x is a rand state (always 0 here)",
-        ),
-        (
-            "israndom",
-            "israndom(x)",
-            "1 if x is a random state (always 0 here)",
-        ),
-        (
-            "isconfig",
-            "isconfig(x)",
-            "1 if x is a config value (always 0 here)",
-        ),
+        ("isrand", "isrand(x)", "1 if x is a state of rand()"),
+        ("israndom", "israndom(x)", "1 if x is a state of random()"),
+        ("isconfig", "isconfig(x)", "1 if x is a saved configuration"),
         ("isobj", "isobj(x)", "1 if x is an object made by obj"),
         (
             "isobjtype",
-            "isobjtype(x)",
-            "1 if x is an object type (always 0 here)",
+            "isobjtype(name)",
+            "1 if there is an object type of this name",
         ),
         (
             "isptr",
@@ -10170,13 +10217,9 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         (
             "isblk",
             "isblk(x)",
-            "1 if x is a block value (always 0 here)",
+            "1 if x is a block, 2 if it has a name, else 0",
         ),
-        (
-            "isoctet",
-            "isoctet(x)",
-            "1 if x is an octet (always 0 here)",
-        ),
+        ("isoctet", "isoctet(x)", "1 if x is an octet of a block"),
         (
             "nextcand",
             "nextcand(n[,count[,skip[,residue[,modulus]]]])",
@@ -10217,14 +10260,18 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "lfactor(x[,count])",
             "small factor among count primes, or largest",
         ),
-        ("ptest", "ptest(n,k)", "probabilistic primality test"),
+        (
+            "ptest",
+            "ptest(n [,count [,skip]])",
+            "1 if n passes count tests for being prime, else 0",
+        ),
         ("euler", "euler(n)", "Euler number E_n"),
         ("bernoulli", "bernoulli(n)", "Bernoulli number B_n"),
         ("jacobi", "jacobi(a,n)", "Jacobi symbol (a|n)"),
         ("num", "num(x)", "numerator"),
         ("den", "den(x)", "denominator"),
-        ("pi", "pi([eps])", "π constant (60 digits)"),
-        ("e", "e()", "e constant (60 digits)"),
+        ("pi", "pi([eps])", "the number pi"),
+        ("e", "e()", "the number e"),
         (
             "base",
             "base([ibase[,obase]])",
@@ -10298,7 +10345,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "rand([[min,] beyond])",
             "random integer, 64 bits unless limited",
         ),
-        ("random", "random([[min,] beyond])", "random float [0,1)"),
+        (
+            "random",
+            "random([[min,] beyond])",
+            "random integer of a cryptographic generator, 64 bits unless limited",
+        ),
         ("randbit", "randbit([n])", "n random bits, or 1"),
         ("seed", "seed(s)", "set random seed"),
         (
@@ -10318,8 +10369,12 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "time()",
             "current Unix timestamp (seconds since epoch)",
         ),
-        ("systime", "systime()", "system time (alias for time)"),
-        ("ctime", "ctime(t)", "convert Unix timestamp to string"),
+        (
+            "systime",
+            "systime()",
+            "CPU time used by the system for this program, in seconds",
+        ),
+        ("ctime", "ctime()", "the date and time as text"),
         ("sleep", "sleep(s)", "sleep for s seconds"),
         ("getenv", "getenv(name)", "get environment variable"),
         ("putenv", "putenv(name[,value])", "set environment variable"),
@@ -10328,7 +10383,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "system(cmd)",
             "execute shell command (returns exit code)",
         ),
-        ("usertime", "usertime()", "user/system time in seconds"),
+        (
+            "usertime",
+            "usertime()",
+            "CPU time used by this program itself, in seconds",
+        ),
         ("isalnum", "isalnum(s)", "is alphanumeric (1 or 0)"),
         ("isupper", "isupper(s)", "is uppercase letter (1 or 0)"),
         ("islower", "islower(s)", "is lowercase letter (1 or 0)"),
@@ -10337,19 +10396,23 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("iscntrl", "iscntrl(s)", "is control character (1 or 0)"),
         ("ispunct", "ispunct(s)", "is punctuation (1 or 0)"),
         ("isxdigit", "isxdigit(s)", "is hex digit (1 or 0)"),
-        ("isascii", "isascii(s)", "is ASCII-only (1 or 0)"),
+        ("isascii", "isascii(s)", "1 if s is all ASCII"),
         ("toupper", "toupper(s)", "convert to uppercase"),
         ("tolower", "tolower(s)", "convert to lowercase"),
         ("strrev", "strrev(s)", "reverse string"),
         ("pmod", "pmod(x,n[,m])", "x^n mod m; or x mod n in [0,n)"),
         (
             "quomod",
-            "quomod(x,y)",
-            "quotient and modulus (returns [q,r])",
+            "quomod(x, y, q, r [,rnd])",
+            "store quotient and remainder; gives whether there is a remainder",
         ),
         ("quo", "quo(x,y)", "quotient (floor(x/y))"),
         ("rem", "rem(x,y)", "remainder (x - y*floor(x/y))"),
-        ("hnrmod", "hnrmod(x,y)", "Hensel modular"),
+        (
+            "hnrmod",
+            "hnrmod(v, h, n, r)",
+            "v mod h*2^n+r, for r of -1, 0 or 1",
+        ),
         (
             "appr",
             "appr(x[,eps[,mode]])",
@@ -10365,9 +10428,9 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "cfsim(x[,maxd])",
             "continued fraction simplification",
         ),
-        ("scale", "scale(x[,places])", "scale to decimal places"),
+        ("scale", "scale(x, n)", "x * 2^n"),
         ("dp", "dp(a, b)", "dot product of two matrices"),
-        ("matdim", "matdim(m)", "matrix dimensions [rows, cols]"),
+        ("matdim", "matdim(m)", "number of dimensions of a matrix"),
         ("mattrans", "mattrans(m)", "matrix transpose"),
         ("mattrace", "mattrace(m)", "matrix trace (sum of diagonal)"),
         (
@@ -10375,15 +10438,27 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "param(n)",
             "n-th argument of a function; param(0) counts them",
         ),
-        ("det", "det(m)", "matrix determinant (2x2, 3x3)"),
-        ("inverse", "inverse(m)", "matrix inverse (2x2)"),
-        ("matsum", "matsum(m)", "sum of all matrix elements"),
-        ("matmin", "matmin(m)", "minimum matrix element"),
-        ("matmax", "matmax(m)", "maximum matrix element"),
+        ("det", "det(m)", "determinant of a square matrix"),
+        (
+            "inverse",
+            "inverse(x)",
+            "inverse of a square matrix, or 1/x",
+        ),
+        ("matsum", "matsum(m)", "sum of the numbers in a matrix"),
+        (
+            "matmin",
+            "matmin(m, d)",
+            "smallest index of dimension d (1 is the first)",
+        ),
+        (
+            "matmax",
+            "matmax(m, d)",
+            "largest index of dimension d (1 is the first)",
+        ),
         (
             "matfill",
-            "matfill(r,c,v)",
-            "create matrix filled with value",
+            "matfill(m, v [,d])",
+            "fill a matrix with v, and its diagonal with d",
         ),
         ("catalan", "catalan(n)", "Catalan number"),
         ("and", "and(x,y)", "bitwise AND"),
@@ -10413,7 +10488,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         (
             "slice",
             "slice(list,start[,end])",
-            "get sublist from start to end",
+            "the elements from start up to, not including, end",
         ),
         ("strlen", "strlen(s)", "length of string"),
         (
@@ -10432,11 +10507,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "isspace(s)",
             "is string all whitespace? (1 or 0)",
         ),
-        (
-            "typeof",
-            "typeof(x)",
-            "get type of value (number, complex, string, list, function, null)",
-        ),
+        ("typeof", "typeof(x)", "name of the type of x"),
         ("isnan", "isnan(x)", "is NaN? (always 0 for rationals)"),
         ("isinf", "isinf(x)", "is infinite? (always 0 for rationals)"),
         ("d2r", "d2r(x)", "degrees to radians"),
@@ -10447,32 +10518,57 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         // Hash & associative arrays (Phase 5.5)
         (
             "assoc",
-            "assoc(k1,v1,...)",
-            "create associative array from key-value pairs",
+            "assoc()",
+            "an empty association; its indices may be of any type",
         ),
-        ("indices", "indices(h)", "get all keys from hash as list"),
+        (
+            "indices",
+            "indices(x, n)",
+            "list of the indices of the n-th element of a matrix or association",
+        ),
         (
             "insert",
-            "insert(h,key,val)",
-            "insert/update key-value pair in hash",
+            "insert(list, i, x, ...)",
+            "insert values before element i of a list",
         ),
-        ("delete", "delete(h,key)", "delete key from hash"),
+        (
+            "delete",
+            "delete(list, i)",
+            "remove element i of a list and give it",
+        ),
         ("count", "count(h)", "count key-value pairs in hash"),
-        ("join", "join(h,sep)", "join hash values with separator"),
+        (
+            "join",
+            "join(list, ...)",
+            "one list of the elements of several",
+        ),
+        (
+            "join",
+            "join(assoc, sep)",
+            "the values of an association as text",
+        ),
         // Error & exception handling (Phase 6.3)
         ("errcount", "errcount()", "number of errors occurred"),
         (
             "errmax",
-            "errmax(n)",
-            "set max errors before stopping (0=unlimited)",
+            "errmax([n])",
+            "read or set how many errors are allowed, -1 for no limit",
         ),
-        ("errno", "errno()", "last error code"),
-        ("errsym", "errsym(code)", "error message for error code"),
-        ("error", "error(msg)", "raise an error with message"),
+        (
+            "errno",
+            "errno([code])",
+            "the last error number; with an argument, sets it",
+        ),
+        (
+            "errsym",
+            "errsym(code)",
+            "symbol of an error number, or number of a symbol",
+        ),
+        ("error", "error([code])", "an error value of this number"),
         (
             "newerror",
-            "newerror(code,msg)",
-            "register a new error type",
+            "newerror([text])",
+            "an error value with a number of its own for this text",
         ),
         (
             "warn",
@@ -10497,7 +10593,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("rename", "rename(old,new)", "rename file"),
         ("fflush", "fflush(fd)", "flush file buffer"),
         ("rewind", "rewind(fd)", "rewind file to beginning"),
-        ("fileno", "fileno(fd)", "get file descriptor number"),
+        ("fileno", "fileno(fd)", "the number of an open file"),
         ("fread", "fread(fd,size)", "read bytes from file"),
         ("fwrite", "fwrite(fd,data)", "write bytes to file"),
         (
@@ -10508,15 +10604,15 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("fprintf", "fprintf(fd,...)", "formatted write to file"),
         (
             "fscan",
-            "fscan(fd,fmt)",
-            "read formatted data from file (returns list)",
+            "fscan(fd, x, ...)",
+            "read a line of a file and store the values it holds",
         ),
         (
             "fscanf",
-            "fscanf(fd,fmt,...)",
-            "read formatted data with arguments (returns list)",
+            "fscanf(fd, fmt, x, ...)",
+            "read a file by a format and store what it finds",
         ),
-        ("fsize", "fsize(filename)", "get file size in bytes"),
+        ("fsize", "fsize(fd or name)", "size of a file in octets"),
         (
             "exists",
             "exists(filename)",
@@ -10533,39 +10629,59 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "create directory (returns 0 on success)",
         ),
         // Memory & stack management (Phase 6.2)
-        ("blk", "blk(size)", "allocate memory block"),
-        ("blkcpy", "blkcpy(dest,src,size)", "copy memory block"),
-        ("blkfree", "blkfree(id)", "free memory block"),
-        ("blocks", "blocks()", "get number of allocated blocks"),
-        ("free", "free()", "free all allocated memory"),
+        (
+            "blk",
+            "blk([name,] [size [,chunk]])",
+            "make a block of octets, or get one by its name",
+        ),
+        (
+            "blkcpy",
+            "blkcpy(dst, src [,num [,dsi [,ssi]]])",
+            "copy octets into a block",
+        ),
+        (
+            "blkfree",
+            "blkfree(name)",
+            "free the octets of a named block",
+        ),
+        (
+            "blocks",
+            "blocks([n])",
+            "number of named blocks, or the one with this number",
+        ),
+        ("free", "free(x, ...)", "make variables null"),
         ("freeglobals", "freeglobals()", "free all global variables"),
-        ("push", "push(val)", "push value onto evaluation stack"),
-        ("pop", "pop()", "pop value from evaluation stack"),
-        ("depth", "depth()", "get evaluation stack depth"),
-        ("blksize", "blksize(id)", "get size of memory block"),
         (
-            "peek",
-            "peek(id,offset)",
-            "read byte from memory block at offset",
+            "push",
+            "push(list, x, ...)",
+            "insert values at the front of a list",
         ),
         (
-            "poke",
-            "poke(id,offset,val)",
-            "write byte to memory block at offset",
+            "pop",
+            "pop(list)",
+            "remove the first element of a list and give it",
         ),
+        ("depth", "depth()", "how many values push(x) has put aside"),
+        ("blksize", "blksize(b)", "number of octets in a block"),
+        ("peek", "peek(b,offset)", "one octet of a block"),
+        ("poke", "poke(b,offset,val)", "change one octet of a block"),
         (
             "memread",
-            "memread(id,offset,size)",
-            "read bytes from block as string",
+            "memread(b,offset,size)",
+            "octets of a block as a string",
         ),
         // Command & script functions (Phase 6.4)
         (
             "argv",
             "argv([n])",
-            "nth command-line argument, or how many there are",
+            "argument n of the command line, or how many there are",
         ),
-        ("cmdbuf", "cmdbuf()", "get current command buffer"),
-        ("command", "command(str)", "execute shell command"),
+        (
+            "cmdbuf",
+            "cmdbuf()",
+            "the commands given on the command line",
+        ),
+        ("command", "command(text)", "run a command of the system"),
         ("eval", "eval(str)", "evaluate string expression"),
         // Obscure trigonometric variants (Phase 6.5)
         (
@@ -10705,12 +10821,20 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("count", "count(list,value)", "count occurrences of value"),
         ("flatten", "flatten(list)", "flatten nested lists"),
         ("zip", "zip(list1,list2)", "combine two lists into pairs"),
-        ("range", "range(start,end[,step])", "create list of numbers"),
+        (
+            "range",
+            "range(start,end[,step])",
+            "list of the numbers from start to end, both included",
+        ),
         // Variable/scope management (Phase 9)
         ("vars", "vars()", "list all global variables"),
         ("defined", "defined(name)", "check if variable exists"),
-        ("undefine", "undefine(name)", "delete variable"),
-        ("del", "del(name)", "alias for undefine"),
+        (
+            "undefine",
+            "undefine(name)",
+            "delete a variable; in rcalc undefine is a command, so use del",
+        ),
+        ("del", "del(name)", "delete a variable"),
         ("type", "type(x)", "get type name of value"),
         ("sizeof", "sizeof(x)", "get approximate size in bytes"),
         ("memsize", "memsize(x)", "memory used to hold x"),
@@ -10739,8 +10863,16 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("getline", "getline()", "read line from stdin"),
         ("input", "input(prompt)", "read input with prompt"),
         ("printf", "printf(fmt,...)", "formatted print"),
-        ("sprintf", "sprintf(fmt,...)", "formatted string"),
-        ("format", "format(fmt,...)", "generic formatting"),
+        (
+            "sprintf",
+            "sprintf(fmt, x, ...)",
+            "the text that printf would print",
+        ),
+        (
+            "format",
+            "format(fmt, x, ...)",
+            "text with each {} replaced by a value",
+        ),
         ("debug", "debug(x)", "debug output to stderr"),
         ("hex", "hex(x)", "format as hexadecimal"),
         ("oct", "oct(x)", "format as octal"),
@@ -10748,9 +10880,17 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         // Phase 11: Math Extensions
         ("mean", "mean(list)", "arithmetic mean (average)"),
         ("median", "median(list)", "median value"),
-        ("variance", "variance(list)", "variance"),
-        ("stdev", "stdev(list)", "standard deviation"),
-        ("clz", "clz(x)", "count leading zeros"),
+        (
+            "variance",
+            "variance(list)",
+            "mean of the squared distances from the mean",
+        ),
+        (
+            "stdev",
+            "stdev(list)",
+            "standard deviation: square root of variance(list)",
+        ),
+        ("clz", "clz(x)", "count leading zeros of a 64-bit number"),
         ("ctz", "ctz(x)", "count trailing zeros"),
         ("nextpow2", "nextpow2(x)", "next power of 2"),
         ("prevpow2", "prevpow2(x)", "previous power of 2"),
@@ -10781,10 +10921,18 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("uname", "uname()", "get system info (os-arch)"),
         // Phase 13: Advanced Operations
         ("matmul", "matmul(m1,m2)", "matrix multiplication"),
-        ("polyval", "polyval(coeffs,x)", "polynomial evaluation"),
+        (
+            "polyval",
+            "polyval(coeffs, x)",
+            "value of a polynomial, its constant term first",
+        ),
         ("dot", "dot(v1,v2)", "dot product of vectors"),
         ("norm", "norm(v)", "vector norm (magnitude)"),
-        ("polyderiv", "polyderiv(coeffs)", "polynomial derivative"),
+        (
+            "polyderiv",
+            "polyderiv(coeffs)",
+            "derivative of a polynomial, its constant term first",
+        ),
         ("union", "union(set1,set2)", "set union"),
         (
             "intersection",

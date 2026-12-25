@@ -17,7 +17,7 @@ Keep the body of an if or a loop, or its opening brace, on the same line.
   mat, obj                         declare matrices and objects
   define, undefine                 functions
   quit, exit, abort                leave
-  read, write, cd, help, show      see help command
+  read, write, cd, help, show      see rhelp command
 
 Examples:
 
@@ -31,5 +31,5 @@ Examples:
 print ends the line unless its list ends with a comma or a colon.
 
 Comments are /* ... */, and ## up to the end of the line. A single # is an
-operator; see help operator.
+operator; see rhelp operator.
 ```

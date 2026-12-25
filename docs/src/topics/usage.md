@@ -34,5 +34,5 @@ Examples:
 
 An error ends the run, with exit status 1, unless -c is given.
 
-See also: help environment, help command, help mcp.
+See also: rhelp environment, rhelp command, rhelp mcp.
 ```

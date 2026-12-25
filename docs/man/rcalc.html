@@ -1,0 +1,5027 @@
+<!DOCTYPE html>
+<!-- Made by tests/reference.rs; do not edit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rcalc manual</title>
+<style>
+:root { color-scheme: light; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { color-scheme: dark; --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1rem; }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.6 system-ui, sans-serif; }
+a { color: var(--link); }
+.page { display: grid; grid-template-columns: 15rem minmax(0, 1fr); max-width: 72rem; margin: 0 auto; }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 1.5rem 1rem; border-right: 1px solid var(--line); }
+nav ul { list-style: none; margin: 1rem 0 0; padding: 0; }
+nav li a { display: block; padding: .15rem 0; text-decoration: none; }
+.programs a { display: block; font-weight: 600; }
+.programs a[aria-current] { color: var(--ink); text-decoration: none; }
+label { display: block; margin-top: 1rem; font-size: .875rem; color: var(--soft); }
+input { width: 100%; margin-top: .25rem; padding: .4rem .5rem; font: inherit; color: inherit; background: var(--code); border: 1px solid var(--line); border-radius: 4px; }
+main { padding: 1.5rem 2rem 4rem; }
+h1 { margin: 0; line-height: 1.2; }
+h2 { margin: 2.5rem 0 .75rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line); }
+h3 { margin: 1.5rem 0 0; font-size: 1rem; }
+h3 + p { margin: .1rem 0 .5rem; }
+p { max-width: 65ch; }
+.inner { margin-left: 1.5rem; }
+pre, code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; }
+pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(--code); border-radius: 4px; line-height: 1.5; }
+.soft { color: var(--soft); }
+[hidden] { display: none; }
+@media (max-width: 45rem) {
+  .page { display: block; }
+  nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav ul { columns: 2; }
+  main { padding: 1rem; }
+}
+@media print { nav { display: none; } .page { display: block; } }
+</style>
+<script>
+// The colours chosen on the page of rcalc-web, if this comes from there.
+try {
+  const theme = localStorage.getItem('rcalc-theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+} catch {}
+</script>
+</head>
+<body>
+<div class="page">
+<nav aria-label="Manual">
+<div class="programs">
+<a href="rcalc.html" aria-current="page">rcalc</a>
+<a href="rcalc-web.html">rcalc-web</a>
+<a href="toRustCalcMCP.html">toRustCalcMCP</a>
+</div>
+<label>Find a word
+<input type="search" id="find" autocomplete="off"></label>
+<p class="soft" id="found" role="status"></p>
+<ul>
+<li><a href="#description">Description</a></li>
+<li><a href="#options">Options</a></li>
+<li><a href="#commands">Commands</a></li>
+<li><a href="#defining-functions">Defining functions</a></li>
+<li><a href="#statements">Statements</a></li>
+<li><a href="#expressions">Expressions</a></li>
+<li><a href="#operators">Operators</a></li>
+<li><a href="#variables">Variables</a></li>
+<li><a href="#numbers">Numbers</a></li>
+<li><a href="#settings">Settings</a></li>
+<li><a href="#types">Types</a></li>
+<li><a href="#lists">Lists</a></li>
+<li><a href="#strings">Strings</a></li>
+<li><a href="#matrices">Matrices</a></li>
+<li><a href="#associations">Associations</a></li>
+<li><a href="#objects">Objects</a></li>
+<li><a href="#files">Files</a></li>
+<li><a href="#blocks">Blocks</a></li>
+<li><a href="#pointers">Pointers</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#protect">Protect</a></li>
+<li><a href="#show">Show</a></li>
+<li><a href="#random-numbers">Random numbers</a></li>
+<li><a href="#scripts">Scripts</a></li>
+<li><a href="#interrupts">Interrupts</a></li>
+<li><a href="#functions">Functions</a></li>
+<li><a href="#environment">Environment</a></li>
+<li><a href="#authors">Authors</a></li>
+</ul>
+</nav>
+<main>
+<h1>rcalc</h1>
+<p>arbitrary-precision calculator, a Rust port of calc</p>
+<pre>rcalc [options] [--] [commands ...]</pre>
+<section id="description">
+<h2>Description</h2>
+<pre>rcalc is a Rust port of calc, the arbitrary-precision calculator by David I.
+Bell and Landon Curt Noll. It runs calc's language and adds functions of its
+own. Integers and fractions are exact; only irrational results are rounded, to
+within epsilon.
+
+  &gt; 2^100
+  1267650600228229401496703205376
+  &gt; 1/3 * 3
+  1
+  &gt; sqrt(2)
+  1.4142135623730950488
+  &gt; x = 6; x * 7
+  42
+
+An assignment prints nothing. A dot is the last value shown:
+
+  &gt; 12 * 12
+  144
+  &gt; . + 1
+  145
+
+A number that had to be cut short is printed with a leading ~:
+
+  &gt; 2/3
+  ~0.66666666666666666667
+
+Leave with quit, exit or Ctrl-D.
+
+help NAME shows calc's own help. rhelp lists this port's topics, such as this
+one, and rhelp NAME shows one, or a function in short. show builtin lists every
+builtin. Start with: rhelp usage, rhelp statement, rhelp operator.</pre>
+</section>
+<section id="options">
+<h2>Options</h2>
+<pre>  rcalc [options] [--] [commands ...]
+  toRustCalcMCP --mcp
+
+With commands, rcalc runs them and stops. Without, it reads standard input: at
+a terminal it prompts and keeps a history.
+
+  -c          go on after an error
+  -C          allow custom()
+  -d          no messages about resource files and libraries
+  -D c:r:u    set the calc, resource and user debug levels
+  -e          ignore CALCRC, CALCPATH and other settings in the environment
+  -f file     run a file; it must be the last option, and what follows is
+              left for argv() when -s is given
+  -h          a short summary
+  -i          read standard input after the commands
+  -m 0..7     what is allowed: 4 reading, 2 writing, 1 running programs
+  -m MODE     show numbers as real, frac, int, hex, oct, bin, sci or eng
+  -O          start with calc's old settings
+  -p          read commands from standard input, without a prompt
+  -q          skip the startup files
+  -s          the arguments are for argv(), not commands
+  -u          accepted; output is never held back
+  -v          the version
+
+Examples:
+
+  rcalc '2^256'
+  rcalc -m frac '1/3 + 1/6'
+  echo '3 * 4' | rcalc -p
+  rcalc -q -f script.cal
+
+An error ends the run, with exit status 1, unless -c is given.
+
+See also: rhelp environment, rhelp command, rhelp mcp.</pre>
+</section>
+<section id="commands">
+<h2>Commands</h2>
+<article>
+<h3><code>help [name ...]</code></h3>
+<p>calc's own help on a topic; $x stands for the name in the variable x</p>
+<pre>&gt; help abs
+</pre>
+</article>
+<article>
+<h3><code>man [name ...]</code></h3>
+<p>the same as help</p>
+<pre>&gt; man abs
+</pre>
+</article>
+<article>
+<h3><code>? [name]</code></h3>
+<p>the same as help, at the prompt only</p>
+<pre>&gt; ? abs
+</pre>
+</article>
+<article>
+<h3><code>rhelp [name]</code></h3>
+<p>this port's help on a topic, a command or a function; rhelp all shows everything</p>
+<pre>&gt; rhelp sin
+</pre>
+</article>
+<article>
+<h3><code>show kind</code></h3>
+<p>what the session holds; see rhelp show</p>
+<pre>&gt; define double(x) = 2*x
+double(x) defined
+&gt; show functions
+Name	Arguments
+----	---------
+double      	1
+
+Number: 1
+</pre>
+</article>
+<article>
+<h3><code>read [-once] file ...</code></h3>
+<p>run calc scripts; -once skips one that has been read</p>
+<pre>&gt; f = fopen(&quot;half.cal&quot;, &quot;w&quot;); fputs(f, &quot;define half(x) = x/2;\n&quot;); fclose(f)
+&gt; read half.cal
+half(x) defined
+&gt; half(10)
+5
+</pre>
+</article>
+<article>
+<h3><code>write file</code></h3>
+<p>save the global variables and functions as a script</p>
+<pre>&gt; x = 5
+&gt; write saved.cal
+&gt; x = 0
+&gt; read saved.cal
+&gt; x
+5
+</pre>
+</article>
+<article>
+<h3><code>cd [directory]</code></h3>
+<p>change directory, or go home</p>
+<pre>&gt; cd photos
+</pre>
+</article>
+<article>
+<h3><code>! command</code></h3>
+<p>run a command of the system, at the prompt only</p>
+<pre>&gt; ! date
+</pre>
+</article>
+<article>
+<h3><code>quit [&quot;text&quot;]</code></h3>
+<p>leave, or end the script or eval that is running; the text is printed first</p>
+<pre>&gt; quit &quot;Goodbye&quot;
+</pre>
+</article>
+<article>
+<h3><code>exit [&quot;text&quot;]</code></h3>
+<p>the same as quit</p>
+<pre>&gt; exit
+</pre>
+</article>
+<article>
+<h3><code>abort [&quot;text&quot;]</code></h3>
+<p>stop whatever is running and return to the prompt</p>
+<pre>&gt; abort &quot;gave up&quot;
+</pre>
+</article>
+<article>
+<h3><code>print value, value : value</code></h3>
+<p>print values; a comma leaves a space, a colon none, and a last one keeps the line open</p>
+<pre>&gt; print 1, 2 : 3, &quot;four&quot;
+1 23 four
+</pre>
+</article>
+<article>
+<h3><code>define name(a, b = value) = expression;  define name(a) { ... }</code></h3>
+<p>make a function</p>
+<pre>&gt; define area(w, h = 2) = w * h
+area(w,h) defined
+&gt; area(3)
+6
+&gt; area(3, 5)
+15
+</pre>
+</article>
+<article>
+<h3><code>undefine name ... or undefine * or undefine static name</code></h3>
+<p>remove functions, all of them, or a static name</p>
+<pre>&gt; define twice(x) = 2*x
+twice(x) defined
+&gt; undefine twice
+twice() undefined
+&gt; isdefined(&quot;twice&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>return [value]</code></h3>
+<p>leave a function with a value</p>
+<pre>&gt; define sign(x) { if (x &lt; 0) return &quot;minus&quot;; return &quot;plus&quot;; }
+sign(x) defined
+&gt; sign(-4)
+&quot;minus&quot;
+</pre>
+</article>
+<article>
+<h3><code>if (test) statement [else statement]</code></h3>
+<p>choose</p>
+<pre>&gt; x = 5
+&gt; if (x &gt; 3) print &quot;big&quot;; else print &quot;small&quot;
+big
+</pre>
+</article>
+<article>
+<h3><code>for (start; test; step) statement</code></h3>
+<p>repeat with a counter</p>
+<pre>&gt; for (i = 1; i &lt;= 3; i++) print i^2
+1
+4
+9
+</pre>
+</article>
+<article>
+<h3><code>while (test) statement</code></h3>
+<p>repeat while the test is true</p>
+<pre>&gt; n = 3
+&gt; while (n &gt; 0) print n--
+3
+2
+1
+</pre>
+</article>
+<article>
+<h3><code>do statement while (test)</code></h3>
+<p>repeat, testing at the end</p>
+<pre>&gt; n = 3
+&gt; do print n--; while (n &gt; 0)
+3
+2
+1
+</pre>
+</article>
+<article>
+<h3><code>break</code></h3>
+<p>leave the loop or the switch</p>
+<pre>&gt; for (i = 1; i &lt; 10; i++) { if (i == 3) break; print i; }
+1
+2
+</pre>
+</article>
+<article>
+<h3><code>continue</code></h3>
+<p>go on with the next round of the loop</p>
+<pre>&gt; for (i = 1; i &lt; 5; i++) { if (i == 3) continue; print i; }
+1
+2
+4
+</pre>
+</article>
+<article>
+<h3><code>switch (value) { case a: ... default: ... }</code></h3>
+<p>choose by value</p>
+<pre>&gt; x = 2
+&gt; switch (x) { case 1: print &quot;one&quot;; break; case 2: print &quot;two&quot;; break; default: print &quot;many&quot;; }
+two
+</pre>
+</article>
+<article>
+<h3><code>goto label</code></h3>
+<p>go on at a label of the same function</p>
+<pre>&gt; define f(n) { again: print n; if (--n &gt; 0) goto again; }
+f(n) defined
+&gt; f(2)
+2
+1
+</pre>
+</article>
+<article>
+<h3><code>global name [= value], ...</code></h3>
+<p>declare global variables</p>
+<pre>&gt; global rate = 5, total
+&gt; print rate, total
+5 0
+</pre>
+</article>
+<article>
+<h3><code>local name [= value], ...</code></h3>
+<p>declare variables of a function</p>
+<pre>&gt; define f(x) { local y = x + 1; return y * 2; }
+f(x) defined
+&gt; f(4)
+10
+</pre>
+</article>
+<article>
+<h3><code>static name [= value], ...</code></h3>
+<p>declare variables that a function or file keeps</p>
+<pre>&gt; define tick() { static n = 0; return ++n; }
+tick() defined
+&gt; tick()
+1
+&gt; tick()
+2
+</pre>
+</article>
+<article>
+<h3><code>mat name[size, ...] [= {values}]</code></h3>
+<p>make a matrix</p>
+<pre>&gt; mat M[2,2] = {1, 2, 3, 4}
+&gt; M[1,0]
+3
+&gt; M * M
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = 7
+  [0,1] = 10
+  [1,0] = 15
+  [1,1] = 22
+
+</pre>
+</article>
+<article>
+<h3><code>obj type {elements};  obj type name [= {values}]</code></h3>
+<p>declare a type of object, or make one</p>
+<pre>&gt; obj point {x, y}
+&gt; obj point P = {3, 4}
+&gt; P.x + P.y
+7
+</pre>
+</article>
+</section>
+<section id="defining-functions">
+<h2>Defining functions</h2>
+<pre>A function is one expression, or statements in braces. A braced function returns
+null unless it says return.
+
+  &gt; define square(x) = x^2
+  square(x) defined
+  &gt; square(12)
+  144
+  &gt; define fact2(n) { if (n &lt;= 1) return 1; return n * fact2(n - 1); }
+  fact2(n) defined
+  &gt; fact2(20)
+  2432902008176640000
+
+A variable must be declared to belong to the function; others are global.
+static ones keep their value from call to call.
+
+  &gt; define next() { static count = 0; return ++count; }
+  next() defined
+  &gt; print next(), next(), next()
+  1 2 3
+
+A parameter may have a default value, and a call may pass fewer arguments, which
+are then null, or more, which param(n) reads; param(0) is how many there are.
+
+  &gt; define scaled(x, by = 10) = x * by
+  scaled(x,by) defined
+  &gt; print scaled(3), scaled(3, 2)
+  30 6
+  &gt; define total() { local i, s = 0; for (i = 1; i &lt;= param(0); i++) s += param(i); return s; }
+  total() defined
+  &gt; total(1, 2, 3, 4)
+  10
+
+Arguments are copies. A backquote passes the variable itself:
+
+  &gt; define twice(v) { v *= 2; }
+  twice(v) defined
+  &gt; n = 21; twice(`n); n
+  42
+
+undefine removes a function, and undefine * all of them.</pre>
+</section>
+<section id="statements">
+<h2>Statements</h2>
+<pre>Statements end at a semicolon or, outside all brackets, at the end of the line.
+Keep the body of an if or a loop, or its opening brace, on the same line.
+
+  { ... }                          a group
+  if (test) ... else ...
+  while (test) ...
+  do ... while (test)
+  for (first; test; step) ...
+  switch (value) { case v: ... default: ... }
+  break, continue, return [value]
+  goto name                        name: marks the place
+  print a, b                       a comma puts a space, a colon nothing
+  local, global, static            declare variables
+  mat, obj                         declare matrices and objects
+  define, undefine                 functions
+  quit, exit, abort                leave
+  read, write, cd, help, show      see rhelp command
+
+Examples:
+
+  &gt; for (i = 0; i &lt; 5; i++) print i^2,; print &quot;.&quot;
+  0 1 4 9 16 .
+  &gt; i = 3; while (i) { print i:; i--; } print &quot;!&quot;
+  321!
+  &gt; switch (2 + 1) { case 3: print &quot;three&quot;; break; default: print &quot;other&quot;; }
+  three
+
+print ends the line unless its list ends with a comma or a colon.
+
+Comments are /* ... */, and ## up to the end of the line. A single # is an
+operator; see rhelp operator.</pre>
+</section>
+<section id="expressions">
+<h2>Expressions</h2>
+<pre>Constants:
+
+  &gt; print 0x1f, 0b101, 017, 1.5e3
+  31 5 15 1500
+  &gt; print &quot;text&quot;, 3+4i
+  text 3+4i
+
+A leading 0 means octal. a, b works out both and gives b; print shows each.
+
+Strings are in single or double quotes, with \n, \t, \&quot; and \x41 as in C, and
+two next to each other join.
+
+Conditions: 0, null, &quot;&quot; and what holds only zeros are false, the rest true.
+
+  &gt; print 5 &gt; 3, !5, 5 &gt; 3 ? &quot;yes&quot; : &quot;no&quot;
+  1 0 yes
+
+Assignments are expressions, and the operators can be combined with them:
+
+  &gt; (y = 5) + 1
+  6
+  &gt; y *= 4; y
+  20
+  &gt; print y++, ++y
+  20 22
+
+&amp;&amp; and || stop as soon as the result is known, and return the deciding value.</pre>
+</section>
+<section id="operators">
+<h2>Operators</h2>
+<pre>From the tightest binding to the loosest. Those of one line group to the left,
+except powers and shifts, which group to the right.
+
+  ( )  [ ]  [[ ]]  .  ++  --  &amp;x  *p    an element, a step, an address, a pointer
+  x!                                    factorial
+  ^  **  &lt;&lt;  &gt;&gt;                         power, shifts
+  -  +  !  ~  \  #  /   before a value   minus, not, complement, 1 over
+  &amp;  ~  \                               and, exclusive or, and not
+  |                                     or
+  *  /  //  %                           times, divided by, quotient, remainder
+  +  -  #                               a # b is the size of a - b
+  ==  !=  &lt;  &lt;=  &gt;  &gt;=
+  &amp;&amp;
+  ||
+  ? :
+  =                                     from right to left
+  +=  -=  *=  /=  //=  %=  ^=  **=  &amp;=  |=  &lt;&lt;=  &gt;&gt;=
+  ,                                     both, and the value of the last
+
+So shifts and bit operators bind more tightly than in C: 1 + 1&lt;&lt;2 is 5. A sign at
+the start of a sum belongs to the whole first term: -7 % 2 is -(7 % 2).
+
+  &gt; print -7^2, 2^3^2, 2^-1
+  -49 512 0.5
+  &gt; print 7 / 2, 7 // 2, 7 % 2, -7 % 2
+  3.5 3 1 -1
+  &gt; print 6 &amp; 3, 6 | 3, 6 ~ 3, 6 \ 3, 1 &lt;&lt; 10
+  2 7 5 4 1024
+  &gt; print 7 # 9, #6, /4
+  2 2 0.25
+
+Strings:
+
+  &gt; &quot;ab&quot; + &quot;cd&quot;
+  &quot;abcd&quot;
+  &gt; &quot;ab&quot; * 3
+  &quot;ababab&quot;
+  &gt; -&quot;abc&quot;
+  &quot;cba&quot;
+
+Null is nothing to + &amp; and |, and makes most other results null. An error value
+stays one. Operators also work on complex numbers, on matrices of the same shape,
+on each element of a list for % and //, and on objects with functions for them.</pre>
+</section>
+<section id="variables">
+<h2>Variables</h2>
+<pre>A variable starts to exist when it is first given a value or declared.
+
+  &gt; x = 5; x
+  5
+  &gt; isnull(null())
+  1
+  &gt; a = b = 3; a + b
+  6
+
+Inside a function a name means a parameter, a declared local or static
+variable, or a global one, in that order. Assigning to an undeclared name in a
+function sets the global variable.
+
+static at the top level of a file keeps a variable to that file.
+
+Names may have letters, digits and underscores, and an extension: any length.
+
+  show globals          the global variables and their values
+  show statics          the static ones
+  free(x, y)            set variables to zero and free what they held
+  freeglobals()         the same for all of them
+  protect(x, status)    guard a variable; see rhelp protect</pre>
+</section>
+<section id="numbers">
+<h2>Numbers</h2>
+<pre>A number is an exact fraction of any size.
+
+  &gt; 2^127 - 1
+  170141183460469231731687303715884105727
+  &gt; 1/3 + 1/6
+  0.5
+  &gt; 0.1 + 0.2 == 0.3
+  1
+  &gt; print num(-6/8), den(-6/8)
+  -3 4
+
+Functions with irrational results take the error allowed as a last argument,
+and use epsilon() without it, 1e-20 to begin with. The result is a multiple of
+it.
+
+  &gt; sqrt(2, 1e-5)
+  1.41421
+  &gt; pi(1e-30)
+  ~3.14159265358979323846
+
+How many places are shown is separate:
+
+  &gt; display(30); pi(1e-30)
+  20
+  3.14159265358979323846264338328
+
+Complex numbers use i after a number:
+
+  &gt; print (3 + 4i) * 2i, abs(3 + 4i), conj(3 + 4i)
+  -8+6i 5 3-4i
+  &gt; sqrt(-4)
+  2i
+
+See also: rhelp config, for the output modes and rounding.</pre>
+</section>
+<section id="settings">
+<h2>Settings</h2>
+<pre>config(name) reads a setting. config(name, value) changes it and returns the old
+value. config(&quot;all&quot;) is everything; giving that back restores it.
+
+  &gt; print config(&quot;display&quot;), config(&quot;epsilon&quot;)
+  20 0.00000000000000000001
+  &gt; old = config(&quot;mode&quot;, &quot;frac&quot;); 0.75
+  3/4
+  &gt; old = config(&quot;mode&quot;, &quot;hex&quot;); 255
+  0xff
+  &gt; old = config(&quot;mode&quot;, &quot;real&quot;); 0.75
+  0.75
+
+  mode        fraction integer real scientific exponential hexadecimal octal
+              binary, engineering
+  display     decimal places shown
+  epsilon     the error allowed in irrational results
+  tilde       whether ~ marks a number that was cut short
+  leadzero    0.5 or .5
+  fullzero    pad with zeros to the full number of places
+  quo, mod, round, appr, cfappr, cfsim, sqrt, outround, triground
+              how each rounds: 0 down, 1 up, 2 toward zero, 3 away from zero,
+              16 to 19 the same at a half only, 24 a half to even
+  maxprint    how many elements a list or a matrix shows
+  tab         start result lines with a tab, at a prompt
+  prompt, more
+              the prompts
+
+Short forms: display(n), epsilon(x) and base(n), which sets the output mode.
+
+  &gt; print round(2.5, 0, 24), round(2.5, 0, 1)
+  2 3
+  &gt; round(1234.567, 2, 32 + 24)
+  1200
+
+Adding 32 to a rounding mode counts significant figures instead of places.</pre>
+</section>
+<section id="types">
+<h2>Types</h2>
+<pre>  null, number, complex, string, list, matrix, association, object, file,
+  block, octet of a block, pointer, config state, hash state, random state,
+  error value
+
+  &gt; print typeof(2), typeof(&quot;a&quot;), typeof(list())
+  number string list
+  &gt; print isnum(2), isstr(&quot;a&quot;), islist(list()), ismat(3), isint(1/2)
+  1 1 1 0 0
+  &gt; print size(&quot;four&quot;), size(list(1, 2, 3)), size(12345)
+  4 3 1
+
+There are tests isassoc, isblk, isconfig, iserror, isfile, ishash, isident,
+isnull, isobj, isptr, israndstate, isrand, isreal and issimple too.
+
+calc's own types are described under: rhelp number, string, list, mat, assoc,
+obj, file, block, pointer, error.</pre>
+</section>
+<section id="lists">
+<h2>Lists</h2>
+<pre>  &gt; x = list(10, 20, 30); x
+  list (3 elements, 3 nonzero):
+  	[[0]] = 10
+  	[[1]] = 20
+  	[[2]] = 30
+  &gt; print x[[0]], x[2], size(x)
+  10 30 3
+  &gt; append(x, 40); push(x, 5); print x[0], x[4]
+  5 40
+  &gt; print pop(x), remove(x), size(x)
+  5 40 3
+
+append and remove work at the end, push and pop at the start. insert and delete
+work in the middle, and search finds a position:
+
+  &gt; insert(x, 1, 15); print x[1], search(x, 20), delete(x, 1), size(x)
+  15 2 15 3
+
+  head(x, n)  tail(x, n)  segment(x, from, to)
+  join(x, y)  reverse(x)  sort(x)  makelist(n)
+  select(x, &quot;f&quot;)  count(x, &quot;f&quot;)     elements for which f is true
+
+  &gt; print sum(sort(list(3, 1, 2))), avg(1, 2, 3, 6), max(4, 9, 2)
+  6 3 9
+
+Lists may hold any values, other lists included. This port also reads x[-1] as
+the last element.</pre>
+</section>
+<section id="strings">
+<h2>Strings</h2>
+<pre>  &gt; s = &quot;hello&quot;
+  &gt; print size(s), strlen(s), s[0], strcat(s, &quot;!&quot;, &quot;!&quot;)
+  5 5 104 hello!!
+  &gt; print substr(s, 2, 3), strpos(s, &quot;ll&quot;), strtoupper(s)
+  ell 3 HELLO
+
+Positions in substr and strpos count from 1; s[i] counts from 0 and is one
+character's number.
+
+  &gt; print str(1/4), eval(&quot;2 + 3&quot;), strprintf(&quot;%d-%s-%x&quot;, 12, &quot;ab&quot;, 255)
+  0.25 5 12-ab-0xff
+  &gt; print char(65), ord(&quot;A&quot;)
+  A 65
+  &gt; print strcmp(&quot;a&quot;, &quot;b&quot;), (&quot;a&quot; &lt; &quot;b&quot;), (&quot;ab&quot; == &quot;ab&quot;)
+  -1 1 1
+
+Operators: see rhelp operator. isalpha, isdigit, isspace and their relatives test
+characters; strscan and strscanf take strings apart.
+
+This port adds trim, split, replace, startswith, endswith, lpad and rpad:
+
+  &gt; print trim(&quot;  x  &quot;), replace(&quot;hello&quot;, &quot;l&quot;, &quot;L&quot;)
+  x heLLo</pre>
+</section>
+<section id="matrices">
+<h2>Matrices</h2>
+<pre>  &gt; mat A[2,2] = {1, 2, 3, 4}
+  &gt; print det(A), A[1,0], A[[3]]
+  -2 3 4
+  &gt; A * A
+  mat [2,2] (4 elements, 4 nonzero):
+    [0,0] = 7
+    [0,1] = 10
+    [1,0] = 15
+    [1,1] = 22
+  &gt; A^-1 * A == (mat[2,2] = {1, 0, 0, 1})
+  1
+
+There are up to four dimensions, and an index range may start anywhere:
+
+  &gt; mat v[-1:1] = {5, 6, 7}; print v[-1], matmin(v, 1), matmax(v, 1), size(v)
+  5 -1 1 3
+
+  matdim(m)  matmin(m, d)  matmax(m, d)    dimensions and index bounds
+  matsum(m)  mattrace(m)  mattrans(m)  inverse(m)
+  matfill(m, value [, diagonal])           fill a variable in place
+  dp(v, w)  cp(v, w)                       dot and cross products
+
+A matrix may hold any values, matrices included: m[2][3].</pre>
+</section>
+<section id="associations">
+<h2>Associations</h2>
+<pre>An association finds a value by one or more keys of any type.
+
+  &gt; a = assoc(); a[&quot;pi&quot;] = 3; a[2, &quot;x&quot;] = &quot;two&quot;
+  &gt; print a[&quot;pi&quot;], a[2, &quot;x&quot;], size(a), isnull(a[&quot;none&quot;])
+  3 two 2 1
+  &gt; a
+    assoc (2 elements):
+    [&quot;pi&quot;] = 3
+    [2,&quot;x&quot;] = &quot;two&quot;
+
+a[[n]] is the element at position n, in calc's own order, and indices(a, n) its
+keys. delete(a, key) removes one, and search(a, value) finds a position.</pre>
+</section>
+<section id="objects">
+<h2>Objects</h2>
+<pre>An object type has named elements, and functions named after it say what
+operators do.
+
+  &gt; obj point {x, y}
+  &gt; define point_add(a, b) { local obj point r; r.x = a.x + b.x; r.y = a.y + b.y; return r; }
+  point_add(a,b) defined
+  &gt; define point_print(a) { print &quot;(&quot; : a.x : &quot;,&quot; : a.y : &quot;)&quot; :; }
+  point_print(a) defined
+  &gt; obj point p = {1, 2}; obj point q = {3, 4}
+  &gt; p + q
+  (4,6)
+  &gt; s = p + q; print s.y
+  6
+
+Among the functions looked for are: _add _sub _neg _mul _div _mod _quo _pow _inv
+_abs _norm _conj _scale _shift _round _int _frac _cmp _rel _test _sgn _print.</pre>
+</section>
+<section id="files">
+<h2>Files</h2>
+<pre>  &gt; f = fopen(&quot;/dev/null&quot;, &quot;w&quot;); print isfile(f), fputs(f, &quot;text&quot;), fclose(f)
+  1  
+
+  fopen(name, mode)       r w a, with + for both ways and b
+  fclose(f ...)           close; without a file, all of them
+  fgetline(f)             a line without its end; fgets keeps it
+  fgetc fgetstr fgetfield fgetfile fscan fscanf
+  fputs fputc fputstr fprintf fflush
+  fseek(f, n [, whence])  ftell rewind fsize feof ferror ftruncate
+  freopen(f, mode [, name])
+  files(n)                the open files; 0 to 2 are the standard ones
+
+A failure gives an error value; test it with iserror. This port adds exists,
+isdir, mkdir, rename, remove(name), rm and cp for file names. -m on the command
+line can forbid all of this.</pre>
+</section>
+<section id="blocks">
+<h2>Blocks</h2>
+<pre>A block is a row of octets that can grow.
+
+  &gt; b = blk(8); b[0] = 255; b[1] = 65; print size(b), b[0], b[1]
+  8 255 65
+  &gt; copy(&quot;xyz&quot;, b, 0, 3, 4); print char(b[4]), char(b[6])
+  x z
+  &gt; n = blk(&quot;store&quot;, 4); n[2] = 7; blk(&quot;store&quot;)[2]
+  7
+
+  blk([name,] length, chunk)    a new block, or a named one
+  copy(from, to, from_at, count, to_at)
+  blkcpy(to, from, count, to_at, from_at)
+  blkfree(b)  blocks([n])  sizeof(b)
+  config(&quot;blkbase&quot;), config(&quot;blkfmt&quot;), config(&quot;blkverbose&quot;), config(&quot;blkmaxprint&quot;)
+                                how a block shows</pre>
+</section>
+<section id="pointers">
+<h2>Pointers</h2>
+<pre>&amp; gives the address of a variable, an element or an octet, and * follows it:
+
+  &gt; x = 5; p = &amp;x; *p = 6; x
+  6
+  &gt; mat m[3] = {1, 2, 3}; q = &amp;m[1]; print *q, isptr(q)
+  2 2
+
+A pointer to an octet can be moved, and two of them subtracted or compared:
+
+  &gt; b = blk(4); b[2] = 9; r = &amp;b[0]; print *(r + 2) == 9, &amp;b[3] - r
+  1 3
+
+Other addresses take no arithmetic: that gives the error E_INVALID_ADDR_OP, as in
+calc after version 2.15.1.</pre>
+</section>
+<section id="errors">
+<h2>Errors</h2>
+<pre>A builtin that fails gives an error value, which can be kept and tested:
+
+  &gt; e = 1/0; print iserror(e), errsym(e)
+  10001 E_DIVBYZERO
+  &gt; x = sqrt(&quot;a&quot;); print errsym(x), iserror(x)
+  E_SQRT_1 10024
+  &gt; iserror(5)
+  0
+
+Shown or used without being stored, such a failure is reported as an error, and
+over MCP it always is.
+
+  &gt; mine = newerror(&quot;too tall&quot;); y = error(mine); strerror(y)
+  &quot;too tall&quot;
+
+  errno()       the last system error
+  error(n)      an error value for a number, name or symbol
+  errcount(n)   how many there have been, or set the count
+  errmax(n)     how many are allowed before the run stops; -1 is no limit
+  stoponerror(n)
+
+An error in a statement ends the run, or at a prompt just the line. With -c the
+run goes on.</pre>
+</section>
+<section id="protect">
+<h2>Protect</h2>
+<pre>protect(x, status) limits what may be done with a variable, matrix element or
+the like, and protect(x) returns the status. The bits, added together:
+
+     1  nothing may be assigned to it      16  nothing may be copied into it
+     2  its value may not change           32  its size may not change
+     4  its type may not change            64  it may not be assigned from
+     8  no error value may be stored      128  nothing may be copied from it
+
+  &gt; x = 5; protect(x, 1); y = (x = 6); print x, protect(x)
+  5 1
+  &gt; protect(x, 0); x = 7; x
+  7
+
+A negative status removes its bits, and a third argument reaches that many levels
+of elements down.</pre>
+</section>
+<section id="show">
+<h2>Show</h2>
+<pre>  show builtin        the builtin functions
+  show function       the functions defined; show objfunctions for objects
+  show globals        global variables, with their types and values
+  show statics        static variables
+  show objtypes       object types and their elements
+  show config         the settings
+  show errors         errors made with newerror
+  show custom         the custom functions
+  show blocks         blocks with a name
+  show files          open files
+  show assoc          the first associations
+
+calc also shows opcodes, constants, memory and other parts of its own inside,
+which this port does not have.</pre>
+</section>
+<section id="random-numbers">
+<h2>Random numbers</h2>
+<pre>  rand([[min,] beyond])       additive generator; randbit([n]), srand([seed])
+  random([[min,] beyond])     Blum-Blum-Shub, slow; randombit([n]), srandom([...])
+
+  &gt; old = srandom(0); print random(1000), random(1000)
+  510 899
+  &gt; print israndom(srandom()), randombit(8) &lt; 256
+  1 1
+
+Both give calc's own numbers, from the start and after any seed. rand is quick;
+random is slow. rand also takes its table from a matrix or list of 100 numbers:
+srand(m). As in calc, what srand(n) gives also depends on how many numbers were
+taken before it; seed(n), this port's own, always gives the same, and seeds
+randint and randperm too.
+
+Neither is meant for secrets.</pre>
+</section>
+<section id="scripts">
+<h2>Scripts</h2>
+<pre>  read file               run it; .cal is added if missing
+  read -once file         only if it has not been read before
+  rcalc -f file [args]    from the command line
+
+read looks beside the script that says it, in the current directory and along
+CALCPATH. calc's own library files can be used from an installed calc by setting
+CALCPATH to where they are.
+
+A script may start with a #! line, and argv(n) gives its arguments:
+
+  #!/usr/bin/env -S rcalc -q -s -f
+  print &quot;first:&quot;, argv(0)
+
+The files that CALCRC names are read at the start.</pre>
+</section>
+<section id="interrupts">
+<h2>Interrupts</h2>
+<pre>Ctrl-C at the prompt drops the line. While something runs, it ends rcalc. Ctrl-D
+on an empty line leaves.</pre>
+</section>
+<section id="functions">
+<h2>Functions</h2>
+<article>
+<h3><code>abs(x)</code></h3>
+<p>absolute value</p>
+<pre>&gt; abs(-3.5)
+3.5
+&gt; abs(3+4i)
+5
+</pre>
+</article>
+<article>
+<h3><code>access(file [,mode])</code></h3>
+<p>null if a file exists and allows mode, else an error</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; isnull(access(&quot;notes.txt&quot;, &quot;r&quot;))
+1
+&gt; iserror(access(&quot;missing.txt&quot;)) &gt; 0
+1
+</pre>
+</article>
+<article>
+<h3><code>acos(x [,eps])</code></h3>
+<p>inverse cosine</p>
+<pre>&gt; acos(0.5)
+1.04719755119659774615
+</pre>
+</article>
+<article>
+<h3><code>acosh(x [,eps])</code></h3>
+<p>inverse hyperbolic cosine</p>
+<pre>&gt; acosh(2)
+1.31695789692481670862
+</pre>
+</article>
+<article>
+<h3><code>acot(x [,eps])</code></h3>
+<p>inverse cotangent</p>
+<pre>&gt; acot(2)
+0.46364760900080611621
+</pre>
+</article>
+<article>
+<h3><code>acoth(x [,eps])</code></h3>
+<p>inverse hyperbolic cotangent</p>
+<pre>&gt; acoth(2)
+0.5493061443340548457
+</pre>
+</article>
+<article>
+<h3><code>acovercos(x [,eps])</code></h3>
+<p>inverse covercosine: asin(x-1)</p>
+<pre>&gt; acovercos(0.5)
+0.52359877559829887308
+</pre>
+</article>
+<article>
+<h3><code>acoversin(x [,eps])</code></h3>
+<p>inverse coversine: asin(1-x)</p>
+<pre>&gt; acoversin(0.5)
+0.52359877559829887308
+</pre>
+</article>
+<article>
+<h3><code>acrd(x [,eps])</code></h3>
+<p>inverse chord: 2*asin(x/2)</p>
+<pre>&gt; acrd(1)
+1.04719755119659774616
+</pre>
+</article>
+<article>
+<h3><code>acsc(x [,eps])</code></h3>
+<p>inverse cosecant</p>
+<pre>&gt; acsc(2)
+0.52359877559829887308
+</pre>
+</article>
+<article>
+<h3><code>acsch(x [,eps])</code></h3>
+<p>inverse hyperbolic cosecant</p>
+<pre>&gt; acsch(2)
+0.4812118250596034475
+</pre>
+</article>
+<article>
+<h3><code>aexcsc(x [,eps])</code></h3>
+<p>inverse excosecant: acsc(x+1)</p>
+<pre>&gt; aexcsc(1)
+0.52359877559829887308
+</pre>
+</article>
+<article>
+<h3><code>aexsec(x [,eps])</code></h3>
+<p>inverse exsecant: asec(x+1)</p>
+<pre>&gt; aexsec(1)
+1.04719755119659774615
+</pre>
+</article>
+<article>
+<h3><code>agd(x [,eps])</code></h3>
+<p>inverse Gudermannian function</p>
+<pre>&gt; agd(1)
+1.22619117088351707081
+</pre>
+</article>
+<article>
+<h3><code>ahacovercos(x [,eps])</code></h3>
+<p>inverse hacovercosine: asin(2x-1)</p>
+<pre>&gt; ahacovercos(0.25)
+0.72273424781341561118
+</pre>
+</article>
+<article>
+<h3><code>ahacoversin(x [,eps])</code></h3>
+<p>inverse hacoversine: asin(1-2x)</p>
+<pre>&gt; ahacoversin(0.25)
+0.84806207898148100805
+</pre>
+</article>
+<article>
+<h3><code>ahavercos(x [,eps])</code></h3>
+<p>inverse havercosine: acos(2x-1)</p>
+<pre>&gt; ahavercos(0.5)
+1.57079632679489661923
+</pre>
+</article>
+<article>
+<h3><code>ahaversin(x [,eps])</code></h3>
+<p>inverse haversine: acos(1-2x)</p>
+<pre>&gt; ahaversin(0.5)
+1.57079632679489661923
+</pre>
+</article>
+<article>
+<h3><code>and(x,y)</code></h3>
+<p>bitwise AND</p>
+<pre>&gt; and(12, 10)
+8
+</pre>
+</article>
+<article>
+<h3><code>append(list,x,...)</code></h3>
+<p>append items to list</p>
+<pre>&gt; L = list(1, 2)
+&gt; append(L, 3)
+&gt; L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>appr(x[,eps[,mode]])</code></h3>
+<p>multiple of eps near x, rounded per mode</p>
+<pre>&gt; appr(3.14159, 0.01)
+3.14
+</pre>
+</article>
+<article>
+<h3><code>arch()</code></h3>
+<p>get CPU architecture</p>
+<pre>&gt; arch()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>arg(z)</code></h3>
+<p>argument (phase angle) of complex number</p>
+<pre>&gt; arg(1i)
+1.57079632679489661923
+</pre>
+</article>
+<article>
+<h3><code>argv([n])</code></h3>
+<p>argument n of the command line, or how many there are</p>
+<pre>&gt; argv()
+(varies)
+&gt; argv(0)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>asec(x [,eps])</code></h3>
+<p>inverse secant</p>
+<pre>&gt; asec(2)
+1.04719755119659774615
+</pre>
+</article>
+<article>
+<h3><code>asech(x [,eps])</code></h3>
+<p>inverse hyperbolic secant</p>
+<pre>&gt; asech(0.5)
+1.31695789692481670862
+</pre>
+</article>
+<article>
+<h3><code>asin(x [,eps])</code></h3>
+<p>inverse sine</p>
+<pre>&gt; asin(0.5)
+0.52359877559829887308
+</pre>
+</article>
+<article>
+<h3><code>asinh(x [,eps])</code></h3>
+<p>inverse hyperbolic sine</p>
+<pre>&gt; asinh(1)
+0.88137358701954302523
+</pre>
+</article>
+<article>
+<h3><code>assoc()</code></h3>
+<p>an empty association; its indices may be of any type</p>
+<pre>&gt; A = assoc()
+&gt; A[&quot;red&quot;] = 1; A[&quot;blue&quot;] = 2
+&gt; A[&quot;blue&quot;]
+2
+&gt; size(A)
+2
+</pre>
+</article>
+<article>
+<h3><code>atan(x [,eps])</code></h3>
+<p>inverse tangent</p>
+<pre>&gt; atan(1)
+0.78539816339744830962
+</pre>
+</article>
+<article>
+<h3><code>atan2(y,x [,eps])</code></h3>
+<p>two-argument inverse tangent</p>
+<pre>&gt; atan2(1, -1)
+2.35619449019234492885
+</pre>
+</article>
+<article>
+<h3><code>atanh(x [,eps])</code></h3>
+<p>inverse hyperbolic tangent</p>
+<pre>&gt; atanh(0.5)
+0.5493061443340548457
+</pre>
+</article>
+<article>
+<h3><code>avercos(x [,eps])</code></h3>
+<p>inverse vercosine: acos(x-1)</p>
+<pre>&gt; avercos(0.5)
+2.09439510239319549231
+</pre>
+</article>
+<article>
+<h3><code>aversin(x [,eps])</code></h3>
+<p>inverse versine: acos(1-x)</p>
+<pre>&gt; aversin(0.5)
+1.04719755119659774615
+</pre>
+</article>
+<article>
+<h3><code>avg(x,...)</code></h3>
+<p>average</p>
+<pre>&gt; avg(1, 2, 6)
+3
+</pre>
+</article>
+<article>
+<h3><code>base([ibase[,obase]])</code></h3>
+<p>get/set input and output base (2-36)</p>
+<pre>&gt; base()
+10
+&gt; base(16),;
+&gt; 255
+0xff
+</pre>
+</article>
+<article>
+<h3><code>base2([b])</code></h3>
+<p>read or set the second base that numbers are shown in, 0 for none</p>
+<pre>&gt; base2(16),;
+&gt; 255
+255 /* 0xff */
+</pre>
+</article>
+<article>
+<h3><code>bernoulli(n)</code></h3>
+<p>Bernoulli number B_n</p>
+<pre>&gt; bernoulli(10)
+~0.07575757575757575758
+</pre>
+</article>
+<article>
+<h3><code>bin(x)</code></h3>
+<p>format as binary</p>
+<pre>&gt; bin(5)
+&quot;101&quot;
+</pre>
+</article>
+<article>
+<h3><code>bit(x,n)</code></h3>
+<p>is bit n set? (1 or 0)</p>
+<pre>&gt; bit(5, 2)
+1
+&gt; bit(5, 1)
+0
+</pre>
+</article>
+<article>
+<h3><code>blk([name,] [size [,chunk]])</code></h3>
+<p>make a block of octets, or get one by its name</p>
+<pre>&gt; B = blk(8)
+&gt; B[0] = 255
+&gt; B
+chunksize = 256, maxsize = 256, datalen = 8
+	ff00000000000000
+</pre>
+</article>
+<article>
+<h3><code>blkcpy(dst, src [,num [,dsi [,ssi]]])</code></h3>
+<p>copy octets into a block</p>
+<pre>&gt; A = blk(4) = {1, 2, 3, 4}; B = blk(4)
+&gt; blkcpy(B, A, 2)
+&gt; B
+chunksize = 256, maxsize = 256, datalen = 6
+	000000000102
+</pre>
+</article>
+<article>
+<h3><code>blkfree(name)</code></h3>
+<p>free the octets of a named block</p>
+<pre>&gt; B = blk(&quot;work&quot;, 8)
+&gt; blkfree(&quot;work&quot;)
+</pre>
+</article>
+<article>
+<h3><code>blksize(b)</code></h3>
+<p>number of octets in a block</p>
+<pre>&gt; blksize(blk(100))
+100
+</pre>
+</article>
+<article>
+<h3><code>blocks([n])</code></h3>
+<p>number of named blocks, or the one with this number</p>
+<pre>&gt; B = blk(&quot;work&quot;, 8)
+&gt; blocks()
+1
+</pre>
+</article>
+<article>
+<h3><code>bround(x[,places])</code></h3>
+<p>round x to given number of binary places</p>
+<pre>&gt; bround(5.3, 1)
+5.5
+</pre>
+</article>
+<article>
+<h3><code>btrunc(x[,places])</code></h3>
+<p>truncate x to given number of binary places</p>
+<pre>&gt; btrunc(5.3, 1)
+5
+</pre>
+</article>
+<article>
+<h3><code>calc_tty()</code></h3>
+<p>null on a terminal, else an error</p>
+<pre>&gt; calc_tty()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>calclevel()</code></h3>
+<p>depth of running calculations</p>
+<pre>&gt; calclevel()
+0
+</pre>
+</article>
+<article>
+<h3><code>calcpath()</code></h3>
+<p>search path of read</p>
+<pre>&gt; calcpath()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>cas(x [,eps])</code></h3>
+<p>cosine + sine</p>
+<pre>&gt; cas(1)
+1.38177329067603622405
+</pre>
+</article>
+<article>
+<h3><code>catalan(n)</code></h3>
+<p>Catalan number</p>
+<pre>&gt; catalan(10)
+16796
+</pre>
+</article>
+<article>
+<h3><code>cbrt(x)</code></h3>
+<p>cube root</p>
+<pre>&gt; cbrt(27)
+3
+</pre>
+</article>
+<article>
+<h3><code>cd(path)</code></h3>
+<p>change directory</p>
+<pre>&gt; cd(&quot;photos&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>ceil(x)</code></h3>
+<p>smallest integer &gt;= x</p>
+<pre>&gt; ceil(-3.2)
+-3
+&gt; ceil(3.2)
+4
+</pre>
+</article>
+<article>
+<h3><code>cfappr(x[,maxd])</code></h3>
+<p>continued fraction approximation</p>
+<pre>&gt; cfappr(pi(), 1000)
+~3.14158305462653288740
+</pre>
+</article>
+<article>
+<h3><code>cfsim(x[,maxd])</code></h3>
+<p>continued fraction simplification</p>
+<pre>&gt; cfsim(355/113)
+~3.14285714285714285714
+</pre>
+</article>
+<article>
+<h3><code>char(x)</code></h3>
+<p>character for a code, or first char of string</p>
+<pre>&gt; char(65)
+&quot;A&quot;
+</pre>
+</article>
+<article>
+<h3><code>chord(x [,eps])</code></h3>
+<p>chord: 2 * sin(x/2)</p>
+<pre>&gt; chord(1)
+0.95885107720840600054
+</pre>
+</article>
+<article>
+<h3><code>chr(code)</code></h3>
+<p>get character from ASCII code</p>
+<pre>&gt; chr(65)
+&quot;A&quot;
+</pre>
+</article>
+<article>
+<h3><code>cis(x [,eps])</code></h3>
+<p>cos(x) + i*sin(x) (returns complex)</p>
+<pre>&gt; cis(1)
+0.5403023058681397174+0.84147098480789650665i
+</pre>
+</article>
+<article>
+<h3><code>clz(x)</code></h3>
+<p>count leading zeros of a 64-bit number</p>
+<pre>&gt; clz(1)
+63
+</pre>
+</article>
+<article>
+<h3><code>cmdbuf()</code></h3>
+<p>the commands given on the command line</p>
+<pre>&gt; cmdbuf()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>cmp(a,b)</code></h3>
+<p>compare values (-1/0/1)</p>
+<pre>&gt; cmp(3, 5)
+-1
+&gt; cmp(&quot;b&quot;, &quot;a&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>cohaversin(x)</code></h3>
+<p>cohaversine: (1 - sin(x)) / 2</p>
+<pre>&gt; cohaversin(1)
+~0.07926450759605174668
+</pre>
+</article>
+<article>
+<h3><code>comb(n,k)</code></h3>
+<p>combinations</p>
+<pre>&gt; comb(5, 2)
+10
+</pre>
+</article>
+<article>
+<h3><code>command(text)</code></h3>
+<p>run a command of the system</p>
+<pre>&gt; command(&quot;date&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>comp(x)</code></h3>
+<p>bitwise complement</p>
+<pre>&gt; comp(5)
+-6
+</pre>
+</article>
+<article>
+<h3><code>config(name[,val])</code></h3>
+<p>read or set a named config item</p>
+<pre>&gt; config(&quot;display&quot;)
+20
+&gt; config(&quot;display&quot;, 5),;
+&gt; 1/3
+~0.33333
+</pre>
+</article>
+<article>
+<h3><code>conj(x)</code></h3>
+<p>complex conjugate</p>
+<pre>&gt; conj(3+4i)
+3-4i
+</pre>
+</article>
+<article>
+<h3><code>contains(list,value)</code></h3>
+<p>check if list contains value</p>
+<pre>&gt; contains(list(5, 6, 7), 6)
+1
+</pre>
+</article>
+<article>
+<h3><code>copy(src, dst [,ssi [,num [,dsi]]])</code></h3>
+<p>copy elements, octets or characters into a list, matrix, block or string</p>
+<pre>&gt; S = &quot;abcdef&quot;
+&gt; copy(&quot;XY&quot;, S)
+&gt; S
+&quot;XYcdef&quot;
+</pre>
+</article>
+<article>
+<h3><code>cos(x [,eps])</code></h3>
+<p>cosine (radians)</p>
+<pre>&gt; cos(1)
+0.5403023058681397174
+</pre>
+</article>
+<article>
+<h3><code>cosh(x [,eps])</code></h3>
+<p>hyperbolic cosine</p>
+<pre>&gt; cosh(1)
+1.54308063481524377848
+</pre>
+</article>
+<article>
+<h3><code>cot(x [,eps])</code></h3>
+<p>cotangent (radians)</p>
+<pre>&gt; cot(1)
+0.64209261593433070301
+</pre>
+</article>
+<article>
+<h3><code>coth(x [,eps])</code></h3>
+<p>hyperbolic cotangent</p>
+<pre>&gt; coth(1)
+1.31303528549933130364
+</pre>
+</article>
+<article>
+<h3><code>count(h)</code></h3>
+<p>count key-value pairs in hash</p>
+<h3><code>count(list,value)</code></h3>
+<p>count occurrences of value</p>
+<pre>&gt; define big(x) = x &gt; 2
+big(x) defined
+&gt; count(list(1, 2, 3, 4), &quot;big&quot;)
+2
+&gt; count(list(1, 2, 1), 1)
+2
+</pre>
+</article>
+<article>
+<h3><code>covercos(x [,eps])</code></h3>
+<p>covercosine: alias for covercosin</p>
+<pre>&gt; covercos(1)
+1.84147098480789650665
+</pre>
+</article>
+<article>
+<h3><code>covercosin(x)</code></h3>
+<p>covercosine: 1 + sin(x)</p>
+<pre>&gt; covercosin(1)
+1.84147098480789650665
+</pre>
+</article>
+<article>
+<h3><code>coversin(x [,eps])</code></h3>
+<p>coversine: 1 - sin(x)</p>
+<pre>&gt; coversin(1)
+0.15852901519210349335
+</pre>
+</article>
+<article>
+<h3><code>cp(a, b)</code></h3>
+<p>cross product of two matrices with 3 elements</p>
+<h3><code>cp(&quot;from&quot;, &quot;to&quot;)</code></h3>
+<p>copy a file; gives its size in octets</p>
+<pre>&gt; mat A[3] = {1, 0, 0}; mat B[3] = {0, 1, 0}
+&gt; cp(A, B)
+
+mat [3] (3 elements, 1 nonzero):
+  [0] = 0
+  [1] = 0
+  [2] = 1
+
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abc&quot;); fclose(f)
+&gt; cp(&quot;notes.txt&quot;, &quot;copy.txt&quot;)
+3
+&gt; rm(&quot;copy.txt&quot;)
+</pre>
+</article>
+<article>
+<h3><code>crc32(str)</code></h3>
+<p>CRC32 checksum (returns integer)</p>
+<pre>&gt; crc32(&quot;abc&quot;)
+3555247731
+</pre>
+</article>
+<article>
+<h3><code>crd(x [,eps])</code></h3>
+<p>chord: alias for chord</p>
+<pre>&gt; crd(1)
+0.95885107720840600054
+</pre>
+</article>
+<article>
+<h3><code>csc(x [,eps])</code></h3>
+<p>cosecant (radians)</p>
+<pre>&gt; csc(1)
+1.18839510577812121626
+</pre>
+</article>
+<article>
+<h3><code>csch(x [,eps])</code></h3>
+<p>hyperbolic cosecant</p>
+<pre>&gt; csch(1)
+0.85091812823932154513
+</pre>
+</article>
+<article>
+<h3><code>ctime()</code></h3>
+<p>the date and time as text</p>
+<pre>&gt; ctime()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>ctz(x)</code></h3>
+<p>count trailing zeros</p>
+<pre>&gt; ctz(8)
+3
+</pre>
+</article>
+<article>
+<h3><code>cumsum(list)</code></h3>
+<p>cumulative sum</p>
+<pre>&gt; cumsum(list(1, 2, 3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 3
+	[[2]] = 6
+
+</pre>
+</article>
+<article>
+<h3><code>custom([name [,args]])</code></h3>
+<p>call a custom function (needs -C)</p>
+<pre>&gt; custom(&quot;sysinfo&quot;, &quot;basename&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>cvs(x)</code></h3>
+<p>coversine: alias for coversin</p>
+<pre>&gt; cvs(1)
+0.15852901519210349335
+</pre>
+</article>
+<article>
+<h3><code>d2dm(x, d, m [,rnd])</code></h3>
+<p>store x as degrees and minutes, and give x mod 360</p>
+<pre>&gt; d = m = 0
+&gt; d2dm(45.51, d, m)
+45.51
+&gt; print d, m
+45 30.6
+</pre>
+</article>
+<article>
+<h3><code>d2dms(x, d, m, s [,rnd])</code></h3>
+<p>store x as degrees, minutes and seconds, and give x mod 360</p>
+<pre>&gt; d = m = s = 0
+&gt; d2dms(45.2575, d, m, s)
+45.2575
+&gt; print d, m, s
+45 15 27
+</pre>
+</article>
+<article>
+<h3><code>d2g(x)</code></h3>
+<p>degrees to gradians</p>
+<pre>&gt; d2g(90)
+100
+</pre>
+</article>
+<article>
+<h3><code>d2r(x)</code></h3>
+<p>degrees to radians</p>
+<pre>&gt; d2r(180)
+3.14159265358979323846
+</pre>
+</article>
+<article>
+<h3><code>debug(x)</code></h3>
+<p>debug output to stderr</p>
+<pre>&gt; debug(5)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>defined(name)</code></h3>
+<p>check if variable exists</p>
+<pre>&gt; x = 5
+&gt; defined(&quot;x&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>del(name)</code></h3>
+<p>delete a variable</p>
+<pre>&gt; x = 5
+&gt; del(&quot;x&quot;),;
+&gt; defined(&quot;x&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>delete(list, i)</code></h3>
+<p>remove element i of a list and give it</p>
+<pre>&gt; L = list(5, 6, 7)
+&gt; delete(L, 1)
+6
+&gt; L
+
+list (2 elements, 2 nonzero):
+	[[0]] = 5
+	[[1]] = 7
+
+</pre>
+</article>
+<article>
+<h3><code>den(x)</code></h3>
+<p>denominator</p>
+<pre>&gt; den(6/8)
+4
+</pre>
+</article>
+<article>
+<h3><code>depth()</code></h3>
+<p>how many values push(x) has put aside</p>
+<pre>&gt; push(7)
+1
+&gt; depth()
+1
+</pre>
+</article>
+<article>
+<h3><code>det(m)</code></h3>
+<p>determinant of a square matrix</p>
+<pre>&gt; mat M[2,2] = {1, 2, 3, 4}
+&gt; det(M)
+-2
+</pre>
+</article>
+<article>
+<h3><code>diff(list)</code></h3>
+<p>consecutive differences</p>
+<pre>&gt; diff(list(1, 4, 9))
+
+list (2 elements, 2 nonzero):
+	[[0]] = 3
+	[[1]] = 5
+
+</pre>
+</article>
+<article>
+<h3><code>difference(set1,set2)</code></h3>
+<p>set difference</p>
+<pre>&gt; difference(list(1, 2), list(2, 3))
+
+list (1 element, 1 nonzero):
+	[[0]] = 1
+
+</pre>
+</article>
+<article>
+<h3><code>digit(x,n[,base])</code></h3>
+<p>digit of x at base^n place</p>
+<pre>&gt; digit(1234, 0)
+4
+&gt; digit(1234, 3)
+1
+</pre>
+</article>
+<article>
+<h3><code>digits(x[,base])</code></h3>
+<p>number of digits (base 10 or specified)</p>
+<pre>&gt; digits(12345)
+5
+&gt; digits(255, 2)
+8
+</pre>
+</article>
+<article>
+<h3><code>display([n])</code></h3>
+<p>read or set displayed digits</p>
+<pre>&gt; display()
+20
+&gt; display(5),;
+&gt; 1/3
+~0.33333
+</pre>
+</article>
+<article>
+<h3><code>dm2d(d,m)</code></h3>
+<p>degrees+minutes to degrees</p>
+<pre>&gt; dm2d(45, 30)
+45.5
+</pre>
+</article>
+<article>
+<h3><code>dms2d(d,m,s)</code></h3>
+<p>degrees+minutes+seconds to degrees</p>
+<pre>&gt; dms2d(45, 15, 27)
+45.2575
+</pre>
+</article>
+<article>
+<h3><code>dot(v1,v2)</code></h3>
+<p>dot product of vectors</p>
+<pre>&gt; dot(list(1, 2, 3), list(4, 5, 6))
+32
+</pre>
+</article>
+<article>
+<h3><code>dp(a, b)</code></h3>
+<p>dot product of two matrices</p>
+<pre>&gt; mat A[3] = {1, 2, 3}
+&gt; mat B[3] = {4, 5, 6}
+&gt; dp(A, B)
+32
+</pre>
+</article>
+<article>
+<h3><code>dump()</code></h3>
+<p>dump all state (variables, config, stats)</p>
+<pre>&gt; dump()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>e()</code></h3>
+<p>the number e</p>
+<pre>&gt; e()
+~2.71828182845904523536
+</pre>
+</article>
+<article>
+<h3><code>endswith(s,suffix)</code></h3>
+<p>check if string ends with suffix</p>
+<pre>&gt; endswith(&quot;hello&quot;, &quot;lo&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>env()</code></h3>
+<p>list environment variables as [name,value] pairs</p>
+<pre>&gt; env()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>eof(fd)</code></h3>
+<p>check if at end-of-file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetc(f); eof(f)
+1
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>epsilon([e])</code></h3>
+<p>read or set the largest error of results that are not exact</p>
+<pre>&gt; epsilon()
+0.00000000000000000001
+&gt; epsilon(1e-5),;
+&gt; sqrt(2)
+1.41421
+</pre>
+</article>
+<article>
+<h3><code>erf(x)</code></h3>
+<p>error function</p>
+<pre>&gt; erf(1)
+0.84270079294971486934
+</pre>
+</article>
+<article>
+<h3><code>erfc(x)</code></h3>
+<p>complementary error function</p>
+<pre>&gt; erfc(1)
+0.15729920705028513066
+</pre>
+</article>
+<article>
+<h3><code>errcount()</code></h3>
+<p>number of errors occurred</p>
+<pre>&gt; 1/0
+Error E_DIVBYZERO
+&gt; errcount()
+1
+</pre>
+</article>
+<article>
+<h3><code>errmax([n])</code></h3>
+<p>read or set how many errors are allowed, -1 for no limit</p>
+<pre>&gt; errmax()
+20
+</pre>
+</article>
+<article>
+<h3><code>errno([code])</code></h3>
+<p>the last error number; with an argument, sets it</p>
+<pre>&gt; errno(2)
+0
+&gt; errno()
+2
+</pre>
+</article>
+<article>
+<h3><code>error([code])</code></h3>
+<p>an error value of this number</p>
+<pre>&gt; x = error(10001)
+&gt; x
+Error E_DIVBYZERO
+&gt; iserror(x)
+10001
+</pre>
+</article>
+<article>
+<h3><code>errsym(code)</code></h3>
+<p>symbol of an error number, or number of a symbol</p>
+<pre>&gt; errsym(10001)
+&quot;E_DIVBYZERO&quot;
+&gt; errsym(&quot;E_DIVBYZERO&quot;)
+10001
+</pre>
+</article>
+<article>
+<h3><code>estr(x)</code></h3>
+<p>text that gives x when evaluated</p>
+<pre>&gt; estr(list(1, &quot;two&quot;, 1/3))
+&quot;list(1,&quot;two&quot;,1/3)&quot;
+</pre>
+</article>
+<article>
+<h3><code>euler(n)</code></h3>
+<p>Euler number E_n</p>
+<pre>&gt; euler(10)
+-50521
+</pre>
+</article>
+<article>
+<h3><code>eval(str)</code></h3>
+<p>evaluate string expression</p>
+<pre>&gt; eval(&quot;2+3&quot;)
+5
+&gt; x = 4; eval(&quot;x^2&quot;)
+16
+</pre>
+</article>
+<article>
+<h3><code>excosec(x)</code></h3>
+<p>excosecant: csc(x) - 1</p>
+<pre>&gt; excosec(1)
+0.18839510577812121626
+</pre>
+</article>
+<article>
+<h3><code>excsc(x [,eps])</code></h3>
+<p>excosecant: alias for excosec</p>
+<pre>&gt; excsc(1)
+0.18839510577812121626
+</pre>
+</article>
+<article>
+<h3><code>exists(filename)</code></h3>
+<p>check if file exists (returns 1 or 0)</p>
+<pre>&gt; exists(&quot;missing.txt&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>exp(x [,eps])</code></h3>
+<p>e^x</p>
+<pre>&gt; exp(1)
+2.71828182845904523536
+</pre>
+</article>
+<article>
+<h3><code>exp10(x)</code></h3>
+<p>exponential base 10 (10^x)</p>
+<pre>&gt; exp10(3)
+1000
+</pre>
+</article>
+<article>
+<h3><code>exp2(x)</code></h3>
+<p>exponential base 2 (2^x)</p>
+<pre>&gt; exp2(10)
+1024
+</pre>
+</article>
+<article>
+<h3><code>expm1(x)</code></h3>
+<p>exp(x) - 1, accurate for small x</p>
+<pre>&gt; expm1(0.001)
+~0.00100050016670834167
+</pre>
+</article>
+<article>
+<h3><code>exsec(x [,eps])</code></h3>
+<p>exsecant: alias for exsecant</p>
+<pre>&gt; exsec(1)
+0.85081571768092561791
+</pre>
+</article>
+<article>
+<h3><code>exsecant(x)</code></h3>
+<p>exsecant: sec(x) - 1</p>
+<pre>&gt; exsecant(1)
+0.85081571768092561791
+</pre>
+</article>
+<article>
+<h3><code>fact(n)</code></h3>
+<p>factorial</p>
+<pre>&gt; fact(20)
+2432902008176640000
+</pre>
+</article>
+<article>
+<h3><code>factor(n[,limit[,err]])</code></h3>
+<p>smallest prime factor up to limit, else 1</p>
+<pre>&gt; factor(91)
+7
+</pre>
+</article>
+<article>
+<h3><code>factors(n)</code></h3>
+<p>prime factorization (returns list)</p>
+<pre>&gt; factors(360)
+
+list (6 elements, 6 nonzero):
+	[[0]] = 2
+	[[1]] = 2
+	[[2]] = 2
+	[[3]] = 3
+	[[4]] = 3
+	[[5]] = 5
+
+</pre>
+</article>
+<article>
+<h3><code>fclose(fd)</code></h3>
+<p>close file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fcnt(x[,f])</code></h3>
+<p>times f divides x, or count of set bits</p>
+<pre>&gt; fcnt(48, 2)
+4
+</pre>
+</article>
+<article>
+<h3><code>feof(fd)</code></h3>
+<p>1 at end of file (alias for eof)</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetc(f); feof(f)
+1
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>ferror(fd)</code></h3>
+<p>1 if descriptor is in an error state</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; ferror(f)
+0
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fflush(fd)</code></h3>
+<p>flush file buffer</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abc&quot;)
+&gt; fflush(f)
+&gt; fsize(&quot;notes.txt&quot;)
+3
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fgetc(fd)</code></h3>
+<p>read character from file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abc&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetc(f)
+&quot;a&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fgetfield(fd)</code></h3>
+<p>next whitespace-delimited token (null at EOF)</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;one two\n&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetfield(f)
+&quot;one&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fgetfile(fd)</code></h3>
+<p>rest of the file from current position</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;one\ntwo\n&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetfile(f)
+&quot;one
+two
+&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fgetline(fd)</code></h3>
+<p>read a line without its newline</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;one\ntwo\n&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetline(f)
+&quot;one&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fgets(fd)</code></h3>
+<p>read line from file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;one\ntwo\n&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgets(f)
+&quot;one
+&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fgetstr(fd)</code></h3>
+<p>next line without newline (null at EOF)</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputstr(f, &quot;one&quot;, &quot;two&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetstr(f)
+&quot;one&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fib(n)</code></h3>
+<p>nth Fibonacci number</p>
+<pre>&gt; fib(100)
+354224848179261915075
+</pre>
+</article>
+<article>
+<h3><code>fileno(fd)</code></h3>
+<p>the number of an open file</p>
+<pre>&gt; fileno(2)
+2
+</pre>
+</article>
+<article>
+<h3><code>files([fd])</code></h3>
+<p>open descriptors, or the filename of one</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; files(3)
+FILE 3 &quot;notes.txt&quot; (w, pos 0) fileno: 3
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>find(list,value)</code></h3>
+<p>find index of value (-1 if not found)</p>
+<pre>&gt; find(list(5, 6, 7), 6)
+1
+</pre>
+</article>
+<article>
+<h3><code>first(list)</code></h3>
+<p>get first item</p>
+<pre>&gt; first(list(5, 6, 7))
+5
+</pre>
+</article>
+<article>
+<h3><code>flatten(list)</code></h3>
+<p>flatten nested lists</p>
+<pre>&gt; flatten(list(1, list(2, 3)))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>floor(x)</code></h3>
+<p>largest integer &lt;= x</p>
+<pre>&gt; floor(-3.2)
+-4
+</pre>
+</article>
+<article>
+<h3><code>fopen(filename,mode)</code></h3>
+<p>open file (mode: 'r', 'w', 'a')</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fputs(f, &quot;hello\n&quot;)
+&gt; fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fgetline(f)
+&quot;hello&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>forall(list, &quot;f&quot;)</code></h3>
+<p>call the function f on every element</p>
+<pre>&gt; define show2(x) { print x * 2; }
+show2(x) defined
+&gt; forall(list(1, 2, 3), &quot;show2&quot;)
+2
+4
+6
+</pre>
+</article>
+<article>
+<h3><code>format(fmt, x, ...)</code></h3>
+<p>text with each {} replaced by a value</p>
+<pre>&gt; format(&quot;{} of {}&quot;, 1/2, &quot;it&quot;)
+&quot;0.5 of it&quot;
+</pre>
+</article>
+<article>
+<h3><code>fpathopen(name,mode[,path])</code></h3>
+<p>open searching a :-separated path list (default CALCPATH)</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;found\n&quot;); fclose(f)
+&gt; f = fpathopen(&quot;notes.txt&quot;, &quot;r&quot;, &quot;nowhere:.&quot;)
+&gt; fgetline(f)
+&quot;found&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fprintf(fd,...)</code></h3>
+<p>formatted write to file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fprintf(f, &quot;%d apples\n&quot;, 3)
+&gt; fclose(f)
+&gt; fsize(&quot;notes.txt&quot;)
+9
+</pre>
+</article>
+<article>
+<h3><code>fputc(fd,ch)</code></h3>
+<p>write character to file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fputc(f, &quot;A&quot;)
+&gt; fclose(f)
+&gt; fsize(&quot;notes.txt&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>fputs(fd,str)</code></h3>
+<p>write string to file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fputs(f, &quot;one\n&quot;, &quot;two\n&quot;)
+&gt; fclose(f)
+&gt; fsize(&quot;notes.txt&quot;)
+8
+</pre>
+</article>
+<article>
+<h3><code>fputstr(fd,s,...)</code></h3>
+<p>write strings, each ending in NUL</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fputstr(f, &quot;one&quot;, &quot;two&quot;)
+&gt; fclose(f)
+&gt; fsize(&quot;notes.txt&quot;)
+8
+</pre>
+</article>
+<article>
+<h3><code>frac(x)</code></h3>
+<p>fractional part</p>
+<pre>&gt; frac(3.75)
+0.75
+&gt; frac(-3.75)
+-0.75
+</pre>
+</article>
+<article>
+<h3><code>fread(fd,size)</code></h3>
+<p>read bytes from file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abcdef&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fread(f, 3)
+&quot;abc&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>free(x, ...)</code></h3>
+<p>make variables null</p>
+<pre>&gt; x = 5
+&gt; free(x)
+&gt; isnull(x)
+1
+</pre>
+</article>
+<article>
+<h3><code>freebernoulli()</code></h3>
+<p>forget the Bernoulli numbers kept</p>
+<pre>&gt; bernoulli(10)
+~0.07575757575757575758
+&gt; freebernoulli()
+</pre>
+</article>
+<article>
+<h3><code>freeeuler()</code></h3>
+<p>accepted; no Euler numbers are kept</p>
+<pre>&gt; euler(10)
+-50521
+&gt; freeeuler()
+</pre>
+</article>
+<article>
+<h3><code>freeglobals()</code></h3>
+<p>free all global variables</p>
+<pre>&gt; x = 5
+&gt; freeglobals()
+&gt; isnull(x)
+1
+</pre>
+</article>
+<article>
+<h3><code>freeredc()</code></h3>
+<p>accepted; no REDC values are kept</p>
+<pre>&gt; freeredc()
+</pre>
+</article>
+<article>
+<h3><code>freestatics()</code></h3>
+<p>make the static variables of functions null</p>
+<pre>&gt; define next() { static n; return ++n; }
+next() defined
+&gt; next(); next()
+1
+2
+&gt; freestatics()
+&gt; next()
+</pre>
+</article>
+<article>
+<h3><code>frem(x,y)</code></h3>
+<p>x with all factors of y removed</p>
+<pre>&gt; frem(48, 2)
+3
+</pre>
+</article>
+<article>
+<h3><code>freopen(fd,mode[,name])</code></h3>
+<p>reuse a descriptor for a file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;one\n&quot;)
+&gt; f = freopen(f, &quot;r&quot;, &quot;notes.txt&quot;)
+&gt; fgetline(f)
+Error E_FGETLINE_1
+&gt; fclose(f)
+Error E_FCLOSE_1
+</pre>
+</article>
+<article>
+<h3><code>fscan(fd, x, ...)</code></h3>
+<p>read a line of a file and store the values it holds</p>
+<pre>&gt; a = b = 0
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;3 4+5\n&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fscan(f, a, b)
+2
+&gt; print a, b
+3 9
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fscanf(fd, fmt, x, ...)</code></h3>
+<p>read a file by a format and store what it finds</p>
+<pre>&gt; n = 0
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;age 42\n&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fscanf(f, &quot;age %d&quot;, n)
+0
+&gt; n
+0
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fseek(fd,offset,whence)</code></h3>
+<p>seek with whence (0=SET, 1=CUR, 2=END)</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abcdef&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; fseek(f, -2, 2); fgetc(f)
+&quot;e&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fsize(fd or name)</code></h3>
+<p>size of a file in octets</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abc&quot;); fclose(f)
+&gt; fsize(&quot;notes.txt&quot;)
+3
+</pre>
+</article>
+<article>
+<h3><code>ftell(fd)</code></h3>
+<p>current file position (alias for tell)</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fputs(f, &quot;abc&quot;); ftell(f)
+3
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>fwrite(fd,data)</code></h3>
+<p>write bytes to file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fwrite(f, &quot;abc&quot;)
+3
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>g2d(x)</code></h3>
+<p>gradians to degrees</p>
+<pre>&gt; g2d(100)
+90
+</pre>
+</article>
+<article>
+<h3><code>g2gm(x, g, m [,rnd])</code></h3>
+<p>store x as gradians and minutes, and give x mod 400</p>
+<pre>&gt; g = m = 0
+&gt; g2gm(45.51, g, m)
+45.51
+&gt; print g, m
+45 30.6
+</pre>
+</article>
+<article>
+<h3><code>g2gms(x, g, m, s [,rnd])</code></h3>
+<p>store x as gradians, minutes and seconds, and give x mod 400</p>
+<pre>&gt; g = m = s = 0
+&gt; g2gms(45.2575, g, m, s)
+45.2575
+&gt; print g, m, s
+45 15 27
+</pre>
+</article>
+<article>
+<h3><code>g2r(x)</code></h3>
+<p>gradians to radians</p>
+<pre>&gt; g2r(200)
+3.14159265358979323846
+</pre>
+</article>
+<article>
+<h3><code>gamma(x)</code></h3>
+<p>gamma function (generalized factorial)</p>
+<pre>&gt; gamma(5)
+24
+&gt; gamma(0.5)
+1.7724538509055160273
+</pre>
+</article>
+<article>
+<h3><code>gcd(x,y)</code></h3>
+<p>greatest common divisor</p>
+<pre>&gt; gcd(48, 36)
+12
+</pre>
+</article>
+<article>
+<h3><code>gcdrem(x,y)</code></h3>
+<p>remove from x all prime factors shared with y</p>
+<pre>&gt; gcdrem(48, 6)
+1
+</pre>
+</article>
+<article>
+<h3><code>gd(x [,eps])</code></h3>
+<p>Gudermannian function</p>
+<pre>&gt; gd(1)
+0.86576948323965862429
+</pre>
+</article>
+<article>
+<h3><code>getenv(name)</code></h3>
+<p>get environment variable</p>
+<pre>&gt; getenv(&quot;HOME&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>getline()</code></h3>
+<p>read line from stdin</p>
+<pre>&gt; s = getline()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>getuid()</code></h3>
+<p>get user ID</p>
+<pre>&gt; getuid()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>gm2g(g,m)</code></h3>
+<p>gradians+minutes to gradians</p>
+<pre>&gt; gm2g(45, 30)
+45.5
+</pre>
+</article>
+<article>
+<h3><code>gmean(list)</code></h3>
+<p>geometric mean</p>
+<pre>&gt; gmean(list(2, 8))
+4
+</pre>
+</article>
+<article>
+<h3><code>gms2g(g,m,s)</code></h3>
+<p>gradians+minutes+seconds to gradians</p>
+<pre>&gt; gms2g(45, 15, 27)
+45.2575
+</pre>
+</article>
+<article>
+<h3><code>gray(x)</code></h3>
+<p>convert to Gray code</p>
+<pre>&gt; gray(5)
+7
+</pre>
+</article>
+<article>
+<h3><code>h2hm(x, h, m [,rnd])</code></h3>
+<p>store x as hours and minutes, and give x mod 24</p>
+<pre>&gt; h = m = 0
+&gt; h2hm(13.51, h, m)
+13.51
+&gt; print h, m
+13 30.6
+</pre>
+</article>
+<article>
+<h3><code>h2hms(x, h, m, s [,rnd])</code></h3>
+<p>store x as hours, minutes and seconds, and give x mod 24</p>
+<pre>&gt; h = m = s = 0
+&gt; h2hms(13.2575, h, m, s)
+13.2575
+&gt; print h, m, s
+13 15 27
+</pre>
+</article>
+<article>
+<h3><code>hacovercos(x [,eps])</code></h3>
+<p>hacovercosine: (1 + sin(x)) / 2</p>
+<pre>&gt; hacovercos(1)
+~0.92073549240394825332
+</pre>
+</article>
+<article>
+<h3><code>hacovercosin(x)</code></h3>
+<p>hacovercosine: (1 + sin(x)) / 2</p>
+<pre>&gt; hacovercosin(1)
+~0.92073549240394825332
+</pre>
+</article>
+<article>
+<h3><code>hacoversin(x [,eps])</code></h3>
+<p>hacoversine: (1 - sin(x)) / 2</p>
+<pre>&gt; hacoversin(1)
+~0.07926450759605174668
+</pre>
+</article>
+<article>
+<h3><code>hammingdist(x,y)</code></h3>
+<p>Hamming distance between two numbers</p>
+<pre>&gt; hammingdist(5, 6)
+2
+</pre>
+</article>
+<article>
+<h3><code>hash(x,...)</code></h3>
+<p>stable hash of values</p>
+<pre>&gt; hash(&quot;abc&quot;, 5)
+4130609296
+</pre>
+</article>
+<article>
+<h3><code>hav(x)</code></h3>
+<p>haversine: alias for haversin</p>
+<pre>&gt; hav(1)
+0.2298488470659301413
+</pre>
+</article>
+<article>
+<h3><code>havercos(x [,eps])</code></h3>
+<p>havercosine: (1 + cos(x)) / 2</p>
+<pre>&gt; havercos(1)
+0.7701511529340698587
+</pre>
+</article>
+<article>
+<h3><code>haversin(x [,eps])</code></h3>
+<p>haversine: (1 - cos(x)) / 2</p>
+<pre>&gt; haversin(1)
+0.2298488470659301413
+</pre>
+</article>
+<article>
+<h3><code>head(list,n)</code></h3>
+<p>first n elements</p>
+<pre>&gt; head(list(1, 2, 3, 4), 2)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+</pre>
+</article>
+<article>
+<h3><code>hex(x)</code></h3>
+<p>format as hexadecimal</p>
+<pre>&gt; hex(255)
+&quot;ff&quot;
+</pre>
+</article>
+<article>
+<h3><code>highbit(x)</code></h3>
+<p>position of highest set bit</p>
+<pre>&gt; highbit(1000)
+9
+</pre>
+</article>
+<article>
+<h3><code>hm2h(h,m)</code></h3>
+<p>hours+minutes to hours</p>
+<pre>&gt; hm2h(13, 30)
+13.5
+</pre>
+</article>
+<article>
+<h3><code>hmean(x,...)</code></h3>
+<p>harmonic mean</p>
+<pre>&gt; hmean(2, 6)
+3
+</pre>
+</article>
+<article>
+<h3><code>hms2h(h,m,s)</code></h3>
+<p>hours+minutes+seconds to hours</p>
+<pre>&gt; hms2h(13, 15, 27)
+13.2575
+</pre>
+</article>
+<article>
+<h3><code>hnrmod(v, h, n, r)</code></h3>
+<p>v mod h*2^n+r, for r of -1, 0 or 1</p>
+<pre>&gt; hnrmod(100, 3, 4, 1)
+2
+</pre>
+</article>
+<article>
+<h3><code>homedir()</code></h3>
+<p>get home directory path</p>
+<pre>&gt; homedir()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>hostname()</code></h3>
+<p>get system hostname</p>
+<pre>&gt; hostname()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>hypot(x,y [,eps])</code></h3>
+<p>sqrt(x^2 + y^2)</p>
+<pre>&gt; hypot(3, 4)
+5
+</pre>
+</article>
+<article>
+<h3><code>igray(x)</code></h3>
+<p>convert from Gray code</p>
+<pre>&gt; igray(7)
+5
+</pre>
+</article>
+<article>
+<h3><code>ilog(x [,b])</code></h3>
+<p>integer log base b, or base e</p>
+<pre>&gt; ilog(1000, 7)
+3
+</pre>
+</article>
+<article>
+<h3><code>ilog10(x)</code></h3>
+<p>integer log base 10</p>
+<pre>&gt; ilog10(12345)
+4
+</pre>
+</article>
+<article>
+<h3><code>ilog2(x)</code></h3>
+<p>integer log base 2</p>
+<pre>&gt; ilog2(1000)
+9
+</pre>
+</article>
+<article>
+<h3><code>ilogn(x,n)</code></h3>
+<p>integer log base n</p>
+<pre>&gt; ilogn(1000, 7)
+3
+</pre>
+</article>
+<article>
+<h3><code>im(z)</code></h3>
+<p>imaginary part of complex number</p>
+<pre>&gt; im(3+4i)
+4
+</pre>
+</article>
+<article>
+<h3><code>index(haystack,needle)</code></h3>
+<p>find substring position (-1 if not found)</p>
+<pre>&gt; index(&quot;hello&quot;, &quot;l&quot;)
+2
+</pre>
+</article>
+<article>
+<h3><code>indices(x, n)</code></h3>
+<p>list of the indices of the n-th element of a matrix or association</p>
+<pre>&gt; A = assoc(); A[&quot;red&quot;, 5] = 1
+&gt; indices(A, 0)
+
+list (2 elements, 2 nonzero):
+	[[0]] = &quot;red&quot;
+	[[1]] = 5
+
+</pre>
+</article>
+<article>
+<h3><code>input(prompt)</code></h3>
+<p>read input with prompt</p>
+<pre>&gt; s = input(&quot;Your name: &quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>inputlevel()</code></h3>
+<p>depth of files and eval strings being read</p>
+<pre>&gt; inputlevel()
+0
+</pre>
+</article>
+<article>
+<h3><code>insert(list, i, x, ...)</code></h3>
+<p>insert values before element i of a list</p>
+<pre>&gt; L = list(1, 3)
+&gt; insert(L, 1, 2)
+&gt; L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>int(x)</code></h3>
+<p>integer part</p>
+<pre>&gt; int(3.7)
+3
+&gt; int(-3.7)
+-3
+</pre>
+</article>
+<article>
+<h3><code>interp(xs,ys,x)</code></h3>
+<p>linear interpolation</p>
+<pre>&gt; interp(list(0, 10), list(0, 100), 3)
+30
+</pre>
+</article>
+<article>
+<h3><code>intersection(set1,set2)</code></h3>
+<p>set intersection</p>
+<pre>&gt; intersection(list(1, 2), list(2, 3))
+
+list (1 element, 1 nonzero):
+	[[0]] = 2
+
+</pre>
+</article>
+<article>
+<h3><code>inverse(x)</code></h3>
+<p>inverse of a square matrix, or 1/x</p>
+<pre>&gt; mat M[2,2] = {1, 2, 3, 4}
+&gt; inverse(M)
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = -2
+  [0,1] = 1
+  [1,0] = 1.5
+  [1,1] = -0.5
+
+</pre>
+</article>
+<article>
+<h3><code>iroot(x,n)</code></h3>
+<p>integer nth root</p>
+<pre>&gt; iroot(100, 3)
+4
+</pre>
+</article>
+<article>
+<h3><code>isalnum(s)</code></h3>
+<p>is alphanumeric (1 or 0)</p>
+<pre>&gt; isalnum(&quot;a&quot;)
+1
+&gt; isalnum(&quot;-&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>isalpha(s)</code></h3>
+<p>is string all alphabetic? (1 or 0)</p>
+<pre>&gt; isalpha(&quot;a&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isascii(s)</code></h3>
+<p>1 if s is all ASCII</p>
+<pre>&gt; isascii(&quot;a&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isassoc(x)</code></h3>
+<p>1 if x is an associative array</p>
+<pre>&gt; isassoc(assoc())
+1
+</pre>
+</article>
+<article>
+<h3><code>isatty(fd)</code></h3>
+<p>1 if descriptor is a terminal</p>
+<pre>&gt; isatty(files(0))
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>isblk(x)</code></h3>
+<p>1 if x is a block, 2 if it has a name, else 0</p>
+<pre>&gt; isblk(blk(8))
+1
+</pre>
+</article>
+<article>
+<h3><code>iscntrl(s)</code></h3>
+<p>is control character (1 or 0)</p>
+<pre>&gt; iscntrl(&quot;\n&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isconfig(x)</code></h3>
+<p>1 if x is a saved configuration</p>
+<pre>&gt; isconfig(config(&quot;all&quot;))
+1
+</pre>
+</article>
+<article>
+<h3><code>isdefined(name)</code></h3>
+<p>1 builtin, 2 user function, 0 neither</p>
+<pre>&gt; isdefined(&quot;sin&quot;)
+1
+&gt; isdefined(&quot;nosuch&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>isdigit(s)</code></h3>
+<p>is string all digits? (1 or 0)</p>
+<pre>&gt; isdigit(&quot;5&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isdir(path)</code></h3>
+<p>check if path is directory (returns 1 or 0)</p>
+<pre>&gt; isdir(&quot;.&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>iserror(x)</code></h3>
+<p>the number of an error value, 0 for other values</p>
+<pre>&gt; iserror(1/0)
+10001
+&gt; iserror(5)
+0
+</pre>
+</article>
+<article>
+<h3><code>iseven(x)</code></h3>
+<p>1 if x is an even integer</p>
+<pre>&gt; iseven(4)
+1
+</pre>
+</article>
+<article>
+<h3><code>isfile(x)</code></h3>
+<p>1 if x is an open file descriptor</p>
+<pre>&gt; isfile(files(0))
+1
+</pre>
+</article>
+<article>
+<h3><code>isgraph(s)</code></h3>
+<p>is visible character (1 or 0)</p>
+<pre>&gt; isgraph(&quot; &quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>ishash(x)</code></h3>
+<p>2 for a SHA-1 state, else 0</p>
+<pre>&gt; ishash(sha1())
+2
+</pre>
+</article>
+<article>
+<h3><code>isident(m)</code></h3>
+<p>1 if m is an identity matrix</p>
+<pre>&gt; mat M[2,2] = {1, 0, 0, 1}
+&gt; isident(M)
+1
+</pre>
+</article>
+<article>
+<h3><code>isinf(x)</code></h3>
+<p>is infinite? (always 0 for rationals)</p>
+<pre>&gt; isinf(1)
+0
+</pre>
+</article>
+<article>
+<h3><code>isint(x)</code></h3>
+<p>1 if x is an integer</p>
+<pre>&gt; isint(3)
+1
+&gt; isint(3.5)
+0
+</pre>
+</article>
+<article>
+<h3><code>islist(x)</code></h3>
+<p>1 if x is a list</p>
+<pre>&gt; islist(list(1, 2))
+1
+</pre>
+</article>
+<article>
+<h3><code>islower(s)</code></h3>
+<p>is lowercase letter (1 or 0)</p>
+<pre>&gt; islower(&quot;A&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>ismat(x)</code></h3>
+<p>1 if x is a matrix</p>
+<pre>&gt; ismat(matfill(2, 2, 0))
+0
+</pre>
+</article>
+<article>
+<h3><code>ismult(x,y)</code></h3>
+<p>1 if x is an integer multiple of y</p>
+<pre>&gt; ismult(12, 4)
+1
+</pre>
+</article>
+<article>
+<h3><code>isnan(x)</code></h3>
+<p>is NaN? (always 0 for rationals)</p>
+<pre>&gt; isnan(1)
+0
+</pre>
+</article>
+<article>
+<h3><code>isnull(x)</code></h3>
+<p>1 if x is null</p>
+<pre>&gt; isnull(null())
+1
+</pre>
+</article>
+<article>
+<h3><code>isnum(x)</code></h3>
+<p>1 if x is a number (real or complex)</p>
+<pre>&gt; isnum(3+4i)
+1
+&gt; isnum(&quot;3&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>isobj(x)</code></h3>
+<p>1 if x is an object made by obj</p>
+<pre>&gt; obj point {x, y}
+&gt; obj point P
+&gt; isobj(P)
+1
+</pre>
+</article>
+<article>
+<h3><code>isobjtype(name)</code></h3>
+<p>1 if there is an object type of this name</p>
+<pre>&gt; obj point {x, y}
+&gt; isobjtype(&quot;point&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isoctet(x)</code></h3>
+<p>1 if x is an octet of a block</p>
+<pre>&gt; B = blk(8)
+&gt; isoctet(B[0])
+1
+</pre>
+</article>
+<article>
+<h3><code>isodd(x)</code></h3>
+<p>1 if x is an odd integer</p>
+<pre>&gt; isodd(4)
+0
+</pre>
+</article>
+<article>
+<h3><code>ispow2(x)</code></h3>
+<p>check if power of 2</p>
+<pre>&gt; ispow2(64)
+1
+</pre>
+</article>
+<article>
+<h3><code>isprime(n)</code></h3>
+<p>is n prime? (1 or 0)</p>
+<pre>&gt; isprime(97)
+1
+&gt; isprime(91)
+0
+</pre>
+</article>
+<article>
+<h3><code>isprint(s)</code></h3>
+<p>is printable (1 or 0)</p>
+<pre>&gt; isprint(&quot;A&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isptr(x)</code></h3>
+<p>1 for an octet pointer, 2 for a value pointer, else 0</p>
+<pre>&gt; x = 5; p = &amp;x
+&gt; isptr(p)
+2
+</pre>
+</article>
+<article>
+<h3><code>ispunct(s)</code></h3>
+<p>is punctuation (1 or 0)</p>
+<pre>&gt; ispunct(&quot;!&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isqrt(x)</code></h3>
+<p>integer square root</p>
+<pre>&gt; isqrt(50)
+7
+</pre>
+</article>
+<article>
+<h3><code>isrand(x)</code></h3>
+<p>1 if x is a state of rand()</p>
+<pre>&gt; isrand(srand())
+1
+</pre>
+</article>
+<article>
+<h3><code>israndom(x)</code></h3>
+<p>1 if x is a state of random()</p>
+<pre>&gt; israndom(srandom())
+1
+</pre>
+</article>
+<article>
+<h3><code>isreal(x)</code></h3>
+<p>1 if x is a real number</p>
+<pre>&gt; isreal(3)
+1
+&gt; isreal(3+4i)
+0
+</pre>
+</article>
+<article>
+<h3><code>isrel(x,y)</code></h3>
+<p>1 if x and y are relatively prime</p>
+<pre>&gt; isrel(8, 9)
+1
+</pre>
+</article>
+<article>
+<h3><code>issimple(x)</code></h3>
+<p>1 if x is a simple value (number/string/null)</p>
+<pre>&gt; issimple(5)
+1
+&gt; issimple(list(5))
+0
+</pre>
+</article>
+<article>
+<h3><code>isspace(s)</code></h3>
+<p>is string all whitespace? (1 or 0)</p>
+<pre>&gt; isspace(&quot; &quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>issq(x)</code></h3>
+<p>1 if x is a perfect square (rational)</p>
+<pre>&gt; issq(49)
+1
+&gt; issq(50)
+0
+</pre>
+</article>
+<article>
+<h3><code>isstr(x)</code></h3>
+<p>1 if x is a string</p>
+<pre>&gt; isstr(&quot;abc&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>istype(x,y)</code></h3>
+<p>1 if x and y have the same type</p>
+<pre>&gt; istype(2, 3)
+1
+&gt; istype(2, &quot;a&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>isupper(s)</code></h3>
+<p>is uppercase letter (1 or 0)</p>
+<pre>&gt; isupper(&quot;A&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>isxdigit(s)</code></h3>
+<p>is hex digit (1 or 0)</p>
+<pre>&gt; isxdigit(&quot;f&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>j0(x)</code></h3>
+<p>Bessel function J0</p>
+<pre>&gt; j0(1)
+0.76519768655796655145
+</pre>
+</article>
+<article>
+<h3><code>j1(x)</code></h3>
+<p>Bessel function J1</p>
+<pre>&gt; j1(1)
+0.44005058574493351596
+</pre>
+</article>
+<article>
+<h3><code>jacobi(a,n)</code></h3>
+<p>Jacobi symbol (a|n)</p>
+<pre>&gt; jacobi(2, 7)
+1
+</pre>
+</article>
+<article>
+<h3><code>join(list, ...)</code></h3>
+<p>one list of the elements of several</p>
+<h3><code>join(assoc, sep)</code></h3>
+<p>the values of an association as text</p>
+<pre>&gt; join(list(1, 2), list(3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+&gt; A = assoc(); A[1] = &quot;a&quot;; A[2] = &quot;b&quot;
+&gt; join(A, &quot;-&quot;)
+&quot;b-a&quot;
+</pre>
+</article>
+<article>
+<h3><code>last(list)</code></h3>
+<p>get last item</p>
+<pre>&gt; last(list(5, 6, 7))
+7
+</pre>
+</article>
+<article>
+<h3><code>lcm(x,y)</code></h3>
+<p>least common multiple</p>
+<pre>&gt; lcm(4, 6, 10)
+60
+</pre>
+</article>
+<article>
+<h3><code>lcmfact(n)</code></h3>
+<p>lcm of 1..n</p>
+<pre>&gt; lcmfact(10)
+2520
+</pre>
+</article>
+<article>
+<h3><code>lfactor(x[,count])</code></h3>
+<p>small factor among count primes, or largest</p>
+<pre>&gt; lfactor(91, 10)
+7
+</pre>
+</article>
+<article>
+<h3><code>lgamma(x)</code></h3>
+<p>log-gamma function</p>
+<pre>&gt; lgamma(10)
+12.80182748008146961121
+</pre>
+</article>
+<article>
+<h3><code>links(name)</code></h3>
+<p>number of hard links to a file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; links(&quot;notes.txt&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>list(x,...)</code></h3>
+<p>create a list from items</p>
+<pre>&gt; L = list(1, &quot;two&quot;, 3)
+&gt; L[[1]]
+&quot;two&quot;
+</pre>
+</article>
+<article>
+<h3><code>ln(x [,eps])</code></h3>
+<p>natural logarithm</p>
+<pre>&gt; ln(10)
+2.30258509299404568402
+</pre>
+</article>
+<article>
+<h3><code>log(x [,eps])</code></h3>
+<p>base-10 logarithm</p>
+<pre>&gt; log(1000)
+3
+</pre>
+</article>
+<article>
+<h3><code>log1p(x)</code></h3>
+<p>log(1 + x), accurate for small x</p>
+<pre>&gt; log1p(0.001)
+~0.00099950016662500833
+</pre>
+</article>
+<article>
+<h3><code>log2(x [,eps])</code></h3>
+<p>base-2 logarithm</p>
+<pre>&gt; log2(1024)
+10
+</pre>
+</article>
+<article>
+<h3><code>logn(x,n [,eps])</code></h3>
+<p>logarithm base n</p>
+<pre>&gt; logn(81, 3)
+~3.99999999999999999998
+</pre>
+</article>
+<article>
+<h3><code>lowbit(x)</code></h3>
+<p>position of lowest set bit</p>
+<pre>&gt; lowbit(1000)
+3
+</pre>
+</article>
+<article>
+<h3><code>lpad(s,width[,fill])</code></h3>
+<p>left pad string to width</p>
+<pre>&gt; lpad(&quot;7&quot;, 3, &quot;0&quot;)
+&quot;007&quot;
+</pre>
+</article>
+<article>
+<h3><code>lshift(x,n)</code></h3>
+<p>left shift by n bits</p>
+<pre>&gt; lshift(1, 10)
+1024
+</pre>
+</article>
+<article>
+<h3><code>ltol(a[,eps])</code></h3>
+<p>leg-to-leg: sqrt(1 - a^2)</p>
+<pre>&gt; ltol(0.6)
+0.8
+</pre>
+</article>
+<article>
+<h3><code>ltrim(s)</code></h3>
+<p>trim whitespace from left</p>
+<pre>&gt; ltrim(&quot;  ab  &quot;)
+&quot;ab  &quot;
+</pre>
+</article>
+<article>
+<h3><code>makelist(n)</code></h3>
+<p>list of n nulls</p>
+<pre>&gt; makelist(3)
+
+list (3 elements, 3 nonzero):
+	[[0]] = NULL
+	[[1]] = NULL
+	[[2]] = NULL
+
+</pre>
+</article>
+<article>
+<h3><code>matdim(m)</code></h3>
+<p>number of dimensions of a matrix</p>
+<pre>&gt; mat M[2,3]
+&gt; matdim(M)
+2
+</pre>
+</article>
+<article>
+<h3><code>matfill(m, v [,d])</code></h3>
+<p>fill a matrix with v, and its diagonal with d</p>
+<pre>&gt; mat M[2,2]
+&gt; matfill(M, 7),;
+&gt; M
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = 7
+  [0,1] = 7
+  [1,0] = 7
+  [1,1] = 7
+
+</pre>
+</article>
+<article>
+<h3><code>matmax(m, d)</code></h3>
+<p>largest index of dimension d (1 is the first)</p>
+<pre>&gt; mat M[2,2] = {4, 2, 3, 1}
+&gt; matmax(M, 2)
+1
+</pre>
+</article>
+<article>
+<h3><code>matmin(m, d)</code></h3>
+<p>smallest index of dimension d (1 is the first)</p>
+<pre>&gt; mat M[2,2] = {4, 2, 3, 1}
+&gt; matmin(M, 1)
+0
+</pre>
+</article>
+<article>
+<h3><code>matmul(m1,m2)</code></h3>
+<p>matrix multiplication</p>
+<pre>&gt; matmul(list(list(1, 2), list(3, 4)), list(list(0, 1), list(1, 0)))
+
+list (2 elements, 2 nonzero):
+	[[0]] = list (2 elements, 2 nonzero)
+	[[1]] = list (2 elements, 2 nonzero)
+
+</pre>
+</article>
+<article>
+<h3><code>matsum(m)</code></h3>
+<p>sum of the numbers in a matrix</p>
+<pre>&gt; mat M[2,2] = {1, 2, 3, 4}
+&gt; matsum(M)
+10
+</pre>
+</article>
+<article>
+<h3><code>mattrace(m)</code></h3>
+<p>matrix trace (sum of diagonal)</p>
+<pre>&gt; mat M[2,2] = {1, 2, 3, 4}
+&gt; mattrace(M)
+5
+</pre>
+</article>
+<article>
+<h3><code>mattrans(m)</code></h3>
+<p>matrix transpose</p>
+<pre>&gt; mat M[2,2] = {1, 2, 3, 4}
+&gt; mattrans(M)
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = 1
+  [0,1] = 3
+  [1,0] = 2
+  [1,1] = 4
+
+</pre>
+</article>
+<article>
+<h3><code>max(x,...)</code></h3>
+<p>maximum</p>
+<h3><code>max(list)</code></h3>
+<p>find maximum value in list</p>
+<pre>&gt; max(4, 2, 9)
+9
+&gt; max(list(4, 2, 9))
+9
+</pre>
+</article>
+<article>
+<h3><code>md5(str)</code></h3>
+<p>MD5 hash (returns hex string)</p>
+<pre>&gt; md5(&quot;abc&quot;)
+&quot;900150983cd24fb0d6963f7d28e17f72&quot;
+</pre>
+</article>
+<article>
+<h3><code>mean(list)</code></h3>
+<p>arithmetic mean (average)</p>
+<pre>&gt; mean(list(1, 2, 6))
+3
+</pre>
+</article>
+<article>
+<h3><code>median(list)</code></h3>
+<p>median value</p>
+<pre>&gt; median(list(9, 1, 5))
+5
+</pre>
+</article>
+<article>
+<h3><code>memread(b,offset,size)</code></h3>
+<p>octets of a block as a string</p>
+<pre>&gt; B = blk(); copy(&quot;hello&quot;, B)
+&gt; memread(B, 0, 5)
+&quot;hello&quot;
+</pre>
+</article>
+<article>
+<h3><code>memsize(x)</code></h3>
+<p>memory used to hold x</p>
+<pre>&gt; memsize(5)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>meq(a, b, m)</code></h3>
+<p>1 if a and b are equal mod m</p>
+<pre>&gt; meq(17, 5, 12)
+1
+</pre>
+</article>
+<article>
+<h3><code>min(x,...)</code></h3>
+<p>minimum</p>
+<h3><code>min(list)</code></h3>
+<p>find minimum value in list</p>
+<pre>&gt; min(4, 2, 9)
+2
+&gt; min(list(4, 2, 9))
+2
+</pre>
+</article>
+<article>
+<h3><code>minv(a,m)</code></h3>
+<p>modular inverse of a mod m</p>
+<pre>&gt; minv(3, 7)
+5
+</pre>
+</article>
+<article>
+<h3><code>mkdir(path)</code></h3>
+<p>create directory (returns 0 on success)</p>
+<pre>&gt; mkdir(&quot;photos&quot;)
+0
+&gt; isdir(&quot;photos&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>mmin(x,m)</code></h3>
+<p>residue of x mod m with minimal absolute value</p>
+<pre>&gt; mmin(8, 10)
+-2
+</pre>
+</article>
+<article>
+<h3><code>mne(a, b, m)</code></h3>
+<p>1 if a and b differ mod m</p>
+<pre>&gt; mne(17, 5, 12)
+0
+</pre>
+</article>
+<article>
+<h3><code>mod(x,y)</code></h3>
+<p>modulus</p>
+<pre>&gt; mod(17, 5)
+2
+&gt; mod(-17, 5)
+3
+</pre>
+</article>
+<article>
+<h3><code>mode(list)</code></h3>
+<p>most common value</p>
+<pre>&gt; mode(list(1, 2, 2, 3))
+2
+</pre>
+</article>
+<article>
+<h3><code>modify(list, &quot;f&quot;)</code></h3>
+<p>replace each element by f(element)</p>
+<pre>&gt; define sq(x) = x^2
+sq(x) defined
+&gt; L = list(1, 2, 3)
+&gt; modify(L, &quot;sq&quot;)
+&gt; L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 4
+	[[2]] = 9
+
+</pre>
+</article>
+<article>
+<h3><code>name(x)</code></h3>
+<p>name of a named block or open file</p>
+<pre>&gt; name(blk(&quot;work&quot;, 8))
+&quot;work&quot;
+</pre>
+</article>
+<article>
+<h3><code>near(x, y [,eps])</code></h3>
+<p>-1, 0 or 1 as |x-y| is less than, equal to or greater than eps</p>
+<pre>&gt; near(1.001, 1, 0.01)
+-1
+&gt; near(1.1, 1, 0.01)
+1
+</pre>
+</article>
+<article>
+<h3><code>newerror([text])</code></h3>
+<p>an error value with a number of its own for this text</p>
+<pre>&gt; E = newerror(&quot;too small&quot;)
+&gt; E
+Error E_20000
+&gt; strerror(E)
+&quot;too small&quot;
+</pre>
+</article>
+<article>
+<h3><code>nextcand(n[,count[,skip[,residue[,modulus]]]])</code></h3>
+<p>next probable prime after n (optional residue mod modulus)</p>
+<pre>&gt; nextcand(100)
+101
+</pre>
+</article>
+<article>
+<h3><code>nextpow2(x)</code></h3>
+<p>next power of 2</p>
+<pre>&gt; nextpow2(100)
+128
+</pre>
+</article>
+<article>
+<h3><code>nextprime(n)</code></h3>
+<p>next prime after n</p>
+<pre>&gt; nextprime(100)
+101
+</pre>
+</article>
+<article>
+<h3><code>norm(v)</code></h3>
+<p>vector norm (magnitude)</p>
+<pre>&gt; norm(3+4i)
+25
+&gt; norm(list(3, 4))
+5
+</pre>
+</article>
+<article>
+<h3><code>null()</code></h3>
+<p>the null value</p>
+<pre>&gt; isnull(null())
+1
+</pre>
+</article>
+<article>
+<h3><code>num(x)</code></h3>
+<p>numerator</p>
+<pre>&gt; num(6/8)
+3
+</pre>
+</article>
+<article>
+<h3><code>oct(x)</code></h3>
+<p>format as octal</p>
+<pre>&gt; oct(8)
+&quot;10&quot;
+</pre>
+</article>
+<article>
+<h3><code>or(x,y)</code></h3>
+<p>bitwise OR</p>
+<pre>&gt; or(12, 10)
+14
+</pre>
+</article>
+<article>
+<h3><code>ord(c)</code></h3>
+<p>get ASCII code of character</p>
+<pre>&gt; ord(&quot;A&quot;)
+65
+</pre>
+</article>
+<article>
+<h3><code>param(n)</code></h3>
+<p>n-th argument of a function; param(0) counts them</p>
+<pre>&gt; define count2() = param(0)
+count2() defined
+&gt; count2(7, 8, 9)
+3
+</pre>
+</article>
+<article>
+<h3><code>peek(b,offset)</code></h3>
+<p>one octet of a block</p>
+<pre>&gt; B = blk(8); B[2] = 65
+&gt; peek(B, 2)
+65
+</pre>
+</article>
+<article>
+<h3><code>perm(n,k)</code></h3>
+<p>permutations</p>
+<pre>&gt; perm(5, 2)
+20
+</pre>
+</article>
+<article>
+<h3><code>pfact(n)</code></h3>
+<p>product of primes &lt;= n (primorial)</p>
+<pre>&gt; pfact(10)
+210
+</pre>
+</article>
+<article>
+<h3><code>pi([eps])</code></h3>
+<p>the number pi</p>
+<pre>&gt; pi()
+3.14159265358979323846
+&gt; pi(1e-5)
+3.14159
+</pre>
+</article>
+<article>
+<h3><code>pid()</code></h3>
+<p>get process ID</p>
+<pre>&gt; pid()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>pix(n)</code></h3>
+<p>number of primes &lt;= n</p>
+<pre>&gt; pix(100)
+25
+</pre>
+</article>
+<article>
+<h3><code>places(x[,base])</code></h3>
+<p>digits after the point, -1 if infinite</p>
+<pre>&gt; places(1.25)
+2
+&gt; places(1/3)
+-1
+</pre>
+</article>
+<article>
+<h3><code>platform()</code></h3>
+<p>get OS platform name</p>
+<pre>&gt; platform()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>pmod(x,n[,m])</code></h3>
+<p>x^n mod m; or x mod n in [0,n)</p>
+<pre>&gt; pmod(3, 100, 7)
+4
+</pre>
+</article>
+<article>
+<h3><code>poke(b,offset,val)</code></h3>
+<p>change one octet of a block</p>
+<pre>&gt; B = blk(8)
+&gt; poke(B, 2, 65)
+&gt; peek(B, 2)
+65
+</pre>
+</article>
+<article>
+<h3><code>polar(r,theta[,eps])</code></h3>
+<p>complex from polar coordinates</p>
+<pre>&gt; polar(2, pi()/2)
+2i
+</pre>
+</article>
+<article>
+<h3><code>poly(a_n,...,a_0,x)</code></h3>
+<p>polynomial evaluation (or poly(list,x))</p>
+<pre>&gt; poly(1, 2, 3, 10)
+123
+</pre>
+</article>
+<article>
+<h3><code>polyderiv(coeffs)</code></h3>
+<p>derivative of a polynomial, its constant term first</p>
+<pre>&gt; polyderiv(list(1, 2, 3))
+
+list (2 elements, 2 nonzero):
+	[[0]] = 2
+	[[1]] = 6
+
+</pre>
+</article>
+<article>
+<h3><code>polygamma(n,x)</code></h3>
+<p>polygamma function (nth derivative of log-gamma)</p>
+<pre>&gt; polygamma(1, 2)
+0.64493406684822643647
+</pre>
+</article>
+<article>
+<h3><code>polyval(coeffs, x)</code></h3>
+<p>value of a polynomial, its constant term first</p>
+<pre>&gt; polyval(list(1, 2, 3), 10)
+321
+</pre>
+</article>
+<article>
+<h3><code>pop(list)</code></h3>
+<p>remove the first element of a list and give it</p>
+<pre>&gt; L = list(1, 2, 3)
+&gt; pop(L)
+1
+&gt; L
+
+list (2 elements, 2 nonzero):
+	[[0]] = 2
+	[[1]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>popcnt(x)</code></h3>
+<p>count set bits (alias for popcount)</p>
+<pre>&gt; popcnt(255)
+8
+</pre>
+</article>
+<article>
+<h3><code>popcount(x)</code></h3>
+<p>population count (set bits)</p>
+<pre>&gt; popcount(255)
+8
+</pre>
+</article>
+<article>
+<h3><code>pow10(x)</code></h3>
+<p>alias for exp10</p>
+<pre>&gt; pow10(3)
+1000
+</pre>
+</article>
+<article>
+<h3><code>power(x,y[,eps])</code></h3>
+<p>x^y computed to epsilon</p>
+<pre>&gt; power(2, 0.5)
+1.4142135623730950488
+&gt; power(2, 0.5, 1e-5)
+1.41421
+</pre>
+</article>
+<article>
+<h3><code>prevcand(n[,count[,skip[,residue[,modulus]]]])</code></h3>
+<p>previous probable prime before n (optional residue mod modulus)</p>
+<pre>&gt; prevcand(100)
+97
+</pre>
+</article>
+<article>
+<h3><code>prevpow2(x)</code></h3>
+<p>previous power of 2</p>
+<pre>&gt; prevpow2(100)
+64
+</pre>
+</article>
+<article>
+<h3><code>prevprime(n)</code></h3>
+<p>previous prime before n</p>
+<pre>&gt; prevprime(100)
+97
+</pre>
+</article>
+<article>
+<h3><code>printf(fmt,...)</code></h3>
+<p>formatted print</p>
+<pre>&gt; printf(&quot;%d and %s\n&quot;, 5, &quot;six&quot;)
+5 and six
+</pre>
+</article>
+<article>
+<h3><code>println(x,...)</code></h3>
+<p>print with newline</p>
+<pre>&gt; println(&quot;a&quot;, 5)
+a 5
+</pre>
+</article>
+<article>
+<h3><code>product(list)</code></h3>
+<p>multiply all numeric elements</p>
+<pre>&gt; product(list(2, 3, 4))
+24
+</pre>
+</article>
+<article>
+<h3><code>prompt(x)</code></h3>
+<p>show x and read a line from the terminal</p>
+<pre>&gt; name = prompt(&quot;Your name: &quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>protect(x [,status [,depth]])</code></h3>
+<p>the protection status of a variable, or change it</p>
+<pre>&gt; A = 5
+&gt; protect(A, 1)
+&gt; protect(A)
+1
+</pre>
+</article>
+<article>
+<h3><code>ptest(n [,count [,skip]])</code></h3>
+<p>1 if n passes count tests for being prime, else 0</p>
+<pre>&gt; ptest(97, 10)
+1
+&gt; ptest(91, 10)
+0
+</pre>
+</article>
+<article>
+<h3><code>push(list, x, ...)</code></h3>
+<p>insert values at the front of a list</p>
+<pre>&gt; L = list(2, 3)
+&gt; push(L, 1)
+&gt; L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>putenv(name[,value])</code></h3>
+<p>set environment variable</p>
+<pre>&gt; putenv(&quot;COLOUR&quot;, &quot;blue&quot;),;
+&gt; getenv(&quot;COLOUR&quot;)
+&quot;blue&quot;
+</pre>
+</article>
+<article>
+<h3><code>puts(s)</code></h3>
+<p>put string with newline</p>
+<pre>&gt; puts(&quot;hello&quot;)
+hello
+</pre>
+</article>
+<article>
+<h3><code>pwd()</code></h3>
+<p>get current working directory</p>
+<pre>&gt; pwd()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>quo(x,y)</code></h3>
+<p>quotient (floor(x/y))</p>
+<pre>&gt; quo(17, 5)
+3
+</pre>
+</article>
+<article>
+<h3><code>quomod(x, y, q, r [,rnd])</code></h3>
+<p>store quotient and remainder; gives whether there is a remainder</p>
+<pre>&gt; q = r = 0
+&gt; quomod(17, 5, q, r)
+1
+&gt; print q, r
+3 2
+</pre>
+</article>
+<article>
+<h3><code>r2d(x)</code></h3>
+<p>radians to degrees</p>
+<pre>&gt; r2d(pi())
+180
+</pre>
+</article>
+<article>
+<h3><code>r2g(x)</code></h3>
+<p>radians to gradians</p>
+<pre>&gt; r2g(pi()/2)
+100
+</pre>
+</article>
+<article>
+<h3><code>rand([[min,] beyond])</code></h3>
+<p>random integer, 64 bits unless limited</p>
+<pre>&gt; srand(1),;
+&gt; rand(1, 7)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>randbit([n])</code></h3>
+<p>n random bits, or 1</p>
+<pre>&gt; randbit(8)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>randint(a,b)</code></h3>
+<p>random integer in [a,b]</p>
+<pre>&gt; randint(1, 6)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>random([[min,] beyond])</code></h3>
+<p>random integer of a cryptographic generator, 64 bits unless limited</p>
+<pre>&gt; random(1, 7)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>randombit([n])</code></h3>
+<p>integer of n random bits</p>
+<pre>&gt; randombit(8)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>randperm(n)</code></h3>
+<p>random permutation of 0..n-1 (returns list)</p>
+<pre>&gt; randperm(5)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>range(start,end[,step])</code></h3>
+<p>list of the numbers from start to end, both included</p>
+<pre>&gt; range(1, 5)
+
+list (5 elements, 5 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+	[[3]] = 4
+	[[4]] = 5
+
+</pre>
+</article>
+<article>
+<h3><code>rc(n,m)</code></h3>
+<p>residue class: reduce n modulo m</p>
+<pre>&gt; rc(17, 5)
+2
+</pre>
+</article>
+<article>
+<h3><code>rcadd(a,b,m)</code></h3>
+<p>residue addition: (a+b) mod m</p>
+<pre>&gt; rcadd(4, 3, 5)
+2
+</pre>
+</article>
+<article>
+<h3><code>rcdiv(a,b,m)</code></h3>
+<p>residue division: (a/b) mod m</p>
+<pre>&gt; rcdiv(4, 3, 5)
+3
+</pre>
+</article>
+<article>
+<h3><code>rceq(a,b,m)</code></h3>
+<p>residue equality: check if a≡b (mod m)</p>
+<pre>&gt; rceq(17, 2, 5)
+1
+</pre>
+</article>
+<article>
+<h3><code>rcin(x,m)</code></h3>
+<p>convert into REDC form: x*R mod m</p>
+<pre>&gt; rcin(5, 13)
+6
+</pre>
+</article>
+<article>
+<h3><code>rcinv(a,m)</code></h3>
+<p>modular inverse of a mod m</p>
+<pre>&gt; rcinv(3, 7)
+5
+</pre>
+</article>
+<article>
+<h3><code>rcmul(a,b,m)</code></h3>
+<p>residue multiplication: (a*b) mod m</p>
+<pre>&gt; rcmul(4, 3, 5)
+2
+</pre>
+</article>
+<article>
+<h3><code>rcneg(a,m)</code></h3>
+<p>residue negation: (-a) mod m</p>
+<pre>&gt; rcneg(2, 5)
+3
+</pre>
+</article>
+<article>
+<h3><code>rcout(x,m)</code></h3>
+<p>convert out of REDC form: x/R mod m</p>
+<pre>&gt; rcout(rcin(5, 13), 13)
+5
+</pre>
+</article>
+<article>
+<h3><code>rcpow(x,k,m)</code></h3>
+<p>x^k within the REDC domain</p>
+<pre>&gt; rcout(rcpow(rcin(5, 13), 3, 13), 13)
+8
+</pre>
+</article>
+<article>
+<h3><code>rcsq(x,m)</code></h3>
+<p>x^2 within the REDC domain</p>
+<pre>&gt; rcout(rcsq(rcin(5, 13), 13), 13)
+12
+</pre>
+</article>
+<article>
+<h3><code>rcsub(a,b,m)</code></h3>
+<p>residue subtraction: (a-b) mod m</p>
+<pre>&gt; rcsub(1, 3, 5)
+3
+</pre>
+</article>
+<article>
+<h3><code>re(z)</code></h3>
+<p>real part of complex number</p>
+<pre>&gt; re(3+4i)
+3
+</pre>
+</article>
+<article>
+<h3><code>rem(x,y)</code></h3>
+<p>remainder (x - y*floor(x/y))</p>
+<pre>&gt; rem(17, 5)
+2
+</pre>
+</article>
+<article>
+<h3><code>remove(filename)</code></h3>
+<p>delete file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; remove(&quot;notes.txt&quot;)
+0
+&gt; exists(&quot;notes.txt&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>rename(old,new)</code></h3>
+<p>rename file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; rename(&quot;notes.txt&quot;, &quot;old.txt&quot;)
+0
+&gt; exists(&quot;old.txt&quot;)
+1
+&gt; rm(&quot;old.txt&quot;)
+</pre>
+</article>
+<article>
+<h3><code>repeat(s,n)</code></h3>
+<p>repeat string n times</p>
+<pre>&gt; repeat(&quot;ab&quot;, 3)
+&quot;ababab&quot;
+</pre>
+</article>
+<article>
+<h3><code>replace(s,old,new)</code></h3>
+<p>replace all occurrences in string</p>
+<pre>&gt; replace(&quot;a-b-c&quot;, &quot;-&quot;, &quot;+&quot;)
+&quot;a+b+c&quot;
+</pre>
+</article>
+<article>
+<h3><code>reverse(list)</code></h3>
+<p>reverse list order</p>
+<pre>&gt; reverse(list(1, 2, 3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 3
+	[[1]] = 2
+	[[2]] = 1
+
+</pre>
+</article>
+<article>
+<h3><code>rewind(fd)</code></h3>
+<p>rewind file to beginning</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abc&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;); c = fgetc(f)
+&gt; rewind(f); fgetc(f)
+&quot;a&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>rm([&quot;-f&quot;,] name, ...)</code></h3>
+<p>delete files; -f ignores missing ones</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fclose(f)
+&gt; rm(&quot;notes.txt&quot;)
+&gt; exists(&quot;notes.txt&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>rms(list)</code></h3>
+<p>root mean square</p>
+<pre>&gt; rms(list(1, 2, 3))
+2.16024689946928674366
+</pre>
+</article>
+<article>
+<h3><code>root(x,n)</code></h3>
+<p>nth root</p>
+<pre>&gt; root(27, 3)
+3
+&gt; root(2, 5)
+1.1486983549970350068
+</pre>
+</article>
+<article>
+<h3><code>round(x)</code></h3>
+<p>round to nearest integer</p>
+<h3><code>round(x[,places])</code></h3>
+<p>round to decimal places</p>
+<pre>&gt; round(2.567, 2)
+2.57
+&gt; round(7/3)
+2
+</pre>
+</article>
+<article>
+<h3><code>rpad(s,width[,fill])</code></h3>
+<p>right pad string to width</p>
+<pre>&gt; rpad(&quot;7&quot;, 3, &quot;.&quot;)
+&quot;7..&quot;
+</pre>
+</article>
+<article>
+<h3><code>rsearch(list,value[,start])</code></h3>
+<p>index of last match, or null</p>
+<pre>&gt; rsearch(list(6, 5, 6), 6)
+2
+</pre>
+</article>
+<article>
+<h3><code>rshift(x,n)</code></h3>
+<p>right shift by n bits</p>
+<pre>&gt; rshift(1024, 3)
+128
+</pre>
+</article>
+<article>
+<h3><code>rsort(list)</code></h3>
+<p>sort list in descending order</p>
+<pre>&gt; rsort(list(3, 1, 2))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 3
+	[[1]] = 2
+	[[2]] = 1
+
+</pre>
+</article>
+<article>
+<h3><code>rtrim(s)</code></h3>
+<p>trim whitespace from right</p>
+<pre>&gt; rtrim(&quot;  ab  &quot;)
+&quot;  ab&quot;
+</pre>
+</article>
+<article>
+<h3><code>runtime()</code></h3>
+<p>CPU time used, in seconds</p>
+<pre>&gt; runtime()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>saveval(x)</code></h3>
+<p>set whether values become .</p>
+<pre>&gt; 5
+5
+&gt; saveval(0),;
+&gt; 6
+6
+&gt; .
+5
+</pre>
+</article>
+<article>
+<h3><code>scale(x, n)</code></h3>
+<p>x * 2^n</p>
+<pre>&gt; scale(5.25, 3)
+42
+</pre>
+</article>
+<article>
+<h3><code>scan(x, ...)</code></h3>
+<p>read a line of standard input and store the values it holds</p>
+<pre>&gt; n = scan(a, b)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>scanf(fmt, x, ...)</code></h3>
+<p>read standard input by a format and store what it finds</p>
+<pre>&gt; n = scanf(&quot;%d %s&quot;, a, b)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>search(list,value[,start])</code></h3>
+<p>index of first match, or null</p>
+<pre>&gt; search(list(5, 6, 7), 6)
+1
+</pre>
+</article>
+<article>
+<h3><code>sec(x [,eps])</code></h3>
+<p>secant (radians)</p>
+<pre>&gt; sec(1)
+1.85081571768092561791
+</pre>
+</article>
+<article>
+<h3><code>sech(x [,eps])</code></h3>
+<p>hyperbolic secant</p>
+<pre>&gt; sech(1)
+0.64805427366388539958
+</pre>
+</article>
+<article>
+<h3><code>seed(s)</code></h3>
+<p>set random seed</p>
+<pre>&gt; seed(42)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>seek(fd,offset)</code></h3>
+<p>seek to position in file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abcdef&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; seek(f, 3); fgetc(f)
+3
+&quot;d&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>segment(list,start[,end])</code></h3>
+<p>elements start..end inclusive (0-based)</p>
+<pre>&gt; segment(list(1, 2, 3, 4), 1, 2)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 2
+	[[1]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>select(list, &quot;f&quot;)</code></h3>
+<p>the elements for which the function f is true</p>
+<pre>&gt; define big(x) = x &gt; 2
+big(x) defined
+&gt; select(list(1, 2, 3, 4), &quot;big&quot;)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 3
+	[[1]] = 4
+
+</pre>
+</article>
+<article>
+<h3><code>semiversin(x)</code></h3>
+<p>semiversine: alias for haversin</p>
+<pre>&gt; semiversin(1)
+0.2298488470659301413
+</pre>
+</article>
+<article>
+<h3><code>setbit(s, n [,v])</code></h3>
+<p>set bit n of a string, or clear it when v is 0</p>
+<pre>&gt; S = &quot;\0&quot;
+&gt; setbit(S, 1)
+&gt; ord(S)
+2
+</pre>
+</article>
+<article>
+<h3><code>sgn(x)</code></h3>
+<p>sign: -1, 0, or 1</p>
+<pre>&gt; sgn(-7)
+-1
+&gt; sgn(0)
+0
+</pre>
+</article>
+<article>
+<h3><code>sha1([h,] x...)</code></h3>
+<p>SHA-1 state; sha1(h) gives the number</p>
+<pre>&gt; h = sha1(&quot;abc&quot;)
+&gt; hex(sha1(h))
+&quot;a9993e364706816aba3e25717850c26c9cd0d89d&quot;
+</pre>
+</article>
+<article>
+<h3><code>sin(x [,eps])</code></h3>
+<p>sine (radians)</p>
+<pre>&gt; sin(1)
+0.84147098480789650665
+&gt; sin(1, 1e-5)
+0.84147
+</pre>
+</article>
+<article>
+<h3><code>sinh(x [,eps])</code></h3>
+<p>hyperbolic sine</p>
+<pre>&gt; sinh(1)
+1.17520119364380145688
+</pre>
+</article>
+<article>
+<h3><code>size(list)</code></h3>
+<p>number of items in list</p>
+<pre>&gt; size(list(1, 2, 3))
+3
+</pre>
+</article>
+<article>
+<h3><code>sizeof(x)</code></h3>
+<p>get approximate size in bytes</p>
+<pre>&gt; sizeof(5)
+4
+</pre>
+</article>
+<article>
+<h3><code>sleep(s)</code></h3>
+<p>sleep for s seconds</p>
+<pre>&gt; sleep(1)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>slice(list,start[,end])</code></h3>
+<p>the elements from start up to, not including, end</p>
+<pre>&gt; slice(list(5, 6, 7, 8), 1, 3)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 6
+	[[1]] = 7
+
+</pre>
+</article>
+<article>
+<h3><code>sort(list)</code></h3>
+<p>sort list in ascending order</p>
+<pre>&gt; sort(list(3, 1, 2))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>split(s,sep)</code></h3>
+<p>split string by separator into list</p>
+<pre>&gt; split(&quot;a,b,c&quot;, &quot;,&quot;)
+
+list (3 elements, 3 nonzero):
+	[[0]] = &quot;a&quot;
+	[[1]] = &quot;b&quot;
+	[[2]] = &quot;c&quot;
+
+</pre>
+</article>
+<article>
+<h3><code>sprintf(fmt, x, ...)</code></h3>
+<p>the text that printf would print</p>
+<pre>&gt; sprintf(&quot;%5d and %.2f&quot;, 42, 1.5)
+&quot;   42 and 1.5&quot;
+</pre>
+</article>
+<article>
+<h3><code>sqrt(x)</code></h3>
+<p>square root (returns complex for negative x)</p>
+<pre>&gt; sqrt(2)
+1.4142135623730950488
+&gt; sqrt(-4)
+2i
+&gt; sqrt(2, 1e-5)
+1.41421
+</pre>
+</article>
+<article>
+<h3><code>srand([seed|table|state])</code></h3>
+<p>seed rand(), returning the state before</p>
+<pre>&gt; srand(17),;
+&gt; rand(100)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>srandom([s])</code></h3>
+<p>get or set the generator state</p>
+<pre>&gt; srandom(2^40),;
+&gt; random(100)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>ssq(x,...)</code></h3>
+<p>sum of squares (lists included)</p>
+<pre>&gt; ssq(1, 2, 3)
+14
+</pre>
+</article>
+<article>
+<h3><code>startswith(s,prefix)</code></h3>
+<p>check if string starts with prefix</p>
+<pre>&gt; startswith(&quot;hello&quot;, &quot;he&quot;)
+1
+</pre>
+</article>
+<article>
+<h3><code>stdev(list)</code></h3>
+<p>standard deviation: square root of variance(list)</p>
+<pre>&gt; stdev(list(1, 2, 3, 4))
+1.1180339887498948482
+</pre>
+</article>
+<article>
+<h3><code>stoponerror([n])</code></h3>
+<p>set whether errors end the program</p>
+<pre>&gt; stoponerror()
+0
+</pre>
+</article>
+<article>
+<h3><code>str(x)</code></h3>
+<p>convert value to string</p>
+<pre>&gt; str(1/4)
+&quot;0.25&quot;
+</pre>
+</article>
+<article>
+<h3><code>strcasecmp(s1,s2)</code></h3>
+<p>case-insensitive compare</p>
+<pre>&gt; strcasecmp(&quot;ABC&quot;, &quot;abc&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>strcat(s1,s2,...)</code></h3>
+<p>concatenate strings</p>
+<pre>&gt; strcat(&quot;ab&quot;, &quot;cd&quot;, &quot;ef&quot;)
+&quot;abcdef&quot;
+</pre>
+</article>
+<article>
+<h3><code>strcmp(s1,s2)</code></h3>
+<p>compare strings (-1/0/1)</p>
+<pre>&gt; strcmp(&quot;abc&quot;, &quot;abd&quot;)
+-1
+</pre>
+</article>
+<article>
+<h3><code>strcpy(dst, src)</code></h3>
+<p>copy a string into another, which keeps its length</p>
+<pre>&gt; S = &quot;abcdef&quot;
+&gt; strcpy(S, &quot;xyz&quot;)
+&quot;xyz&quot;
+&gt; strlen(S)
+3
+</pre>
+</article>
+<article>
+<h3><code>strerror([code])</code></h3>
+<p>message for an error code</p>
+<pre>&gt; strerror(10001)
+&quot;Division by zero&quot;
+</pre>
+</article>
+<article>
+<h3><code>strlen(s)</code></h3>
+<p>length of string</p>
+<pre>&gt; strlen(&quot;hello&quot;)
+5
+</pre>
+</article>
+<article>
+<h3><code>strncasecmp(s1,s2,n)</code></h3>
+<p>case-insensitive compare of first n chars</p>
+<pre>&gt; strncasecmp(&quot;ABcd&quot;, &quot;abxy&quot;, 2)
+0
+</pre>
+</article>
+<article>
+<h3><code>strncmp(s1,s2,n)</code></h3>
+<p>compare first n characters</p>
+<pre>&gt; strncmp(&quot;abcd&quot;, &quot;abxy&quot;, 2)
+0
+</pre>
+</article>
+<article>
+<h3><code>strncpy(dst, src, n)</code></h3>
+<p>copy at most n characters of a string into another</p>
+<pre>&gt; S = &quot;abcdef&quot;
+&gt; strncpy(S, &quot;xyz&quot;, 2)
+&quot;xycdef&quot;
+</pre>
+</article>
+<article>
+<h3><code>strpos(haystack,needle)</code></h3>
+<p>1-based position of needle, 0 if absent</p>
+<pre>&gt; strpos(&quot;hello&quot;, &quot;l&quot;)
+3
+</pre>
+</article>
+<article>
+<h3><code>strprintf(fmt,...)</code></h3>
+<p>formatted string (alias for sprintf)</p>
+<pre>&gt; strprintf(&quot;%d items, %.2f each&quot;, 3, 1.5)
+&quot;3 items, 1.5 each&quot;
+</pre>
+</article>
+<article>
+<h3><code>strrev(s)</code></h3>
+<p>reverse string</p>
+<pre>&gt; strrev(&quot;abc&quot;)
+&quot;cba&quot;
+</pre>
+</article>
+<article>
+<h3><code>strscan(s, x, ...)</code></h3>
+<p>store the values that a string holds; gives how many</p>
+<pre>&gt; a = b = 0
+&gt; strscan(&quot;3 4+5&quot;, a, b)
+2
+&gt; print a, b
+3 9
+</pre>
+</article>
+<article>
+<h3><code>strscanf(s, fmt, x, ...)</code></h3>
+<p>read a string by a format and store what it finds</p>
+<pre>&gt; a = b = 0
+&gt; strscanf(&quot;x=5 y=7&quot;, &quot;x=%d y=%d&quot;, a, b)
+0
+&gt; print a, b
+0 0
+</pre>
+</article>
+<article>
+<h3><code>strtolower(s)</code></h3>
+<p>lowercase (alias for tolower)</p>
+<pre>&gt; strtolower(&quot;MiXed&quot;)
+&quot;mixed&quot;
+</pre>
+</article>
+<article>
+<h3><code>strtoupper(s)</code></h3>
+<p>uppercase (alias for toupper)</p>
+<pre>&gt; strtoupper(&quot;MiXed&quot;)
+&quot;MIXED&quot;
+</pre>
+</article>
+<article>
+<h3><code>subset(set1,set2)</code></h3>
+<p>check if subset</p>
+<pre>&gt; subset(list(1, 2), list(1, 2, 3))
+1
+</pre>
+</article>
+<article>
+<h3><code>substr(s,start[,len])</code></h3>
+<p>extract substring from position</p>
+<pre>&gt; substr(&quot;hello&quot;, 2, 3)
+&quot;ell&quot;
+</pre>
+</article>
+<article>
+<h3><code>sum(list)</code></h3>
+<p>sum all numeric elements</p>
+<pre>&gt; sum(1, 2, 3)
+6
+&gt; sum(list(4, 5))
+9
+</pre>
+</article>
+<article>
+<h3><code>swap(a,b)</code></h3>
+<p>exchange the values of two variables</p>
+<pre>&gt; a = 1; b = 2
+&gt; swap(a, b)
+&gt; print a, b
+2 1
+</pre>
+</article>
+<article>
+<h3><code>swapcase(s)</code></h3>
+<p>swap case of all characters</p>
+<pre>&gt; swapcase(&quot;aBc&quot;)
+&quot;AbC&quot;
+</pre>
+</article>
+<article>
+<h3><code>system(cmd)</code></h3>
+<p>execute shell command (returns exit code)</p>
+<pre>&gt; system(&quot;date&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>systime()</code></h3>
+<p>CPU time used by the system for this program, in seconds</p>
+<pre>&gt; systime()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>tail(list,n)</code></h3>
+<p>last n elements</p>
+<pre>&gt; tail(list(1, 2, 3, 4), 2)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 3
+	[[1]] = 4
+
+</pre>
+</article>
+<article>
+<h3><code>tan(x [,eps])</code></h3>
+<p>tangent (radians)</p>
+<pre>&gt; tan(1)
+1.55740772465490223051
+</pre>
+</article>
+<article>
+<h3><code>tanh(x [,eps])</code></h3>
+<p>hyperbolic tangent</p>
+<pre>&gt; tanh(1)
+0.76159415595576488812
+</pre>
+</article>
+<article>
+<h3><code>tell(fd)</code></h3>
+<p>get current position in file</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;)
+&gt; fputs(f, &quot;abc&quot;); tell(f)
+3
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>test(x)</code></h3>
+<p>1 if x is true (nonzero/nonempty)</p>
+<pre>&gt; test(5)
+1
+&gt; test(&quot;&quot;)
+0
+</pre>
+</article>
+<article>
+<h3><code>time()</code></h3>
+<p>current Unix timestamp (seconds since epoch)</p>
+<pre>&gt; time()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>title(s)</code></h3>
+<p>convert string to title case</p>
+<pre>&gt; title(&quot;hello big world&quot;)
+&quot;Hello Big World&quot;
+</pre>
+</article>
+<article>
+<h3><code>tmpdir()</code></h3>
+<p>get temp directory path</p>
+<pre>&gt; tmpdir()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>tolower(s)</code></h3>
+<p>convert to lowercase</p>
+<pre>&gt; tolower(&quot;ABC&quot;)
+&quot;abc&quot;
+</pre>
+</article>
+<article>
+<h3><code>toupper(s)</code></h3>
+<p>convert to uppercase</p>
+<pre>&gt; toupper(&quot;abc&quot;)
+&quot;ABC&quot;
+</pre>
+</article>
+<article>
+<h3><code>trim(s)</code></h3>
+<p>trim whitespace from both sides</p>
+<pre>&gt; trim(&quot;  ab  &quot;)
+&quot;ab&quot;
+</pre>
+</article>
+<article>
+<h3><code>trunc(x)</code></h3>
+<p>truncate to integer</p>
+<pre>&gt; trunc(3.789)
+3
+&gt; trunc(3.789, 2)
+3.78
+</pre>
+</article>
+<article>
+<h3><code>type(x)</code></h3>
+<p>get type name of value</p>
+<pre>&gt; type(1/3)
+&quot;number&quot;
+&gt; type(&quot;a&quot;)
+&quot;string&quot;
+</pre>
+</article>
+<article>
+<h3><code>typeof(x)</code></h3>
+<p>name of the type of x</p>
+<pre>&gt; typeof(5)
+&quot;number&quot;
+&gt; typeof(list())
+&quot;list&quot;
+</pre>
+</article>
+<article>
+<h3><code>uname()</code></h3>
+<p>get system info (os-arch)</p>
+<pre>&gt; uname()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>undefine(name)</code></h3>
+<p>delete a variable; in rcalc undefine is a command, so use del</p>
+<pre>&gt; x = 5
+&gt; undefine(&quot;x&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>ungetc(fd)</code></h3>
+<p>push last-read byte back</p>
+<pre>&gt; f = fopen(&quot;notes.txt&quot;, &quot;w&quot;); fputs(f, &quot;abc&quot;); fclose(f)
+&gt; f = fopen(&quot;notes.txt&quot;, &quot;r&quot;)
+&gt; c = fgetc(f); ungetc(f, c); fgetc(f)
+&quot;a&quot;
+&gt; fclose(f)
+</pre>
+</article>
+<article>
+<h3><code>union(set1,set2)</code></h3>
+<p>set union</p>
+<pre>&gt; union(list(1, 2), list(2, 3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>unique(list)</code></h3>
+<p>remove duplicates from list</p>
+<pre>&gt; unique(list(1, 2, 1, 3, 2))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+</pre>
+</article>
+<article>
+<h3><code>username()</code></h3>
+<p>get current username</p>
+<pre>&gt; username()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>usertime()</code></h3>
+<p>CPU time used by this program itself, in seconds</p>
+<pre>&gt; usertime()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>variance(list)</code></h3>
+<p>mean of the squared distances from the mean</p>
+<pre>&gt; variance(list(1, 2, 3, 4))
+1.25
+</pre>
+</article>
+<article>
+<h3><code>vars()</code></h3>
+<p>list all global variables</p>
+<pre>&gt; x = 5
+&gt; vars()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>vercos(x [,eps])</code></h3>
+<p>vercosine: alias for vercosin</p>
+<pre>&gt; vercos(1)
+1.5403023058681397174
+</pre>
+</article>
+<article>
+<h3><code>vercosin(x)</code></h3>
+<p>vercosine: 1 + cos(x)</p>
+<pre>&gt; vercosin(1)
+1.5403023058681397174
+</pre>
+</article>
+<article>
+<h3><code>vers(x)</code></h3>
+<p>versed sine: alias for versin</p>
+<pre>&gt; vers(1)
+0.4596976941318602826
+</pre>
+</article>
+<article>
+<h3><code>versin(x [,eps])</code></h3>
+<p>versine: 1 - cos(x)</p>
+<pre>&gt; versin(1)
+0.4596976941318602826
+</pre>
+</article>
+<article>
+<h3><code>version()</code></h3>
+<p>get version string</p>
+<pre>&gt; version()
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>warn(msg)</code></h3>
+<p>issue a warning (not counted as error)</p>
+<pre>&gt; warn(&quot;low on memory&quot;)
+(varies)
+</pre>
+</article>
+<article>
+<h3><code>xor(x,...)</code></h3>
+<p>bitwise XOR</p>
+<pre>&gt; xor(12, 10)
+6
+</pre>
+</article>
+<article>
+<h3><code>y0(x)</code></h3>
+<p>Bessel function Y0 (second kind)</p>
+<pre>&gt; y0(1)
+0.08825696421567695798
+</pre>
+</article>
+<article>
+<h3><code>y1(x)</code></h3>
+<p>Bessel function Y1 (second kind)</p>
+<pre>&gt; y1(1)
+-0.78121282130028871655
+</pre>
+</article>
+<article>
+<h3><code>zeta(s)</code></h3>
+<p>Riemann zeta function</p>
+<pre>&gt; zeta(2)
+1.64493406684822643647
+</pre>
+</article>
+<article>
+<h3><code>zip(list1,list2)</code></h3>
+<p>combine two lists into pairs</p>
+<pre>&gt; zip(list(1, 2), list(&quot;a&quot;, &quot;b&quot;))
+
+list (2 elements, 2 nonzero):
+	[[0]] = list (2 elements, 2 nonzero)
+	[[1]] = list (2 elements, 2 nonzero)
+
+</pre>
+</article>
+</section>
+<section id="environment">
+<h2>Environment</h2>
+<pre>  CALCRC              startup files, separated by colons, read unless -q is given
+  CALCPATH            directories that read searches, separated by colons
+  HOME                for ~ in file names
+
+The option -e ignores CALCRC and CALCPATH. getenv and putenv read and set
+variables from calc's language.</pre>
+</section>
+<section id="authors">
+<h2>Authors</h2>
+<pre>calc was first written by David I. Bell. Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work. Others are named in calc's own
+help credit. calc is under LGPL-2.1: https://github.com/lcn2/calc
+
+This port is separate Rust code under the MIT License, except for the parts
+taken from calc in src/calc/, which are under calc's LGPL 2.1.</pre>
+</section>
+<p class="soft">toRustCalcMCP 0.9.0. <a href="https://github.com/carlomagnoglobal/toRustCalcMCP">https://github.com/carlomagnoglobal/toRustCalcMCP</a></p>
+</main>
+</div>
+<script>
+// Show only the entries and sections that hold the word.
+const find = document.getElementById('find');
+find.addEventListener('input', () => {
+  const word = find.value.trim().toLowerCase();
+  const has = (node) => node.textContent.toLowerCase().includes(word);
+  let count = 0;
+  for (const section of document.querySelectorAll('main section')) {
+    const parts = [...section.querySelectorAll('article')];
+    for (const part of parts) part.hidden = !has(part);
+    const left = parts.length ? parts.filter((part) => !part.hidden).length : Number(has(section));
+    section.hidden = left === 0;
+    count += left;
+  }
+  document.getElementById('found').textContent = word ? `${count} found` : '';
+});
+</script>
+</body>
+</html>

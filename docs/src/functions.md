@@ -38,7 +38,7 @@ See the help topics for detailed information:
 
 For the complete generated list of all 487 catalog entries (name, signature,
 description), grouped by category, see the
-**[Full Builtin Reference](../mcp_functions/README.md)**.
+**[Every Function, with Examples](../functions/README.md)**.
 
 You can also search interactively:
 

@@ -65,11 +65,15 @@ cargo build --release
 A modern browser-based REPL with:
 - Interactive expression evaluation
 - Command history (↑/↓ arrow keys)
-- Syntax-highlighted output
 - Full calc functionality (about 500 builtin names)
 - Responsive design for mobile/desktop
 
 Try it: open http://localhost:8888 and enter `2^256` or `sin(pi()/6)`.
+
+The page has light and dark colours (or those of the system), can use the full
+width of the screen, and is in English, French, Spanish, Portuguese, Italian,
+German and Hebrew. Help and error texts are in English. It completes names as you
+type and lists every function with its help.
 
 ## MCP usage
 
@@ -154,7 +158,16 @@ and `s[i]` reads or writes one octet.
   script reading it or in the current directory (`.cal` is added if missing). This
   works over MCP too, which can already run `system()`.
 - `help NAME` shows calc's own help on 390 topics; `rhelp` shows this port's
-  own, in short: `rhelp`, `rhelp usage`, `rhelp sin`, or `rhelp prime` to find functions.
+  own, with examples: `rhelp`, `rhelp usage`, `rhelp sin`, or `rhelp prime` to find functions.
+  Both work in `rcalc`, the MCP server and `rcalc-web`.
+- Every [function](docs/functions/README.md) and [command](docs/commands/README.md) has
+  a page with examples.
+- The manuals of `rcalc`, `rcalc-web` and `toRustCalcMCP` come in three forms:
+  - in a browser: `/manual/` of `rcalc-web`, or open `docs/man/rcalc.html`;
+  - Markdown: [rcalc](docs/man/rcalc.md), [rcalc-web](docs/man/rcalc-web.md),
+    [toRustCalcMCP](docs/man/toRustCalcMCP.md);
+  - `man rcalc`, once installed:
+    `install -Dm644 -t ~/.local/share/man/man1 docs/man/*.1`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
 - **About 500 builtin names**: calc's 350 and the port's own.
