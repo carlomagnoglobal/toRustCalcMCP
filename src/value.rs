@@ -29,6 +29,8 @@ pub enum Value {
     Pointer(Box<crate::place::Place>),
     /// A state of calc's `rand()`.
     Rand(Box<crate::rand::Generator>),
+    /// A state of the port's own generator, as `srandom` returns it.
+    Random(u64),
 }
 
 /// The digest of everything fed into a HASH state so far.
@@ -39,10 +41,43 @@ pub fn sha1_digest(state: &sha1::Sha1) -> BigInt {
 }
 
 /// One index of an association element: calc allows any number of them.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub enum Atom {
     Num(Num),
     Str(String),
+    /// Any other value, told apart by how it is made up.
+    Other(String, Box<Value>),
+}
+
+impl Atom {
+    /// What indices are told apart and ordered by.
+    fn key(&self) -> (u8, Option<&Num>, &str) {
+        match self {
+            Atom::Num(n) => (0, Some(n), ""),
+            Atom::Str(s) => (1, None, s),
+            Atom::Other(text, _) => (2, None, text),
+        }
+    }
+}
+
+impl PartialEq for Atom {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Atom {}
+
+impl PartialOrd for Atom {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Atom {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
 }
 
 impl Atom {
@@ -50,7 +85,7 @@ impl Atom {
         match value {
             Value::Number(n) => Ok(Atom::Num(n.clone())),
             Value::Str(s) => Ok(Atom::Str(s.clone())),
-            _ => Err("an index must be a number or a string".to_string()),
+            _ => Ok(Atom::Other(format!("{value:?}"), Box::new(value.clone()))),
         }
     }
 
@@ -58,6 +93,7 @@ impl Atom {
         match self {
             Atom::Num(n) => Value::Number(n.clone()),
             Atom::Str(s) => Value::Str(s.clone()),
+            Atom::Other(_, value) => (**value).clone(),
         }
     }
 
@@ -87,6 +123,7 @@ impl PartialEq for Value {
             (Value::Sha1(a), Value::Sha1(b)) => sha1_digest(a) == sha1_digest(b),
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Hash(a), Value::Hash(b)) => a == b,
+            (Value::Random(a), Value::Random(b)) => a == b,
             (Value::Settings(a), Value::Settings(b)) => a == b,
             (Value::Block(a), Value::Block(b)) => a == b,
             (Value::Pointer(a), Value::Pointer(b)) => a == b,
@@ -140,10 +177,11 @@ impl Value {
                     real_str
                 } else if r.is_zero() {
                     format!("{}i", imag_clean)
-                } else if i.numer().is_positive() {
-                    format!("{}+{}i", real_str, imag_clean)
                 } else {
-                    format!("{}-{}i", real_str, imag_clean.trim_start_matches('-'))
+                    let sign = if i.numer().is_positive() { "+" } else { "-" };
+                    let space = if cfg.complex_space { " " } else { "" };
+                    let part = imag_clean.trim_start_matches('-');
+                    format!("{real_str}{space}{sign}{space}{part}i")
                 }
             }
             // As in calc, writing stops at a NUL.
@@ -161,6 +199,7 @@ impl Value {
             Value::Block(b) => b.show(),
             Value::Pointer(_) => "ptr".to_string(),
             Value::Rand(_) => "RAND state".to_string(),
+            Value::Random(_) => "RANDOM state".to_string(),
         }
     }
 }

@@ -185,8 +185,11 @@ pub fn sqrt(x: &Num, epsilon: &Num) -> Result<Num, String> {
         _ => x.clone() / Num::from_integer(bi(2)),
     };
     let two = Num::from_integer(bi(2));
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
     for _ in 0..200 {
+        // Each step would otherwise double the digits of the fraction.
         let next = (&g + x / &g) / &two;
+        let next = round_to_epsilon(&next, &work);
         let diff = (&next * &next - x).abs();
         g = next;
         if &diff < epsilon {
@@ -384,14 +387,15 @@ fn ln_series(y: &Num, epsilon: &Num) -> Num {
     let two = Num::from_integer(bi(2));
     let num = y - &one;
     let denom = y + &one;
-    let z = &num / &denom;
-    let z_sq = &z * &z;
+    // Rounded as it goes, or the digits of the powers grow without end.
+    let z = round_to_epsilon(&(&num / &denom), epsilon);
+    let z_sq = round_to_epsilon(&(&z * &z), epsilon);
 
     let mut result = z.clone();
     let mut z_pow = z.clone();
     for n in 1..2000 {
-        z_pow = &z_pow * &z_sq;
-        let term = &z_pow / Num::from_integer(bi(2 * n as i64 + 1));
+        z_pow = round_to_epsilon(&(&z_pow * &z_sq), epsilon);
+        let term = round_to_epsilon(&(&z_pow / Num::from_integer(bi(2 * n as i64 + 1))), epsilon);
         result += &term;
         if &term.abs() < epsilon {
             break;
@@ -442,8 +446,11 @@ pub fn ln(x: &Num, epsilon: &Num) -> Result<Num, String> {
         k -= 1;
     }
 
-    let ln_y = ln_series(&y, epsilon);
-    let result = &ln_y + Num::from_integer(bi(k)) * ln2(epsilon);
+    // Work finer than asked, the more so the larger `k` multiplies ln(2).
+    let guard = 10 + k.unsigned_abs().to_string().len() as u32;
+    let work = epsilon / Num::from_integer(BigInt::from(10).pow(guard));
+    let ln_y = ln_series(&round_to_epsilon(&y, &work), &work);
+    let result = &ln_y + Num::from_integer(bi(k)) * ln2(&work);
 
     Ok(round_to_epsilon(&result, epsilon))
 }
@@ -453,8 +460,9 @@ pub fn logn(x: &Num, n: &Num, epsilon: &Num) -> Result<Num, String> {
     if n <= &Num::zero() || n == &Num::one() {
         return Err("logn: base must be positive and not 1".to_string());
     }
-    let ln_x = ln(x, epsilon)?;
-    let ln_n = ln(n, epsilon)?;
+    let fine = epsilon / Num::from_integer(BigInt::from(10).pow(10));
+    let ln_x = ln(x, &fine)?;
+    let ln_n = ln(n, &fine)?;
     Ok(round_to_epsilon(&(&ln_x / &ln_n), epsilon))
 }
 
@@ -575,17 +583,20 @@ pub fn ilogn(x: &Num, n: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Sine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: sin(x) = sum((-1)^n * x^(2n+1) / (2n+1)!) for n=0..∞
 pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let y = reduce_angle(x, epsilon);
+    // Round as the series goes, or the fractions grow without end.
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
+    let y = round_to_epsilon(&reduce_angle(x, epsilon), &work);
 
     // Taylor series: sin(y) = sum((-1)^n * y^(2n+1) / (2n+1)!)
     let mut result = y.clone();
     let mut term = y.clone();
-    let y_sq = &y * &y;
+    let y_sq = round_to_epsilon(&(&y * &y), &work);
     let neg_y_sq = -&y_sq;
 
     for n in 1..500 {
-        term = &term * &neg_y_sq
+        let next = &term * &neg_y_sq
             / (Num::from_integer(bi(2 * n as i64)) * Num::from_integer(bi(2 * n as i64 + 1)));
+        term = round_to_epsilon(&next, &work);
         result += &term;
         if &term.abs() < epsilon {
             break;
@@ -598,17 +609,20 @@ pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Cosine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: cos(x) = sum((-1)^n * x^(2n) / (2n)!) for n=0..∞
 pub fn cos(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let y = reduce_angle(x, epsilon);
+    // Round as the series goes, or the fractions grow without end.
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
+    let y = round_to_epsilon(&reduce_angle(x, epsilon), &work);
 
     // Taylor series: cos(y) = sum((-1)^n * y^(2n) / (2n)!)
     let mut result = Num::one();
     let mut term = Num::one();
-    let y_sq = &y * &y;
+    let y_sq = round_to_epsilon(&(&y * &y), &work);
     let neg_y_sq = -&y_sq;
 
     for n in 1..500 {
-        term = &term * &neg_y_sq
+        let next = &term * &neg_y_sq
             / (Num::from_integer(bi(2 * n as i64 - 1)) * Num::from_integer(bi(2 * n as i64)));
+        term = round_to_epsilon(&next, &work);
         result += &term;
         if &term.abs() < epsilon {
             break;
@@ -1269,60 +1283,88 @@ pub fn prevprime(n: i64) -> Result<BigInt, String> {
     Err("prevprime: no prime found".to_string())
 }
 
-/// nextcand(n, count, skip, residue, modulus): smallest q > n that is a probable
-/// prime (`count` rounds of the probabilistic test) and, when `modulus` > 0, also
-/// satisfies q ≡ residue (mod modulus). Mirrors calc's `nextcand` signature. Our
-/// probabilistic test is deterministic (`is_prime_check`), so `count`/`skip` are
-/// accepted for compatibility; `count` must be >= 1.
 pub fn nextcand(
-    n: i64,
+    n: &BigInt,
     count: i64,
-    skip: i64,
-    residue: i64,
-    modulus: i64,
+    skip: &BigInt,
+    residue: &BigInt,
+    modulus: &BigInt,
 ) -> Result<BigInt, String> {
-    if count < 1 {
-        return Err("nextcand: count must be at least 1".to_string());
-    }
-    let _ = skip; // accepted for calc-signature compatibility
-    let mut candidate = n + 1;
-    loop {
-        if candidate > 1_000_000_000_000 {
-            return Err("nextcand: search limit exceeded".to_string());
-        }
-        let residue_ok =
-            modulus <= 0 || candidate.rem_euclid(modulus) == residue.rem_euclid(modulus);
-        if candidate >= 2 && residue_ok && is_prime_check(candidate as u64) {
-            return Ok(bi(candidate));
-        }
-        candidate += 1;
-    }
+    candidate_from(n, count, skip, residue, modulus, true)
 }
 
-/// prevcand(n, count, skip, residue, modulus): largest q < n that is a probable
-/// prime and, when `modulus` > 0, satisfies q ≡ residue (mod modulus). Companion
-/// to [`nextcand`].
+/// prevcand(n, ...): the largest `i` below `|n|` that `ptest` accepts and that
+/// is `residue` modulo `modulus`, or 0. The companion of [`nextcand`].
 pub fn prevcand(
-    n: i64,
+    n: &BigInt,
     count: i64,
-    skip: i64,
-    residue: i64,
-    modulus: i64,
+    skip: &BigInt,
+    residue: &BigInt,
+    modulus: &BigInt,
 ) -> Result<BigInt, String> {
-    if count < 1 {
-        return Err("prevcand: count must be at least 1".to_string());
-    }
-    let _ = skip; // accepted for calc-signature compatibility
-    let mut candidate = n - 1;
-    while candidate >= 2 {
-        let residue_ok =
-            modulus <= 0 || candidate.rem_euclid(modulus) == residue.rem_euclid(modulus);
-        if residue_ok && is_prime_check(candidate as u64) {
-            return Ok(bi(candidate));
+    candidate_from(n, count, skip, residue, modulus, false)
+}
+
+/// Candidates tried before giving up.
+const CANDIDATE_LIMIT: u32 = 1_000_000;
+
+fn candidate_from(
+    n: &BigInt,
+    count: i64,
+    skip: &BigInt,
+    residue: &BigInt,
+    modulus: &BigInt,
+    upward: bool,
+) -> Result<BigInt, String> {
+    let n = n.abs();
+    let beyond = |i: &BigInt| {
+        if upward {
+            *i > n
+        } else {
+            *i < n && !i.is_negative()
         }
-        candidate -= 1;
+    };
+    let accept = |i: &BigInt| beyond(i) && ptest(i, count, skip);
+    if modulus.is_zero() {
+        let found = accept(residue);
+        return Ok(if found { residue.clone() } else { bi(0) });
     }
-    Err("prevcand: no candidate found".to_string())
+    let modulus = modulus.abs();
+    // Every candidate is a multiple of `g`, so only `g` itself can be prime.
+    let g = gcd_int(residue, &modulus);
+    if g > bi(1) && (count != 0 || has_small_factor(&g)) {
+        let found = (&g - residue).mod_floor(&modulus).is_zero() && accept(&g);
+        return Ok(if found { g } else { bi(0) });
+    }
+    let step = if upward { modulus.clone() } else { -&modulus };
+    let from = if upward { &n + 1 } else { &n - 1 };
+    let offset = BigInt::mod_floor(&(residue - &from), &modulus);
+    let mut i = if upward || offset.is_zero() {
+        &from + offset
+    } else {
+        &from + offset - &modulus
+    };
+    for _ in 0..CANDIDATE_LIMIT {
+        if !upward && i < bi(2) {
+            return Ok(bi(0));
+        }
+        if ptest(&i, count, skip) {
+            return Ok(i);
+        }
+        i += &step;
+    }
+    Err("search limit exceeded".to_string())
+}
+
+fn small_primes() -> impl Iterator<Item = u64> {
+    (2..65536u64).filter(|&p| is_prime_check(p))
+}
+
+/// Whether a prime up to 101 divides `n` and is not `n` itself.
+fn has_small_factor(n: &BigInt) -> bool {
+    small_primes()
+        .take_while(|&p| p <= 101)
+        .any(|p| (n % p).is_zero() && *n != BigInt::from(p))
 }
 
 /// gcdrem(x, y): remove from x every prime factor it shares with y. Repeatedly
@@ -1407,18 +1449,50 @@ pub fn lfactor(n: i64) -> Result<BigInt, String> {
     Ok(factors.last().cloned().unwrap_or_else(|| bi(n)))
 }
 
-/// Probabilistic primality test (Miller-Rabin with k rounds)
-pub fn ptest(n: i64, k: i64) -> Result<Num, String> {
-    if n < 2 {
-        return Ok(Num::zero());
+/// calc's `ptest(n, count, skip)`: false proves `|n|` composite.
+pub fn ptest(n: &BigInt, count: i64, skip: &BigInt) -> bool {
+    let n = n.abs();
+    if n < bi(2) {
+        return false;
     }
-    if k < 1 {
-        return Err("ptest: k must be at least 1".to_string());
+    if n.is_even() {
+        return n == bi(2);
     }
-    // Simple implementation: use trial division for small n, Miller-Rabin for large n
-    // For now, just use our basic primality test
-    let result = if is_prime_check(n as u64) { 1 } else { 0 };
-    Ok(Num::from_integer(bi(result)))
+    if count >= 0 {
+        if let Some(small) = n.to_u32() {
+            return is_prime_check(u64::from(small));
+        }
+        if has_small_factor(&n) {
+            return false;
+        }
+    }
+    let count = count.unsigned_abs().min(1 << 16) as usize;
+    let minus_one: BigInt = &n - 1;
+    let s = minus_one.trailing_zeros().unwrap_or(0);
+    let odd = &minus_one >> s;
+    let passes = |base: BigInt| {
+        let base = base.mod_floor(&n);
+        if base.is_zero() {
+            return true;
+        }
+        let mut x = base.modpow(&odd, &n);
+        if x == bi(1) || x == minus_one {
+            return true;
+        }
+        (1..s).any(|_| {
+            x = &x * &x % &n;
+            x == minus_one
+        })
+    };
+    // A skip of 0 asks for random bases; successive primes serve.
+    if *skip == bi(0) || *skip == bi(1) {
+        small_primes()
+            .take(count)
+            .take_while(|&p| BigInt::from(p) <= n)
+            .all(|p| passes(BigInt::from(p)))
+    } else {
+        (0..count).all(|i| passes(skip + BigInt::from(i)))
+    }
 }
 
 /// Euler numbers: E_n (zigzag or up-down numbers)
@@ -1475,35 +1549,31 @@ pub fn bernoulli(n: i64) -> Result<Num, String> {
 }
 
 /// Jacobi symbol: (a|n)
-pub fn jacobi(a: i64, n: i64) -> Result<Num, String> {
-    if n <= 0 || n % 2 == 0 {
+pub fn jacobi(a: &BigInt, n: &BigInt) -> Result<Num, String> {
+    if !n.is_positive() || n.is_even() {
         return Err("jacobi: n must be a positive odd integer".to_string());
     }
     // Compute Jacobi symbol using quadratic reciprocity
-    let mut a = a % n;
-    let mut n = n;
+    let (mut a, mut n) = (a.mod_floor(n), n.clone());
     let mut result = 1i64;
-
+    let low = |x: &BigInt, m: u32| (x % m).to_u32().unwrap_or(0);
     loop {
-        a %= n;
-        if a == 0 {
-            return Ok(if n == 1 {
+        a = a.mod_floor(&n);
+        if a.is_zero() {
+            return Ok(if n == bi(1) {
                 Num::from_integer(bi(result))
             } else {
                 Num::zero()
             });
         }
-
-        while a % 2 == 0 {
-            a /= 2;
-            if n % 8 == 3 || n % 8 == 5 {
+        while a.is_even() {
+            a >>= 1;
+            if matches!(low(&n, 8), 3 | 5) {
                 result = -result;
             }
         }
-
         std::mem::swap(&mut a, &mut n);
-
-        if a % 4 == 3 && n % 4 == 3 {
+        if low(&a, 4) == 3 && low(&n, 4) == 3 {
             result = -result;
         }
     }

@@ -1,17 +1,15 @@
 # Backlog
 
-Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstream/`.
+Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstream/`.
 
 ## Where things stand
 
-- Upstream: **3,208 of 3,753** pass in release, 543 fail, 2 are skipped.
-- `calc-compat-12` is merged (PR #15): blocks, pointers, more error values and
-  `calc`'s `rand()`. CI passed on the PR, macOS included.
-- `calc-compat-11` is merged (PR #14): association indexing, `mod` over lists,
-  `config()`'s printing items and in-place `copy()`.
-- `calc-compat-10` is merged (PR #13): error values, `static`, `param` and the
-  operators the library files needed. CI on `main` passed for it, macOS
-  included.
+- Upstream: **3,582 of 3,753** pass in release, 169 fail, 2 are skipped. Three of the
+  passes (5350, 5366, 5367) match one random bit of `calc`'s by chance and are
+  kept out of the baseline.
+- Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
+- GitHub workflows CI and Release are disabled until January 2027, so PRs #19 to
+  #21 and this branch have not been built on macOS.
 - All 61 library files in `tests/upstream/lib` load.
 - Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
 
@@ -21,57 +19,51 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
    `cargo test --release --test upstream_regress` writes
    `target/upstream_failures.tsv`.
 2. `calc -p` is installed and is the reference for expected values.
-3. Debug runs on a busy machine can time out on cases near `regress.cal` 3000
-   (run at `epsilon(1e-100)`); regenerate the baseline on an idle one.
+3. Debug runs on a busy machine can time out; regenerate the baseline on an
+   idle one.
 
-## Next, in order
+## What still fails
 
-All failures, sorted on 2026-12-24. Causes marked * were confirmed by
-running them; the rest are read off the error messages and test source.
+**Gaps in the port: 12**
 
-**Gaps in the port: 223**
-
-| Cases | Cause | Where |
-|------:|-------|-------|
-| 32 | `(++a)++`, `(a = ..)--` and the cases that follow from them | `test_newop` |
-| 24 | `ptest` with 1 or 3 arguments, and `ptest nextcand prevcand pix isprime` on large numbers | `test_prime`, `test_bignums` |
-| 20* | `aversin avercos aexcsc ..` of complex or out-of-domain values; last digits of `crd`, `log` | precision loops |
-| 15 | pointers to numbers and strings (`&*a`), a few pointer one-offs | `test_ptr` |
-| 13* | `exp`/`ln` at `epsilon(1e-100)`: timeouts and wrong last digits | precision loops |
-| 13 | `c ? a : b = x`, `a \|\| b = x`, object initialisers | `test_commaeq` |
-| 11 | `sha1` and `hash` of non-strings (see below) | `test_sha1` |
-| 9 | `fscanf` formats `%r %[..] %* %n %3c` | `test_fileops` |
-| 6* | `param(n)` as something to assign to | `g_param`, `h_param` |
-| 6 | matrix initialisers into objects and locals | `test_objmat` |
-| 1 | `. .one`, a member of `.` | savedot tests |
-| 73 | smaller sections, mostly not examined: globals in functions 9, `search` on files 6, powers of `1/0` and complex timeouts 6, error values 6, config 5, others under 5 | |
+| Cases | Cause |
+|------:|-------|
+| 11 | addresses of numbers and strings (`&*a`), which depend on how `calc` shares and frees values |
+| 1 | 8703 runs `set8700.line`, which needs `protect()`, and `7 # 9` with spaces (the port reads `# ` as a comment) |
 
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.
 
-**Not gaps in the port: 320**
+**Not closable as things are: 157**
 
 | Cases | Why |
 |------:|-----|
-| 181 | need `random()` or RAND's digits |
-| 101 | the upstream runner: values assigned at the top level of an earlier section are missing (mostly `mat_*`, 36), and evaluating a case changes `.` (7) |
-| 22 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either; the four `aco`/`aha` versines that follow `calc help` |
-| 16 | builtins left out on purpose (`memsize name calclevel inputlevel calcpath`) and two skipped `system` cases |
-
-The runner is worth fixing first if the count matters: it needs to keep the
-top-level statements of a file, not just its declarations.
+| 141 | need the exact numbers of `random()`, or RAND's digits |
+| 9 | `sha1` of non-strings |
+| 5 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either |
+| 1 | `cos(6, 1e-10)`, whose expected last digit is `calc`'s own rounding error |
+| 1 | the text of `calc`'s error messages, which is in its LGPL source |
 
 ## Needs your decision
 
+- **The four versines** now give `calc`'s values, which for much of the range do
+  not invert their functions (`calc help` says they do). Reverting the commit
+  "Give calc's values for acovercos, .." restores true inverses and fails 11
+  cases.
+- **`E_INVALID_ADDR_OP`:** the tests reject all arithmetic on value addresses,
+  which `calc` 2.15.1.0 and upstream's `sumtimes.cal` both use. The port keeps
+  allowing it.
 - **`rand()` with `calc`'s default table:** works from the user's own copy of
   RAND's digits file (`RCALC_RAND_DIGITS`), untried against the real file.
   Check `srand(0); rand() == 0x1fe5b46fba7e069d`, then the seeded cases
   (`regress.cal` 1521 on); the two seed constants are picked from the file by
   the rules in `help rand`.
-- **`random()` like `calc`:** its default modulus is only in `calc`'s LGPL source,
+- **`random()` like `calc`:** `rand` and `random` take `calc`'s ranges, but from
+  the port's own generator. `calc`'s default modulus is only in `calc`'s LGPL source,
   so it cannot be reproduced under the port's MIT license.
-- **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
-  which is not documented. Only strings are hashed.
+- **`sha1` of numbers:** depends on `calc`'s internal encoding, which is not
+  documented, and searches against `calc`'s output did not find it. Only strings
+  are hashed; a made-up encoding would pass 7205 and 7206 with wrong digests.
 
 ## Behaviour changes since `v0.8.0`
 
@@ -87,11 +79,36 @@ top-level statements of a file, not just its declarations.
   and it takes a rounding mode.
 - `getenv` of an unset variable and `sleep` return null; `putenv` returns 0.
 - An octet of a block is passed to a function by reference.
+- `memsize name calclevel inputlevel calcpath saveval` are new; `free(a, b)`
+  clears variables; `files(n)` gives the file, not its name.
+- `strprintf("%r", ..)` of a complex number gives both parts as fractions.
+- Any value can index an association.
+- Complex results of the inverse sines, cosines and their relatives (with
+  `asinh`, `acosh`) are rounded step by step at `eps`, as `calc`. They can be off
+  by more than `eps` where before they were accurate.
+- `hash()` gives `calc`'s values for strings, numbers, null and lists (of a list,
+  only the last and first elements count, as in `calc`); other types do not match.
+- `acovercos`, `ahavercos`, `ahacoversin` and `ahacovercos` give `calc`'s values
+  and no longer always invert their functions.
+- `strcpy` and `strncpy` keep the first string's size and change it, as `calc`;
+  strings echo up to their first NUL.
+- `rand` and `random` take a range; `seed()` and negative `randombit` work as in
+  `calc`; `srandom` gets, sets and returns the generator state (it was an alias
+  of `seed`).
 - `d2dm`, `d2dms`, `g2gm`, `g2gms`, `h2hm` and `h2hms` store into variables
   when given them; `d2r`, `r2d`, `g2r` and `r2g` multiply by pi exactly.
 - `config()` knows `calc`'s other items; `mod`, `quo`, `quomod`, `round`,
   `appr` and `cfsim` change how those round.
 - Printing rounds exact halves to even.
+- `rm` returns null and takes `-f` and several names; `freopen` and `fprintf`
+  return null.
+- `sqrt` rounds as `calc` does and takes `eps` and a rounding mode.
+- Comparing complex numbers gives 0 or 1 instead of failing.
+- `x op= y` evaluates `y` first.
+- A `static` outside functions is bound when the code is read, as in `calc`.
+- Loops print nothing; `fscanf` with variables stores into them.
+- What `1/0` gives counts as infinite: a number over it is 0.
+- `ssq` sums matrix squares; `{..}` fills a variable element by element.
 
 For the release notes:
 
@@ -141,8 +158,7 @@ For the release notes:
 - `fopen` returns a file value shown as `file(3)`, no longer the number `3`.
 - `euler` and `sizeof` return different (now `calc`-matching) values.
 - 0.9.0: functions accept a trailing `eps`; `.` is the last result.
-- `acovercos`, `ahacoversin`, `ahavercos` and `ahacovercos` follow `calc help`,
-  but `calc` itself returns different values.
+- All the inverse versines take complex and out-of-range arguments.
 - 0.8.0: `+=` and friends group to the left, `--(expr)` is a
   decrement, and `cfsim`'s second argument is a rounding mode, and `fprintf`
   formats its second argument.

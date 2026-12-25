@@ -142,7 +142,7 @@ and `s[i]` reads or writes one octet.
   works over MCP too, which can already run `system()`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
-- **483 builtin names** (full parity with calc's 350, minus 15 documented interpreter internals, plus extensions) — see implementation status below.
+- **More than 480 builtin names** (calc's 350, minus 7 documented interpreter internals, plus extensions) — see implementation status below.
 
 ## Precision model
 
@@ -156,20 +156,15 @@ inexact (rounded/non-terminating) rendering, as in calc.
 ## Implementation Status — full upstream parity ✅
 
 calc upstream (`lcn2/calc` func.c) defines 350 builtins. This port registers
-**483 builtin names** covering **335 of the 350** upstream builtins (the other
-148 that were long missing were added in the upstream-parity batches below),
-plus dozens of extensions and aliases beyond upstream (statistics, hashing,
+343 of them, plus extensions and aliases beyond upstream (statistics, hashing,
 bit tricks, system info, and more).
 
-### Intentionally not implemented (15 interpreter internals)
+### Intentionally not implemented (7 interpreter internals)
 
-These upstream names are artifacts of calc's C interpreter and have no
-meaningful mapping to this port's architecture; they remain unimplemented
-rather than shipping fake stubs:
+These upstream names are artifacts of calc's C interpreter and are not
+implemented, rather than shipping fake stubs:
 
-`access`, `calc_tty`, `calclevel`, `calcpath`, `custom`, `dp`, `estr`,
-`inputlevel`, `memsize`, `name`, `prompt`, `protect`, `saveval`,
-`stoponerror`
+`access`, `calc_tty`, `custom`, `estr`, `prompt`, `protect`, `stoponerror`
 
 ### calc's random generator
 
@@ -223,7 +218,7 @@ Without either, `rand()` is the port's own 32-bit generator.
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,208
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,582
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

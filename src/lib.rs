@@ -1,3 +1,7 @@
+// An association's index may hold any value. It is ordered by text taken when
+// it is made, so later changes through a shared block cannot disturb the map.
+#![allow(clippy::mutable_key_type)]
+
 pub const RCALC_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod block;
@@ -16,6 +20,7 @@ pub mod octets;
 pub mod parser;
 pub mod place;
 pub mod rand;
+pub mod scan;
 pub mod value;
 
 /// Run `f` on a thread whose stack is large enough for the evaluator's deepest

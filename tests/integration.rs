@@ -1097,9 +1097,9 @@ fn test_srand() {
 #[test]
 fn test_srandom() {
     let mut it = Interp::new();
-    // srandom is an alias for seed
-    let result = it.eval_render("srandom(999)").unwrap();
-    assert_eq!(result, "999");
+    // As in calc, the state before is returned, and it can be restored.
+    let result = it.eval_render("s = srandom(); x = srandom(999); x = srandom(s); srandom() == s");
+    assert_eq!(result.unwrap(), "1");
 }
 
 #[test]
@@ -2238,8 +2238,11 @@ fn test_fprintf_output() {
     let result = it
         .eval_render("fprintf(3, \"%s %s\", \"hello\", \"world\")")
         .unwrap();
-    // Should return number of bytes written (11 for "hello world")
-    assert!(result.trim().parse::<i64>().unwrap_or(0) > 0);
+    // As in calc, nothing comes back.
+    assert_eq!(result, "");
+    it.eval_render("fclose(3)").unwrap();
+    let written = std::fs::read_to_string("/tmp/test_fprintf.txt").unwrap();
+    assert_eq!(written, "hello world");
 }
 
 #[test]
@@ -3479,13 +3482,16 @@ fn test_strcat_strcmp() {
 #[test]
 fn test_strcpy_strncpy() {
     let mut it = Interp::new();
+    // As in calc, the first string keeps its size and is changed.
     assert_eq!(
-        it.eval_render("strcpy(\"x\", \"hello\")").unwrap(),
-        "\"hello\""
+        it.eval_render("x = \"abcdef\"; y = strcpy(x, \"xyz\"); size(x); x")
+            .unwrap(),
+        "6\n\"xyz\""
     );
+    assert_eq!(it.eval_render("strcpy(\"x\", \"hello\")").unwrap(), "\"h\"");
     assert_eq!(
         it.eval_render("strncpy(\"x\", \"hello\", 3)").unwrap(),
-        "\"hel\""
+        "\"h\""
     );
 }
 
@@ -3556,22 +3562,28 @@ fn test_inverse_versine_roundtrips() {
     assert_near(&it.eval_render("aversin(versin(0.5))").unwrap(), 0.5);
     assert_near(&it.eval_render("avercos(vercos(0.5))").unwrap(), 0.5);
     assert_near(&it.eval_render("acoversin(coversin(0.5))").unwrap(), 0.5);
-    assert_near(&it.eval_render("acovercos(covercos(0.5))").unwrap(), 0.5);
 }
 
 #[test]
 fn test_inverse_haversine_roundtrips() {
     let mut it = Interp::new();
     assert_near(&it.eval_render("ahaversin(haversin(0.5))").unwrap(), 0.5);
-    assert_near(&it.eval_render("ahavercos(havercos(0.5))").unwrap(), 0.5);
-    assert_near(
-        &it.eval_render("ahacoversin(hacoversin(0.5))").unwrap(),
-        0.5,
-    );
-    assert_near(
-        &it.eval_render("ahacovercos(hacovercos(0.5))").unwrap(),
-        0.5,
-    );
+}
+
+/// `calc`'s other four do not invert their functions, and the port gives the
+/// same values: pi/6, pi/6, pi/2 and pi/3.
+#[test]
+fn test_inverse_versines_as_calc() {
+    let mut it = Interp::new();
+    let pi = std::f64::consts::PI;
+    for (call, value) in [
+        ("acovercos(0.5)", pi / 6.0),
+        ("ahacoversin(0.5)", pi / 6.0),
+        ("ahavercos(0.5)", pi / 2.0),
+        ("ahacovercos(0.5)", pi / 3.0),
+    ] {
+        assert_near(&it.eval_render(call).unwrap(), value);
+    }
 }
 
 #[test]
@@ -3780,7 +3792,8 @@ fn test_files_and_freopen() {
     let mut it = Interp::new();
     it.eval_render(&format!("fd = fopen(\"{}\", \"r\")", p1.to_str().unwrap()))
         .unwrap();
-    let name = it.eval_render("files(fd)").unwrap();
+    // As in calc, `files` gives the file itself.
+    let name = it.eval_render("name(files(fd))").unwrap();
     assert!(name.contains("torustcalc_b7_f1.txt"));
     it.eval_render(&format!("freopen(fd, \"r\", \"{}\")", p2.to_str().unwrap()))
         .unwrap();
@@ -4871,4 +4884,258 @@ fn test_cli_file_needs_no_semicolons() {
     let src = std::fs::read_to_string(&path).unwrap();
     assert_eq!(it.eval_render(&src).unwrap(), "6\n7");
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn test_calc_details_found_by_the_upstream_suite() {
+    // Expected values are calc's.
+    assert_eq!(render("abs(3+4i); 1i < 2; 1+1i < 2+1i"), "5\n0\n1");
+    assert_eq!(render("static x = 5; global x; x == 0"), "1");
+    assert_eq!(render("static mat a[2] = {1,2}; global a; a == 0"), "1");
+    assert_eq!(
+        render("define f(n) = n+1; define g() { local f; f = f(1); return f; } g()"),
+        "2"
+    );
+    assert_eq!(
+        render("a = config(\"all\", \"oldstd\"); config(\"outround\"); a = config(\"all\", \"newstd\"); config(\"outround\")"),
+        "2\n24"
+    );
+    assert!(Interp::new()
+        .eval_str("rm(\"-f\", \"/no/such/file\")")
+        .is_ok());
+    assert!(Interp::new().eval_str("abs(2+3i, 0)").is_err());
+}
+
+#[test]
+fn test_repeated_steps_and_compound_order() {
+    // Expected values are calc's.
+    assert_eq!(render("a = 1; v = ++++a++++; v; a"), "3\n5");
+    assert_eq!(render("a = 3; v = a----; v; a"), "3\n1");
+    assert_eq!(render("a = 5; x = (++a)++; x; a"), "6\n7");
+    assert_eq!(render("a = 33; b = 3; a /= (--a / ++b); a"), "4");
+}
+
+#[test]
+fn test_prime_functions_of_any_size() {
+    assert_eq!(
+        render("ptest(2^100+277); nextcand(2^100) - 2^100; 2^100 - prevcand(2^100)"),
+        "1\n277\n15"
+    );
+    assert_eq!(render("nextcand(2^50,4,5,1,4) - 2^50"), "145");
+    assert_eq!(
+        render("prevcand(2^50,4,5,2,4); pix(2^32-1)"),
+        "2\n203280221"
+    );
+    assert_eq!(
+        render("ptest(1,-1); ptest(-7); prevcand(100,1,1,3,0)"),
+        "0\n1\n3"
+    );
+}
+
+#[test]
+fn test_sqrt_choice_assignment_and_object_printf() {
+    assert_eq!(render("sqrt(4); sqrt(-4); sqrt(2, 1e-5)"), "2\n2i\n1.41421");
+    assert_eq!(render("a = 1; b = 2; (0 ? a : b) = 7; a; b"), "1\n7");
+    assert_eq!(
+        render("obj pt {x, y}; obj pt p = {1, 2}; printf(\"%d\\n\", p)"),
+        "obj pt {1, 2}"
+    );
+}
+
+#[test]
+fn test_param_statics_goto_and_error_names() {
+    assert_eq!(
+        render("define f() = (param(2) = param(1)); u = 5; v = 1; f(u, `v); v"),
+        "5\n5"
+    );
+    assert_eq!(
+        render("static q = 1; define f() = q; q = 5; global q; f(); q"),
+        "5\n0"
+    );
+    assert_eq!(
+        render("define g(x) {if (x < 0) goto done; ++x; done: return x;} g(1); g(-1)"),
+        "2\n-1"
+    );
+    assert_eq!(
+        render("errsym(\"E__BASE\"); errsym(\"E__USERMAX\"); errmax(7); errmax()"),
+        "10000\n32767\n0\n7"
+    );
+    assert_eq!(
+        render("global obj pt2 {x} P Q = {1}, R; P.x; Q.x; R.x"),
+        "1\n1\n0"
+    );
+}
+
+#[test]
+fn test_prefix_steps_after_headers_and_quiet_loops() {
+    assert_eq!(
+        render("mat v[2]; for (i = 0; i < 2; i++) ++v[[i]]; j = 0; while (j < 3) ++j; v[0]; j"),
+        "1\n3"
+    );
+    assert_eq!(render("j = 0\nwhile (j < 3) j++\nj"), "3");
+}
+
+#[test]
+fn test_initialisers_fill_in_order_and_matrix_squares() {
+    assert_eq!(
+        render("mat A[3] = {1,2,3}; A = {A[0], A[2], A[1]}; A[1]; A[2]"),
+        "3\n3"
+    );
+    assert_eq!(
+        render("mat M[2,2] = {1,2,3,4}; S = ssq(M, M); S[0,0]; S[1,1]"),
+        "14\n44"
+    );
+    assert_eq!(
+        render("config(\"complex_space\", 1); 1+2i; -3-4i"),
+        "0\n1 + 2i\n-3 - 4i"
+    );
+}
+
+#[test]
+fn test_logarithm_digits_and_reciprocals_of_division_by_zero() {
+    assert_eq!(render("ln(exp(6)); ln(exp(5)^16); log(1e66)"), "6\n80\n66");
+    assert_eq!(
+        render("e = 1/0\nx = 1/e; y = inverse(e); z = e^-3\nx; y; z"),
+        "0\n0\n0"
+    );
+}
+
+#[test]
+fn test_fscanf_into_variables() {
+    let path = std::env::temp_dir().join("rcalc_test_fscanf");
+    let code = format!(
+        "f = fopen(\"{}\", \"w+\"); fputs(f, \"ab|12.5 7/3\"); rewind(f);\n\
+         n = fscanf(f, \"%[^|]%*c%f and\", a, b); n; a; b\n\
+         rewind(f); fscanf(f, \"%3c%n %*s %r\", c, m, d); c; m; d",
+        path.display()
+    );
+    let out = render(&code);
+    std::fs::remove_file(&path).ok();
+    assert_eq!(
+        out,
+        "2\n\"ab\"\n12.5\n3\n\"ab|\"\n3\n~2.33333333333333333333"
+    );
+}
+
+#[test]
+fn test_address_of_referred_argument_and_braces_through_a_value() {
+    assert_eq!(
+        render("define g(a) = &a; mat A[3] = {1,2,3}; p = &A[1]; g(`A[0]) == &A[0]; g(`*p) == p"),
+        "1\n1"
+    );
+    assert_eq!(
+        render("mat M[2] = {1,2}; B = *M = {7,8}; M[0]; B[0]; isconfig(config(\"all\"))"),
+        "1\n7\n1"
+    );
+}
+
+#[test]
+fn test_large_integer_power_of_a_complex_number() {
+    assert_eq!(render("x = (1+1i)^(2^20); x == 2^(2^19)"), "1");
+}
+
+#[test]
+fn test_seed_takes_any_integer() {
+    assert_eq!(render("x = srand(2^95 - 19); x = seed(-7); 1"), "1");
+}
+
+#[test]
+fn test_complement_of_an_object_calls_its_comp_function() {
+    assert_eq!(
+        render("obj flip {v}; define flip_comp(a) = a.v + 1; obj flip F = {2}; ~F"),
+        "3"
+    );
+}
+
+#[test]
+fn test_levels_names_and_saveval() {
+    assert_eq!(
+        render("calclevel(); inputlevel(); eval(\"inputlevel()\"); name(files(1)); name(5)"),
+        "0\n0\n1\n\"(stdout)\""
+    );
+    assert_eq!(render("saveval(1)\na = 2\nsaveval(0)\na = 9\n."), "2");
+    assert_eq!(render("obj pr {one,two} = {1,2}\nprint . .one"), "1");
+    assert_eq!(render("x = \"abc\"; sizeof(x) < memsize(x)"), "1");
+}
+
+#[test]
+fn test_complex_as_fractions() {
+    assert_eq!(
+        render("strprintf(\"%r\", -1/2-3/7i); strprintf(\"%r\", 4i/3)"),
+        "\"-1/2+3i/7\"\n\"4i/3\""
+    );
+}
+
+#[test]
+fn test_any_value_as_association_index() {
+    assert_eq!(
+        render("mat m[2]={1,2}; a=assoc(); a[m]=5; a[list(1,2)]=6; size(a); a[m]; a[list(1,2)]"),
+        "2\n5\n6"
+    );
+}
+
+#[test]
+fn test_prefix_step_of_a_stepped_element() {
+    assert_eq!(
+        render("B = blk() = {3,4,8,8,5}; p = &B[2]; a = ++(*++p)++; a; B[3]"),
+        "9\n10"
+    );
+}
+
+#[test]
+fn test_random_ranges() {
+    assert_eq!(
+        render(
+            "x = rand(5); x >= 0 && x < 5 ? 1 : 0; y = random(10, 12); y >= 10 && y < 12 ? 1 : 0"
+        ),
+        "1\n1"
+    );
+    assert_eq!(render("z = rand(1<<100, (1<<100)+1); z == 1<<100"), "1");
+}
+
+#[test]
+fn test_generator_state_and_new_random_forms() {
+    assert_eq!(
+        render("s = srandom(); x = rand(1000000); t = srandom(s); rand(1000000) == x; israndom(s)"),
+        "1\n1"
+    );
+    assert_eq!(
+        render("a = seed(); a >= 0 && a < 2^64 ? 1 : 0; randombit(-20)"),
+        "1\n20"
+    );
+}
+
+/// Values taken from `calc` 2.15.1.0.
+#[test]
+fn test_hash_as_calc() {
+    let mut it = Interp::new();
+    for (call, value) in [
+        ("hash(\"\")", "2166136261"),
+        ("hash(\"curds n whey\")", "2376141927"),
+        ("hash(isqrt(2e1000), \"xyz\")", "2708885378"),
+        ("hash(0)", "1568378015"),
+        ("hash(-1)", "1551600397"),
+        ("hash(1/3)", "3320576207"),
+        ("hash(2+3i)", "3320576204"),
+        ("hash(list(1,2,3)) == hash(list(1,9,3))", "1"),
+        ("hash(list(list(list())))", "2166136282"),
+    ] {
+        assert_eq!(it.eval_render(call).unwrap(), value, "{call}");
+    }
+}
+
+/// Values taken from `calc` 2.15.1.0, which rounds the steps of these to `eps`
+/// and so differs from the true value in the last digits.
+#[test]
+fn test_complex_inverses_round_as_calc() {
+    let mut it = Interp::new();
+    for (call, value) in [
+        ("aversin(2+3i,1e-10)", "1.8783999763+1.8641615439i"),
+        ("acrd(-31,1e-10)", "-3.1415926536+6.8658899902i"),
+        ("asin(1+1.5i,1e-10)", "0.5235987756+1.3169578969i"),
+        ("aversin(-23,1e-10)", "3.870766702i"),
+    ] {
+        let got = it.eval_render(call).unwrap();
+        assert_eq!(got.trim_start_matches('~'), value, "{call}");
+    }
 }

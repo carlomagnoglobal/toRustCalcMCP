@@ -146,7 +146,7 @@ fn matrix_header(m: &Matrix) -> String {
 fn element_text(v: &Value, cfg: &Config) -> String {
     match v {
         Value::Null => "NULL".to_string(),
-        Value::Str(s) => format!("\"{s}\""),
+        Value::Str(s) => format!("\"{}\"", s.split('\0').next().unwrap_or_default()),
         Value::Matrix(m) => matrix_header(m),
         Value::List(items) => format!("list {}", counts(items.len(), items)),
         other => other.render(cfg),

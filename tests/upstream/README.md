@@ -1,6 +1,6 @@
 # Upstream `calc` test suite
 
-`cal/` holds `regress.cal` and every `test*.cal` from
+`cal/` holds `regress.cal`, every `test*.cal` and `set8700.line` from
 [lcn2/calc](https://github.com/lcn2/calc), commit
 `c8edd3eeffc7ba65ed7726ac0872c3ce6d608591` (2026-10-03), **unmodified**.
 Copyright David I. Bell, Landon Curt Noll, Ernest Bowen and others; licensed

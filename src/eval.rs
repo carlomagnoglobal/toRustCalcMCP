@@ -9,6 +9,7 @@ use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
 use crate::place::{Access, Place, Root};
+use crate::scan::{self, Scanned};
 use crate::value::Atom;
 use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
@@ -130,6 +131,17 @@ fn content(value: &Value) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(count.into())))
 }
 
+/// The local for each of `count` arguments: the parameter names, then hidden
+/// ones, and any parameter without an argument.
+fn argument_names(params: &[String], count: usize) -> Vec<String> {
+    (0..count.max(params.len()))
+        .map(|i| match params.get(i) {
+            Some(name) => name.clone(),
+            None => format!("\0{}", i + 1),
+        })
+        .collect()
+}
+
 /// Whether `name` with this many arguments changes a list: `push(x, v..)`,
 /// `pop(x)`, `append(x, v..)`, `remove(x)`, `insert(x, i, v..)`, `delete(x, i)`.
 fn list_change(name: &str, count: usize) -> bool {
@@ -223,6 +235,7 @@ fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
 /// What an `fopen` mode allows.
 #[derive(Clone, Copy, Debug)]
 pub struct FileMode {
+    pub read: bool,
     pub write: bool,
     pub append: bool,
 }
@@ -235,8 +248,10 @@ type StaticKey = (usize, String);
 /// A running function call.
 pub(crate) struct Frame {
     body: Rc<Expr>,
-    /// The arguments as passed, for `param`.
-    pub(crate) args: Vec<Value>,
+    /// The local holding each argument, for `param`.
+    pub(crate) args: Vec<String>,
+    /// Where each argument passed by reference came from, for `&a`.
+    referred: HashMap<String, Place>,
     /// Names this call has declared `static`.
     statics: std::collections::HashSet<String>,
 }
@@ -246,6 +261,7 @@ pub enum Flow {
     Return(Value),
     Break,
     Continue,
+    Goto(String),
 }
 
 /// Deepest allowed nesting of user function calls, to avoid stack overflow.
@@ -254,13 +270,16 @@ const MAX_CALL_DEPTH: usize = 512;
 /// Most lines kept from `print` inside blocks, so a runaway loop stays bounded.
 const MAX_OUTPUT_LINES: usize = 100_000;
 
+/// The state the port's random number generator starts in.
+pub(crate) const FIRST_SEED: u64 = 1;
+
 pub struct Interp {
     pub cfg: Config,
     pub global_vars: HashMap<String, Value>,
     pub scope_stack: Vec<HashMap<String, Value>>, // Stack of local scopes
     pub(crate) frames: Vec<Frame>,                // One for each local scope
     statics: HashMap<StaticKey, Value>,           // Kept between calls
-    file_statics: HashMap<String, Value>,         // Hide globals until `global`
+    static_names: crate::parser::StaticNames,     // Of the file being run
     pub builtins: HashMap<String, BuiltinFn>,
     /// calc's `rand()`, once a digits file or `srand(table)` provides it.
     pub calc_rand: Option<crate::rand::Generator>,
@@ -289,6 +308,10 @@ pub struct Interp {
     line_open: bool, // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
     read_stack: Vec<PathBuf>, // Directories of the files being read
+    /// Whether values become `.`, which `saveval` sets.
+    pub(crate) saving: bool,
+    /// How many `eval` calls are running.
+    pub(crate) evaluating: usize,
 }
 
 impl Default for Interp {
@@ -299,11 +322,11 @@ impl Default for Interp {
             scope_stack: Vec::new(),
             frames: Vec::new(),
             statics: HashMap::new(),
-            file_statics: HashMap::new(),
+            static_names: Default::default(),
             builtins: HashMap::new(),
             calc_rand: None,
             rand_defaults: None,
-            rng_seed: 1, // Default seed
+            rng_seed: FIRST_SEED,
             error_count: 0,
             error_max: 0, // 0 = unlimited
             last_errno: 0,
@@ -324,9 +347,21 @@ impl Default for Interp {
             line_open: false,
             read_done: HashSet::new(),
             read_stack: Vec::new(),
+            saving: true,
+            evaluating: 0,
         };
         builtins::register(&mut it.builtins);
         it
+    }
+}
+
+/// The elements a `{..}` initialiser fills.
+fn slots(value: &mut Value) -> Result<&mut Vec<Value>, String> {
+    match value {
+        Value::Matrix(m) => Ok(&mut m.data),
+        Value::Object(o) => Ok(&mut o.values),
+        Value::List(list) => Ok(list),
+        _ => Err("only a matrix, object or list takes {..}".to_string()),
     }
 }
 
@@ -340,7 +375,12 @@ fn is_assignment(expr: &Expr) -> bool {
         | Expr::PlaceStep(..)
         | Expr::Init(..)
         | Expr::Decl(..)
-        | Expr::ObjDef(..) => true,
+        | Expr::ObjDef(..)
+        // Nor does a loop.
+        | Expr::While(..)
+        | Expr::For(..)
+        | Expr::CFor(..)
+        | Expr::DoWhile(..) => true,
         Expr::Block(items) => items.last().is_some_and(is_assignment),
         Expr::If(_, then, other) => {
             is_assignment(then) && other.as_deref().is_none_or(is_assignment)
@@ -365,9 +405,6 @@ impl Interp {
             let zero = || Value::Number(Num::zero());
             return Some(self.statics.get(&key).cloned().unwrap_or_else(zero));
         }
-        if let Some(v) = self.file_statics.get(name) {
-            return Some(v.clone());
-        }
         // Check global scope; `.` is null until a line leaves a value.
         self.global_vars
             .get(name)
@@ -384,10 +421,6 @@ impl Interp {
         if !local {
             if let Some(key) = self.static_key(&name) {
                 self.statics.insert(key, value);
-                return;
-            }
-            if let Some(slot) = self.file_statics.get_mut(&name) {
-                *slot = value;
                 return;
             }
         }
@@ -429,7 +462,7 @@ impl Interp {
             };
             match key {
                 Some(key) => self.statics.insert(key, value),
-                None => self.file_statics.insert(name.clone(), value),
+                None => self.global_vars.insert(name.clone(), value),
             };
         }
         Ok(())
@@ -444,7 +477,10 @@ impl Interp {
 
     /// The number of global variables, not counting `.`.
     pub fn variable_count(&self) -> usize {
-        self.global_vars.keys().filter(|k| *k != ".").count()
+        self.global_vars
+            .keys()
+            .filter(|k| *k != "." && !k.contains('\0'))
+            .count()
     }
 
     pub fn eval_str(&mut self, src: &str) -> Result<Value, String> {
@@ -463,7 +499,8 @@ impl Interp {
         src: &str,
         mut each: impl FnMut(&mut Self, &Expr, Value),
     ) -> Result<(), String> {
-        for line in crate::parser::parse_lines(src)? {
+        let lines = crate::parser::parse_within(src, &mut self.static_names)?;
+        for line in lines {
             // As in calc, `.` changes once a whole line has run.
             if let Some(value) = self.run_statements(&line, &mut each)? {
                 self.global_vars.insert(".".to_string(), value);
@@ -487,7 +524,10 @@ impl Interp {
                 _ => value,
             }?;
             // As in calc, `.` follows assignments too, but not `print`.
-            if !matches!(value, Value::Null) && !matches!(s, Expr::Print(_)) {
+            // A call that gives null takes the place of the line's earlier values.
+            if self.saving && matches!(value, Value::Null) && matches!(s, Expr::Call(..)) {
+                last = None;
+            } else if self.saving && !matches!(value, Value::Null) && !matches!(s, Expr::Print(_)) {
                 last = Some(value.clone());
             }
             each(self, s, value);
@@ -539,7 +579,10 @@ impl Interp {
         }
         let text = match (stmt, value) {
             (Expr::Print(_), Value::Str(text)) => text.clone(),
-            (_, Value::Str(text)) => format!("\"{text}\""),
+            // As in calc, writing stops at a NUL.
+            (_, Value::Str(text)) => {
+                format!("\"{}\"", text.split('\0').next().unwrap_or_default())
+            }
             _ => self.show(value)?,
         };
         self.line_open = false;
@@ -549,8 +592,11 @@ impl Interp {
 
     /// The user function of this name, if one is defined.
     pub fn function(&self, name: &str) -> Option<Value> {
+        let is_function = |v: &Value| matches!(v, Value::Function(..));
+        // As in calc, a variable does not hide a function of its name.
         self.get_var(name)
-            .filter(|v| matches!(v, Value::Function(..)))
+            .filter(is_function)
+            .or_else(|| self.global_vars.get(name).cloned().filter(is_function))
     }
 
     /// The text of a value; an object with a `type_print` function prints itself.
@@ -590,15 +636,16 @@ impl Interp {
         args: &[Value],
     ) -> Result<Value, String> {
         let mut references = Vec::new();
-        for (param, arg) in params.iter().zip(given) {
+        let names = argument_names(params, given.len());
+        for (param, arg) in names.iter().zip(given) {
             // As in calc, so is an octet of a block.
             if matches!(self.octet_at(arg), Some((Value::Block(_), _))) {
-                references.push((param.as_str(), self.resolve(arg)?, None));
+                references.push((param.clone(), self.resolve(arg)?, None));
             } else if let Expr::Ref(target) = arg {
                 if !writable(target) {
                     return Err("` needs a variable".to_string());
                 }
-                references.push((param.as_str(), self.resolve(target)?, None));
+                references.push((param.clone(), self.resolve(target)?, None));
             }
         }
         let result = self.apply_keeping(params, body, args, &mut references)?;
@@ -626,17 +673,25 @@ impl Interp {
         params: &[String],
         body: &Rc<Expr>,
         args: &[Value],
-        references: &mut [(&str, Place, Option<Value>)],
+        references: &mut [(String, Place, Option<Value>)],
     ) -> Result<Value, String> {
         if self.scope_stack.len() >= MAX_CALL_DEPTH {
             return Err("recursion too deep".to_string());
         }
+        let mut referred = HashMap::new();
+        for (param, place, _) in references.iter() {
+            let mut fixed = place.clone();
+            self.fix_root(&mut fixed);
+            referred.insert(param.clone(), fixed);
+        }
+        let names = argument_names(params, args.len());
         let passed = args.iter().cloned().chain(std::iter::repeat(Value::Null));
-        let local_scope = params.iter().cloned().zip(passed).collect();
+        let local_scope = names.iter().cloned().zip(passed).collect();
         self.scope_stack.push(local_scope);
         self.frames.push(Frame {
             body: body.clone(),
-            args: args.to_vec(),
+            args: names[..args.len()].to_vec(),
+            referred,
             statics: Default::default(),
         });
         // A failure inside the function is reported, not captured.
@@ -645,14 +700,58 @@ impl Interp {
         self.catching = catching;
         if let Some(mut locals) = self.scope_stack.pop() {
             for (param, _, value) in references {
-                *value = locals.remove(*param);
+                *value = locals.remove(param.as_str());
             }
         }
         self.frames.pop();
         match self.flow.take() {
             Some(Flow::Return(v)) => result.map(|_| v),
+            Some(Flow::Goto(label)) => result.and(Err(format!("goto: no label {label}"))),
             _ => result,
         }
+    }
+
+    /// `fscanf(file, format, a, b, ..)`: read into the variables, returning
+    /// how many were assigned, or null at the end of the file.
+    fn fscanf_into(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let [file, format, targets @ ..] = args else {
+            return Err("fscanf: expected (file, format, ..)".to_string());
+        };
+        let Value::File(fd) = self.eval(file)? else {
+            return Err("E_FSCANF_1".to_string());
+        };
+        let Value::Str(format) = self.eval(format)? else {
+            return Err("E_FSCANF_2".to_string());
+        };
+        let slot = usize::try_from(fd - 3)
+            .ok()
+            .filter(|&i| i < self.open_files.len() && self.file_modes[i].read)
+            .ok_or("E_FSCANF_3")?;
+        let (path, position) = self.open_files[slot].clone();
+        let input = std::fs::read(path).map_err(|e| format!("fscanf: {e}"))?;
+        let position = usize::try_from(position).unwrap_or(usize::MAX);
+        if position >= input.len() {
+            return Ok(Value::Null);
+        }
+        let (found, reached) = scan::scan(&input, position, format.as_bytes(), targets.len());
+        self.open_files[slot].1 = reached as u64;
+        let count = found.len();
+        for (target, value) in targets.iter().zip(found) {
+            let value = match value {
+                Scanned::Text(bytes) => Value::Str(String::from_utf8_lossy(&bytes).into_owned()),
+                Scanned::Position(at) => Value::Number(Num::from_integer(at.into())),
+                Scanned::Number(text) => {
+                    let mut value = Value::Null;
+                    for statement in crate::parser::parse(&text)? {
+                        value = self.eval(&statement)?;
+                    }
+                    value
+                }
+            };
+            let place = self.resolve(target)?;
+            self.store(&place, value)?;
+        }
+        Ok(Value::Number(Num::from_integer(count.into())))
     }
 
     /// `quomod(x, y, q, r[, rnd])`: store the quotient and remainder in the
@@ -714,7 +813,7 @@ impl Interp {
                 self.flow = None;
                 true
             }
-            Some(Flow::Return(_)) => true,
+            Some(Flow::Return(_) | Flow::Goto(_)) => true,
             None => false,
         }
     }
@@ -777,9 +876,6 @@ impl Interp {
         if let Some(key) = self.static_key(name) {
             return self.statics.get_mut(&key);
         }
-        if self.file_statics.contains_key(name) {
-            return self.file_statics.get_mut(name);
-        }
         self.global_vars.get_mut(name)
     }
 
@@ -794,8 +890,34 @@ impl Interp {
 
     /// Split a place into its variable and the steps from there, evaluating the
     /// indices once.
+    /// The value of the `at`th argument of the running function, from 1.
+    pub(crate) fn argument(&self, at: usize) -> Result<Value, String> {
+        let name = self.argument_name(at)?;
+        let value = self.scope_stack.last().and_then(|s| s.get(&name));
+        value
+            .cloned()
+            .ok_or_else(|| "param: no such argument".to_string())
+    }
+
+    fn argument_name(&self, at: usize) -> Result<String, String> {
+        let frame = self.frames.last().ok_or("param: not inside a function")?;
+        let name = at.checked_sub(1).and_then(|i| frame.args.get(i));
+        name.cloned()
+            .ok_or_else(|| "param: no such argument".to_string())
+    }
+
     pub(crate) fn resolve(&mut self, e: &Expr) -> Result<Place, String> {
         let (base, step) = match e {
+            // `param(n) = v` stores into that argument.
+            Expr::Call(name, args) if name == "param" && args.len() == 1 => {
+                let at = self.eval(&args[0])?;
+                let at = at.as_number()?.to_integer().to_usize();
+                return Ok(Place {
+                    root: Root::Current,
+                    name: self.argument_name(at.unwrap_or(0))?,
+                    path: Vec::new(),
+                });
+            }
             Expr::Var(name) => {
                 return Ok(Place {
                     root: Root::Current,
@@ -831,9 +953,8 @@ impl Interp {
         Ok(place)
     }
 
-    /// `&x`: the place of `x`, fixed to the variable it names now.
-    fn address(&mut self, e: &Expr) -> Result<Value, String> {
-        let mut place = self.resolve(e)?;
+    /// Name the variable `place` means here, wherever it is then used.
+    fn fix_root(&self, place: &mut Place) {
         if place.root == Root::Current {
             let depth = self.scope_stack.len().checked_sub(1);
             let local = depth.filter(|&d| self.scope_stack[d].contains_key(&place.name));
@@ -842,6 +963,18 @@ impl Interp {
                 None => Root::Global,
             };
         }
+    }
+
+    /// `&x`: the place of `x`, fixed to the variable it names now.
+    fn address(&mut self, e: &Expr) -> Result<Value, String> {
+        let mut place = self.resolve(e)?;
+        let referred = self.frames.last().and_then(|f| f.referred.get(&place.name));
+        if let Some(target) = referred.filter(|_| place.root == Root::Current) {
+            let mut target = target.clone();
+            target.path.extend(place.path);
+            place = target;
+        }
+        self.fix_root(&mut place);
         Ok(Value::Pointer(Box::new(place)))
     }
 
@@ -850,10 +983,7 @@ impl Interp {
         let name = &place.name;
         let found = match place.root {
             Root::Current => self.var_mut(name),
-            Root::Global => match self.file_statics.contains_key(name) {
-                true => self.file_statics.get_mut(name),
-                false => self.global_vars.get_mut(name),
-            },
+            Root::Global => self.global_vars.get_mut(name),
             Root::Frame(d) => self.scope_stack.get_mut(d).and_then(|s| s.get_mut(name)),
         };
         found.ok_or_else(|| format!("undefined variable: {name}"))
@@ -929,7 +1059,14 @@ impl Interp {
     }
 
     /// `value` with successive elements replaced by the initialiser's items.
-    fn initialise(&mut self, mut value: Value, items: &[Option<Expr>]) -> Result<Value, String> {
+    /// `{..}` over `value`. As in calc, the elements are stored one at a time,
+    /// so a later one can read what an earlier one set in `into`.
+    fn initialise(
+        &mut self,
+        mut value: Value,
+        items: &[Option<Expr>],
+        into: Option<&Place>,
+    ) -> Result<Value, String> {
         if let Value::Block(b) = &value {
             for (at, item) in items.iter().enumerate() {
                 if let Some(e) = item {
@@ -940,23 +1077,24 @@ impl Interp {
             }
             return Ok(value);
         }
-        let slots = match &mut value {
-            Value::Matrix(m) => &mut m.data,
-            Value::Object(o) => &mut o.values,
-            Value::List(list) => list,
-            _ => return Err("only a matrix, object or list takes {..}".to_string()),
-        };
-        if items.len() > slots.len() {
+        if items.len() > slots(&mut value)?.len() {
             return Err("too many initialiser values".to_string());
         }
-        for (slot, item) in slots.iter_mut().zip(items) {
-            match item {
+        // Constants cannot see the variable, so need no storing on the way.
+        let constant = |item: &Option<Expr>| matches!(item, None | Some(Expr::Number(_)));
+        let into = into.filter(|_| !items.iter().all(constant));
+        for (at, item) in items.iter().enumerate() {
+            let new = match item {
                 Some(Expr::InitList(inner)) => {
-                    let old = std::mem::replace(slot, Value::Null);
-                    *slot = self.initialise(old, inner)?;
+                    let old = std::mem::replace(&mut slots(&mut value)?[at], Value::Null);
+                    self.initialise(old, inner, None)?
                 }
-                Some(e) => *slot = self.eval(e)?,
-                None => {}
+                Some(e) => self.eval(e)?,
+                None => continue,
+            };
+            slots(&mut value)?[at] = new;
+            if let Some(place) = into {
+                self.store(place, value.clone())?;
             }
         }
         Ok(value)
@@ -1017,8 +1155,24 @@ impl Interp {
 
     /// Find the file `read name` means: as given or with `.cal`, beside the
     /// file being read, in the current directory, then along `CALCPATH`.
+    /// The directories `read` searches.
+    pub(crate) fn calcpath() -> String {
+        std::env::var("CALCPATH").unwrap_or_else(|_| DEFAULT_CALCPATH.to_string())
+    }
+
+    /// Take what is evaluated from here on as read from a file, for
+    /// `inputlevel`.
+    pub fn begin_file(&mut self) {
+        self.read_stack.push(PathBuf::new());
+    }
+
+    /// How many files and `eval` strings are being read.
+    pub(crate) fn input_level(&self) -> usize {
+        self.read_stack.len() + self.evaluating
+    }
+
     fn find_file(&self, name: &str) -> Option<PathBuf> {
-        let calcpath = std::env::var("CALCPATH").unwrap_or_else(|_| DEFAULT_CALCPATH.to_string());
+        let calcpath = Self::calcpath();
         let dirs = self
             .read_stack
             .last()
@@ -1054,7 +1208,10 @@ impl Interp {
         }
         let fail = |e: String| format!("read {name}: {e}");
         let source = std::fs::read_to_string(&path).map_err(|e| fail(e.to_string()))?;
-        let stmts = crate::parser::parse(&source).map_err(fail)?;
+        // The file's `static` names are its own.
+        let mut names = Default::default();
+        let lines = crate::parser::parse_within(&source, &mut names).map_err(fail)?;
+        let stmts: Vec<Expr> = lines.into_iter().flatten().collect();
         self.read_stack
             .push(path.parent().map(PathBuf::from).unwrap_or_default());
         let mut failed = None;
@@ -1069,6 +1226,36 @@ impl Interp {
         }
         self.read_stack.pop();
         result.map(|_| ())
+    }
+
+    /// `x = v` of an object whose type has a `_assign` function calls that,
+    /// which stores what it will into `x`.
+    fn assign_object(&mut self, name: &str, value: &Value) -> Option<Result<Value, String>> {
+        let Some(Value::Object(object)) = self.get_var(name) else {
+            return None;
+        };
+        let function = self.function(&format!("{}_assign", object.kind.name))?;
+        let Value::Function(params, body) = function else {
+            return None;
+        };
+        let target = Expr::Ref(Box::new(Expr::Var(name.to_string())));
+        let given = [target, Expr::Number("0".to_string())];
+        let args = [Value::Object(object), value.clone()];
+        let result = self.apply_with_references(&params, &body, &given, &args);
+        Some(result.map(|_| self.get_var(name).unwrap_or(Value::Null)))
+    }
+
+    /// The list in `x = {..}`, which reads and fills `x` itself.
+    fn own_initialiser<'a>(&self, name: &str, rhs: &'a Expr) -> Option<&'a [Option<Expr>]> {
+        match rhs {
+            Expr::Init(base, items) if matches!(&**base, Expr::Var(n) if n == name) => {
+                match &**items {
+                    Expr::InitList(items) => Some(items),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
@@ -1099,7 +1286,18 @@ impl Interp {
                 .get_var(name)
                 .ok_or_else(|| format!("undefined variable: {name}")),
             Expr::Assign(name, rhs) => {
-                let v = self.catching(|it| it.eval(rhs))?;
+                let v = self.catching(|it| match it.own_initialiser(name, rhs) {
+                    // `x = {..}` fills `x` as it goes.
+                    Some(items) => {
+                        let place = it.resolve(&Expr::Var(name.clone()))?;
+                        let old = it.load(&place, true)?;
+                        it.initialise(old, items, Some(&place))
+                    }
+                    None => it.eval(rhs),
+                })?;
+                if let Some(result) = self.assign_object(name, &v) {
+                    return result;
+                }
                 self.set_var(name.clone(), v.clone());
                 Ok(v)
             }
@@ -1114,12 +1312,23 @@ impl Interp {
             }
             Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
             Expr::Store(place, op, rhs) => {
+                // As in calc, `*m = {..}` of what is not a pointer fills a copy.
+                if let (Expr::Deref(inner), Expr::InitList(items)) = (&**place, &**rhs) {
+                    let value = self.eval(inner)?;
+                    if !matches!(value, Value::Pointer(_)) {
+                        return self.initialise(value, items, None);
+                    }
+                }
                 let place = self.resolve(place)?;
-                let old = self.load(&place, true)?;
+                // The right side is worked out before the old value is read.
                 let mut new = match &**rhs {
-                    Expr::InitList(items) => self.initialise(old.clone(), items)?,
+                    Expr::InitList(items) => {
+                        let old = self.load(&place, true)?;
+                        self.initialise(old, items, Some(&place))?
+                    }
                     other => self.eval(other)?,
                 };
+                let old = self.load(&place, true)?;
                 if let Some(op) = op {
                     new = self.binary_values(*op, old, new)?;
                 }
@@ -1147,7 +1356,7 @@ impl Interp {
                     }
                     other => self.eval(other)?,
                 };
-                self.initialise(value, items)
+                self.initialise(value, items, None)
             }
             Expr::MatNew(levels) => self.new_matrix(levels),
             Expr::ObjNew(kind) => self.new_object(kind),
@@ -1193,10 +1402,48 @@ impl Interp {
                 self.catching(|it| it.eval_binary(*op, l, r))
             }
             Expr::Binary(op, l, r) => self.eval_binary(*op, l, r),
+            Expr::Compound(op, l, r) => {
+                let rv = self.eval(r)?;
+                let lv = self.eval(l)?;
+                self.combine(*op, (l, lv), (r, rv))
+            }
             Expr::Call(name, args)
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
             {
                 self.quomod_into(args)
+            }
+            // `free(a, b)` frees the values of variables.
+            Expr::Call(name, args)
+                if name == "free" && !args.is_empty() && args.iter().all(writable) =>
+            {
+                for target in args {
+                    let place = self.resolve(target)?;
+                    self.store(&place, Value::Null)?;
+                }
+                Ok(Value::Null)
+            }
+            // `strcpy` and `strncpy` change the string they copy into.
+            Expr::Call(name, args)
+                if matches!(name.as_str(), "strcpy" | "strncpy")
+                    && args.first().is_some_and(writable) =>
+            {
+                let values = args
+                    .iter()
+                    .map(|a| self.eval(a))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let copy = *self
+                    .builtins
+                    .get(name)
+                    .ok_or_else(|| format!("undefined function: {name}"))?;
+                let result = copy(self, &values)?;
+                let place = self.resolve(&args[0])?;
+                self.store(&place, result.clone())?;
+                Ok(result)
+            }
+            Expr::Call(name, args)
+                if name == "fscanf" && args.len() > 2 && args[2..].iter().all(writable) =>
+            {
+                self.fscanf_into(args)
             }
             // `d2dms(x, d, m, s[, rnd])` and relatives store the parts.
             Expr::Call(name, args)
@@ -1271,7 +1518,7 @@ impl Interp {
                 };
                 let mut argv = argv;
                 // Check if it's a user-defined function first
-                if let Some(Value::Function(params, body)) = self.get_var(name) {
+                if let Some(Value::Function(params, body)) = self.function(name) {
                     return self.apply_with_references(&params, &body, args, &argv);
                 }
                 // Otherwise look for builtin
@@ -1365,14 +1612,31 @@ impl Interp {
             }
             Expr::Block(stmts) => {
                 let mut result = Value::Null;
-                for stmt in stmts {
+                let mut at = 0;
+                while let Some(stmt) = stmts.get(at) {
                     result = self.exec(stmt)?;
-                    if self.flow.is_some() {
+                    at += 1;
+                    let Some(flow) = &self.flow else {
+                        continue;
+                    };
+                    // A `goto` carries on at its label, if this block has it.
+                    let Flow::Goto(wanted) = flow else {
                         break;
-                    }
+                    };
+                    let labelled = |e: &Expr| matches!(e, Expr::Label(l, _) if l == wanted);
+                    let Some(target) = stmts.iter().position(labelled) else {
+                        break;
+                    };
+                    self.flow = None;
+                    at = target;
                 }
                 Ok(result)
             }
+            Expr::Goto(label) => {
+                self.flow = Some(Flow::Goto(label.clone()));
+                Ok(Value::Null)
+            }
+            Expr::Label(_, statement) => self.exec(statement),
             Expr::Undefine(names) => {
                 // As in calc, naming something that is not a function is harmless.
                 self.undefine_functions(names);
@@ -1397,7 +1661,6 @@ impl Interp {
                     };
                     if matches!(e, Expr::Global(_)) {
                         // The name means the global again.
-                        self.file_statics.remove(name);
                         if let Some(frame) = self.frames.last_mut() {
                             frame.statics.remove(name);
                         }
@@ -1439,6 +1702,10 @@ impl Interp {
                 let old = self
                     .get_var(name)
                     .ok_or_else(|| format!("undefined variable: {name}"))?;
+                // `x++--` adds nothing.
+                if *delta == 0 {
+                    return Ok(old);
+                }
                 let new = match self.step_value(old.clone(), *delta) {
                     Ok(new) => new,
                     Err(message) => {
@@ -1698,6 +1965,12 @@ impl Interp {
                 let out: Vec<u8> = crate::octets::bytes(&s).iter().map(|b| !b).collect();
                 Value::Str(crate::octets::string(&out))
             }
+            (UnOp::BitNot, v @ Value::Object(_)) => {
+                match matrix::user_op(self, "comp", std::slice::from_ref(&v)) {
+                    Some(result) => result?,
+                    None => return Err("no comp function for this object".to_string()),
+                }
+            }
             (UnOp::BitNot, _) => return Err("~ needs an integer".to_string()),
             (UnOp::Count, v @ Value::Object(_)) => {
                 match matrix::user_op(self, "content", std::slice::from_ref(&v)) {
@@ -1741,6 +2014,16 @@ impl Interp {
             };
         }
         let rv = self.eval(r)?;
+        self.combine(op, (l, lv), (r, rv))
+    }
+
+    /// `op` on two values, `l` and `r` being where they came from.
+    fn combine(
+        &mut self,
+        op: BinOp,
+        (l, lv): (&Expr, Value),
+        (r, rv): (&Expr, Value),
+    ) -> Result<Value, String> {
         // An octet equals the one-character string that holds it.
         let (lv, rv) = match (op, lv, rv) {
             (BinOp::Eq | BinOp::Ne, Value::Number(n), v @ Value::Str(_)) => {
@@ -1809,6 +2092,14 @@ impl Interp {
 
     /// Apply an operator other than `&&` and `||` to two values.
     pub fn binary_values(&mut self, op: BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        // As in calc, what `1/0` gives is taken for infinite: a number over
+        // it, or it to a negative power, is zero.
+        let infinite = |v: &Value| matches!(v, Value::Error(10001));
+        let over = op == BinOp::Div && matches!(lv, Value::Number(_)) && infinite(&rv);
+        let negative = matches!(&rv, Value::Number(n) if n.is_integer() && n < &Num::zero());
+        if over || (op == BinOp::Pow && infinite(&lv) && negative) {
+            return Ok(Value::Number(Num::zero()));
+        }
         // An error value propagates through every operator but `==` and `!=`.
         if !matches!(op, BinOp::Eq | BinOp::Ne) {
             if let Some(error) = [&lv, &rv].iter().find(|v| matches!(v, Value::Error(_))) {
@@ -1924,30 +2215,12 @@ impl Interp {
             }
             BinOp::Eq => Value::boolean(lr == rr && li == ri),
             BinOp::Ne => Value::boolean(lr != rr || li != ri),
-            BinOp::Lt => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr < rr)
-            }
-            BinOp::Le => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr <= rr)
-            }
-            BinOp::Gt => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr > rr)
-            }
-            BinOp::Ge => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr >= rr)
-            }
+            // As in calc, an ordering holds only between numbers whose
+            // imaginary parts are equal.
+            BinOp::Lt => Value::boolean(li == ri && lr < rr),
+            BinOp::Le => Value::boolean(li == ri && lr <= rr),
+            BinOp::Gt => Value::boolean(li == ri && lr > rr),
+            BinOp::Ge => Value::boolean(li == ri && lr >= rr),
         };
 
         // Simplify: if imaginary part is zero, return just the real part
@@ -1986,10 +2259,14 @@ impl Interp {
 
 /// An integer power of a complex number, exactly, by repeated squaring.
 fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
+    // The limit is on the digits of the result, about `n` times the base's.
+    let parts = [&base.0, &base.1];
+    let bits = parts.iter().map(|x| x.numer().bits().max(x.denom().bits()));
+    let bits = bits.max().unwrap_or(1).max(1);
     let n = exponent
         .to_integer()
         .to_i64()
-        .filter(|n| n.unsigned_abs() <= 100_000)
+        .filter(|n| n.unsigned_abs().saturating_mul(bits) <= 1 << 22)
         .ok_or("exponent too large for a complex base")?;
     let times =
         |a: &(Num, Num), b: &(Num, Num)| (&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0);

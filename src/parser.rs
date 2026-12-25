@@ -1,5 +1,7 @@
 //! Parser: build an AST from tokens using Pratt parsing.
 
+use std::collections::HashMap;
+
 use crate::lexer::{lex_lines, Tok};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +18,11 @@ pub enum Expr {
     Member(Box<Expr>, String),   // p.x
     /// Assignment to an element or member, with the operator of `+=` and co.
     Store(Box<Expr>, Option<BinOp>, Box<Expr>),
+    /// The value of `a op= b`: `b` is worked out before `a` is read.
+    Compound(BinOp, Box<Expr>, Box<Expr>),
+    Goto(String),
+    /// `name: statement`.
+    Label(String, Box<Expr>),
     /// `++`/`--` on an element or member; true when written in front.
     PlaceStep(Box<Expr>, i8, bool),
     /// `{a, , b}`: values for successive elements, blanks left as they are.
@@ -106,12 +113,33 @@ pub enum BinOp {
     Shr,
 }
 
+/// As in calc, a `static` outside functions is bound when the code is parsed:
+/// the names it hides, until `global` or the end of the file.
+#[derive(Clone, Default, Debug)]
+pub struct StaticNames {
+    hidden: HashMap<String, String>,
+    declared: usize,
+}
+
+impl StaticNames {
+    fn name(&self, name: &str) -> String {
+        self.hidden
+            .get(name)
+            .map_or(name, String::as_str)
+            .to_string()
+    }
+}
+
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
     statics: Vec<String>, // Declared in the function being parsed
     /// Whether each token begins a new line outside all brackets.
     breaks: Vec<bool>,
+    /// The hidden variable each file-level `static` name stands for.
+    files: StaticNames,
+    /// Whether a function body is being parsed.
+    in_define: bool,
 }
 
 impl Parser {
@@ -136,6 +164,8 @@ impl Parser {
             pos: 0,
             statics: Vec::new(),
             breaks,
+            files: StaticNames::default(),
+            in_define: false,
         }
     }
 
@@ -211,6 +241,13 @@ impl Parser {
                     self.parse_switch()
                 }
                 "quit" | "abort" if self.quits() => self.parse_quit(),
+                "goto" if matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) => {
+                    self.pos += 1;
+                    match self.advance() {
+                        Some(Tok::Ident(label)) => Ok(Expr::Goto(label)),
+                        _ => Err("expected a label after goto".to_string()),
+                    }
+                }
                 "break" => {
                     self.advance();
                     Ok(Expr::Break)
@@ -288,24 +325,62 @@ impl Parser {
         Ok(Expr::Quit(message))
     }
 
+    /// Start hiding `name` behind a `static` of this file.
+    fn hide(&mut self, name: &str) -> String {
+        self.files.declared += 1;
+        let hidden = format!("{name}\0s{}", self.files.declared);
+        self.files.hidden.insert(name.to_string(), hidden.clone());
+        hidden
+    }
+
+    /// Make a `static mat` or `static obj` declaration a static one.
+    fn keep(&mut self, decl: Expr, kept: bool) -> Expr {
+        match decl {
+            Expr::Decl(_, mut vars) if kept => {
+                for (name, _) in &mut vars {
+                    if !self.in_define {
+                        *name = self.hide(name);
+                    }
+                }
+                self.statics.extend(vars.iter().map(|(n, _)| n.clone()));
+                Expr::Static(vars.into_iter().map(|(n, v)| (n, Some(v))).collect())
+            }
+            Expr::Block(steps) if kept => {
+                Expr::Block(steps.into_iter().map(|s| self.keep(s, kept)).collect())
+            }
+            other => other,
+        }
+    }
+
     /// `local`, `global` or `static`, possibly followed by `mat` or `obj`.
     fn parse_scoped(&mut self) -> Result<Expr, String> {
         let scope = match self.peek() {
             Some(Tok::Ident(w)) if w == "global" => Scope::Global,
             _ => Scope::Local,
         };
+        let kept = matches!(self.peek(), Some(Tok::Ident(w)) if w == "static");
         match self.toks.get(self.pos + 1) {
             Some(Tok::Ident(w)) if w == "mat" => {
                 self.pos += 2;
-                self.parse_mat(scope)
+                let decl = self.parse_mat(scope)?;
+                Ok(self.keep(decl, kept))
             }
             Some(Tok::Ident(w)) if w == "obj" => {
                 self.pos += 2;
-                self.parse_obj(scope)
+                let decl = self.parse_obj(scope)?;
+                Ok(self.keep(decl, kept))
             }
             _ => {
-                let kept = matches!(self.peek(), Some(Tok::Ident(w)) if w == "static");
-                let names = self.parse_declarations()?;
+                let mut names = self.parse_declarations()?;
+                if kept && !self.in_define {
+                    for (name, _) in &mut names {
+                        *name = self.hide(name);
+                    }
+                } else if !kept {
+                    for (name, _) in &names {
+                        self.files.hidden.remove(name);
+                    }
+                }
                 Ok(match scope {
                     _ if kept => {
                         self.statics.extend(names.iter().map(|(n, _)| n.clone()));
@@ -444,21 +519,37 @@ impl Parser {
             }
             self.expect(Tok::RBrace)?;
             steps.push(Expr::ObjDef(kind.clone(), fields));
+            // `obj t {a,b} = {1,2}` also gives an object, which becomes `.`.
+            if self.peek() == Some(&Tok::Equal) && self.toks.get(self.pos + 1) == Some(&Tok::LBrace)
+            {
+                steps.push(self.parse_initialisers(Expr::ObjNew(kind.clone()))?);
+            }
         }
-        let mut vars = Vec::new();
+        let mut vars: Vec<(String, Expr)> = Vec::new();
+        // Names written without commas share the initialiser after them.
+        let mut group = 0;
         while let Some(Tok::Ident(name)) = self.peek_infix() {
             let name = name.clone();
             self.pos += 1;
             let value = self.parse_initialisers(Expr::ObjNew(kind.clone()))?;
-            vars.push((name, value));
-            if self.peek() == Some(&Tok::Comma)
-                && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
-                && !matches!(self.toks.get(self.pos + 2), Some(Tok::Equal | Tok::LBrace))
-            {
-                self.pos += 1;
-            } else {
+            let initialised = matches!(value, Expr::Init(..));
+            vars.push((name, value.clone()));
+            if initialised {
+                for (_, shared) in &mut vars[group..] {
+                    *shared = value.clone();
+                }
+            }
+            if matches!(self.peek_infix(), Some(Tok::Ident(_))) {
+                continue;
+            }
+            // `P, Q` and `P = {..}, R = {..}` carry on with another name.
+            let named = matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)));
+            let brace = matches!(self.toks.get(self.pos + 2), Some(Tok::LBrace));
+            if self.peek() != Some(&Tok::Comma) || !named || brace {
                 break;
             }
+            self.pos += 1;
+            group = vars.len();
         }
         if !vars.is_empty() {
             steps.push(Expr::Decl(scope, vars));
@@ -544,6 +635,20 @@ impl Parser {
         // `undefine("x")` is still the builtin that deletes a variable.
         if undefine && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_) | Tok::Star)) {
             return self.parse_undefine();
+        }
+        // `name: statement` is a label to `goto`.
+        if let (Some(Tok::Ident(label)), Some(Tok::Colon)) =
+            (self.peek(), self.toks.get(self.pos + 1))
+        {
+            if label != "default" {
+                let label = label.clone();
+                self.pos += 2;
+                let after = match self.at_end() {
+                    true => Expr::Block(Vec::new()),
+                    false => self.parse_statement()?,
+                };
+                return Ok(Expr::Label(label, Box::new(after)));
+            }
         }
         let first = self.parse_expr()?;
         self.parse_comma_tail(first)
@@ -714,6 +819,11 @@ impl Parser {
         }
         self.expect(Tok::RParen)?;
         let outer = std::mem::take(&mut self.statics);
+        let files = self.files.hidden.clone();
+        for p in &params {
+            self.files.hidden.remove(p);
+        }
+        let in_define = std::mem::replace(&mut self.in_define, true);
         // As in calc, a braced body gives nothing unless it says `return`.
         let body = if self.peek() == Some(&Tok::LBrace) {
             Expr::Block(vec![self.parse_block()?, Expr::Return(None)])
@@ -722,6 +832,17 @@ impl Parser {
             self.parse_assignment()?
         };
         let statics = std::mem::replace(&mut self.statics, outer);
+        self.in_define = in_define;
+        // `local` names come back into sight; names `global` took do not.
+        let globals: Vec<String> = files
+            .keys()
+            .filter(|k| !self.files.hidden.contains_key(*k) && statics_ended(&body, k))
+            .cloned()
+            .collect();
+        self.files.hidden = files;
+        for name in globals {
+            self.files.hidden.remove(&name);
+        }
         let body = match statics.is_empty() {
             true => body,
             false => Expr::Block(vec![Expr::Statics(statics), body]),
@@ -857,7 +978,11 @@ impl Parser {
             stmts.push(self.parse_statement()?);
             if self.peek() == Some(&Tok::Semicolon) {
                 self.advance();
-            } else if self.peek() != Some(&Tok::RBrace) && !self.after_block() {
+            } else if self.peek() != Some(&Tok::RBrace)
+                && !self.after_block()
+                // `do .. while (..)` needs no `;` after its condition.
+                && !matches!(stmts.last(), Some(Expr::DoWhile(..)))
+            {
                 break;
             }
         }
@@ -885,6 +1010,17 @@ impl Parser {
                 }),
                 _ => return Ok(expr),
             };
+            // `(c ? a : b) = v`, `a || b = v` and `a && b = v` assign to the
+            // operand that would be the value.
+            if assignable_choice(&expr) {
+                self.advance();
+                let value = match op {
+                    None => self.parse_assignment()?,
+                    Some(_) => self.parse_logical_or()?,
+                };
+                expr = assign_choice(expr, op, value);
+                continue;
+            }
             let name = assigned_name(&expr).map(str::to_string);
             if name.is_none() && !is_place(&expr) {
                 // `(mat[2]) = {1,2}` fills the new value.
@@ -912,7 +1048,7 @@ impl Parser {
                 false => value,
             };
             let value = match op {
-                Some(op) => Expr::Binary(op, target(), Box::new(value)),
+                Some(op) => Expr::Compound(op, target(), Box::new(value)),
                 None => value,
             };
             expr = after_target(expr, Expr::Assign(name, Box::new(value)));
@@ -928,7 +1064,8 @@ impl Parser {
         self.advance();
         let yes = self.parse_assignment()?;
         self.expect(Tok::Colon)?;
-        let no = self.parse_assignment()?;
+        // As in calc, `c ? a : b = v` assigns to the value chosen.
+        let no = self.parse_conditional()?;
         Ok(Expr::If(Box::new(cond), Box::new(yes), Some(Box::new(no))))
     }
 
@@ -1124,13 +1261,7 @@ impl Parser {
     fn parse_prefix_step(&mut self, delta: i8) -> Result<Expr, String> {
         self.advance();
         let target = self.parse_unary()?;
-        if is_place(&target) {
-            return Ok(Expr::PlaceStep(Box::new(target), delta, true));
-        }
-        let Some(name) = assigned_name(&target).map(str::to_string) else {
-            return Err("expected variable after ++ or --".to_string());
-        };
-        Ok(after_target(target, Expr::Step(name, delta, true)))
+        prefix_step(target, delta)
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
@@ -1141,6 +1272,8 @@ impl Parser {
                 Some(Tok::LParen) => {
                     // Function call
                     if let Expr::Var(name) = expr {
+                        // A function may share its name with a `static`.
+                        let name = name.split('\0').next().unwrap_or_default().to_string();
                         self.advance();
                         let args = self.parse_args()?;
                         self.expect(Tok::RParen)?;
@@ -1187,10 +1320,12 @@ impl Parser {
                     } else {
                         -1
                     };
-                    expr = match &expr {
-                        Expr::Var(name) => Expr::Step(name.clone(), delta, false),
-                        place if is_place(place) => Expr::PlaceStep(Box::new(expr), delta, false),
-                        _ => break,
+                    expr = match postfix_step(expr, delta) {
+                        Ok(stepped) => stepped,
+                        Err(unchanged) => {
+                            expr = unchanged;
+                            break;
+                        }
                     };
                     self.advance();
                 }
@@ -1219,7 +1354,7 @@ impl Parser {
                     _ => Err("expected object type name".to_string()),
                 }
             }
-            Some(Tok::Ident(s)) => Ok(Expr::Var(s)),
+            Some(Tok::Ident(s)) => Ok(Expr::Var(self.files.name(&s))),
             Some(Tok::LParen) => {
                 let expr = self.parse_statement()?;
                 self.expect(Tok::RParen)?;
@@ -1258,8 +1393,14 @@ pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
 
 /// The statements of `src`, grouped by the line they begin on.
 pub fn parse_lines(src: &str) -> Result<Vec<Vec<Expr>>, String> {
+    parse_within(src, &mut StaticNames::default())
+}
+
+/// `parse_lines` of code within a file's `static` names, which it may change.
+pub fn parse_within(src: &str, files: &mut StaticNames) -> Result<Vec<Vec<Expr>>, String> {
     let (toks, lines) = lex_lines(src)?;
     let mut parser = Parser::new(toks, lines);
+    parser.files = files.clone();
     let mut exprs: Vec<Vec<Expr>> = Vec::new();
 
     while parser.peek().is_some() {
@@ -1289,7 +1430,117 @@ pub fn parse_lines(src: &str) -> Result<Vec<Vec<Expr>>, String> {
         }
     }
 
+    *files = parser.files;
     Ok(exprs)
+}
+
+/// Whether `body` declares `name` global, ending a file's `static` of it.
+fn statics_ended(body: &Expr, name: &str) -> bool {
+    match body {
+        Expr::Global(names) => names.iter().any(|(n, _)| n == name),
+        Expr::Decl(Scope::Global, vars) => vars.iter().any(|(n, _)| n == name),
+        Expr::Block(items) => items.iter().any(|e| statics_ended(e, name)),
+        Expr::If(_, then, other) => {
+            statics_ended(then, name) || other.as_ref().is_some_and(|e| statics_ended(e, name))
+        }
+        _ => false,
+    }
+}
+
+/// `++x` and `--x`. As in calc, a prefix step goes before the postfix steps
+/// of the same operand, as in `++++a++++`.
+fn prefix_step(target: Expr, delta: i8) -> Result<Expr, String> {
+    match target {
+        Expr::Step(name, after, false) => {
+            let first = Expr::Step(name.clone(), delta, true);
+            Ok(Expr::Block(vec![first, Expr::Step(name, after, false)]))
+        }
+        Expr::Block(mut items) if matches!(items.last(), Some(Expr::Step(_, _, false))) => {
+            let after = items.pop().unwrap_or(Expr::Block(Vec::new()));
+            let before = match items.pop() {
+                Some(only) if items.is_empty() => only,
+                last => {
+                    items.extend(last);
+                    Expr::Block(items)
+                }
+            };
+            let stepped = prefix_step(before, delta)?;
+            Ok(Expr::Block(vec![stepped, after]))
+        }
+        place if is_place(&place) => Ok(Expr::PlaceStep(Box::new(place), delta, true)),
+        // `++a[i]++`: step once by both, so that the place is found only once.
+        Expr::PlaceStep(place, after, false) => {
+            let both = Expr::PlaceStep(place, after.saturating_add(delta), false);
+            let first = Expr::Number(delta.to_string());
+            Ok(Expr::Binary(BinOp::Add, Box::new(both), Box::new(first)))
+        }
+        target => {
+            let Some(name) = assigned_name(&target).map(str::to_string) else {
+                return Err("expected variable after ++ or --".to_string());
+            };
+            Ok(after_target(target, Expr::Step(name, delta, true)))
+        }
+    }
+}
+
+/// `x++` and `x--`, or `x` back when it cannot be stepped. Further steps add
+/// up, the value staying the one before them all.
+fn postfix_step(target: Expr, delta: i8) -> Result<Expr, Expr> {
+    match target {
+        Expr::Step(name, before, false) => {
+            Ok(Expr::Step(name, before.saturating_add(delta), false))
+        }
+        Expr::PlaceStep(place, before, false) => {
+            Ok(Expr::PlaceStep(place, before.saturating_add(delta), false))
+        }
+        Expr::Block(mut items) if matches!(items.last(), Some(Expr::Step(_, _, false))) => {
+            if let Some(Expr::Step(_, before, _)) = items.last_mut() {
+                *before = before.saturating_add(delta);
+            }
+            Ok(Expr::Block(items))
+        }
+        Expr::Var(name) => Ok(Expr::Step(name, delta, false)),
+        place if is_place(&place) => Ok(Expr::PlaceStep(Box::new(place), delta, false)),
+        target => match assigned_name(&target).map(str::to_string) {
+            Some(name) => Ok(after_target(target, Expr::Step(name, delta, false))),
+            None => Err(target),
+        },
+    }
+}
+
+/// Whether `expr` picks one of two variables.
+fn assignable_choice(expr: &Expr) -> bool {
+    let target = |e: &Expr| assigned_name(e).is_some() || assignable_choice(e);
+    match expr {
+        Expr::If(_, yes, Some(no)) => target(yes) && target(no),
+        Expr::Binary(BinOp::Or | BinOp::And, a, b) => target(a) && target(b),
+        _ => false,
+    }
+}
+
+/// `expr op= value`, where `expr` is one that `assignable_choice` accepts.
+fn assign_choice(expr: Expr, op: Option<BinOp>, value: Expr) -> Expr {
+    let choose = |c: Expr, yes: Expr, no: Expr| {
+        let yes = assign_choice(yes, op, value.clone());
+        let no = assign_choice(no, op, value.clone());
+        Expr::If(Box::new(c), Box::new(yes), Some(Box::new(no)))
+    };
+    match expr {
+        Expr::If(c, yes, Some(no)) => choose(*c, *yes, *no),
+        Expr::Binary(BinOp::Or, a, b) => choose((*a).clone(), *a, *b),
+        Expr::Binary(BinOp::And, a, b) => choose((*a).clone(), *b, *a),
+        target => {
+            let name = assigned_name(&target).unwrap_or_default().to_string();
+            let value = match op {
+                Some(op) => {
+                    let var = Box::new(Expr::Var(name.clone()));
+                    Expr::Compound(op, var, Box::new(value))
+                }
+                None => value,
+            };
+            after_target(target, Expr::Assign(name, Box::new(value)))
+        }
+    }
 }
 
 /// The variable that `expr` leaves assignable, as in `(a = 3) = 4` or `++++a`.
@@ -1305,6 +1556,7 @@ fn assigned_name(expr: &Expr) -> Option<&str> {
 pub fn is_place(expr: &Expr) -> bool {
     match expr {
         Expr::Deref(_) => true,
+        Expr::Call(name, args) => name == "param" && args.len() == 1,
         Expr::Index(base, _) | Expr::Flat(base, _) | Expr::Member(base, _) => {
             matches!(**base, Expr::Var(_)) || is_place(base)
         }

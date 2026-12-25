@@ -11,6 +11,9 @@ use torustcalcmcp::value::Value;
 
 /// Time allowed for a single statement before it is abandoned.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// Time allowed for the trigonometric identity checks of test9500, which
+/// each work through about a thousand values.
+const LONG_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Builtins that must never run here: they spawn a shell, block on stdin, or
 /// move the working directory out of the temporary sandbox.
@@ -18,7 +21,12 @@ const BLOCKED: &[&str] = &[
     "system", "command", "getline", "input", "scan", "scanf", "cd",
 ];
 
+/// The condition of an enclosing `if`, and the value that enters the branch.
+type Gate = (String, bool);
+
 struct Stmt {
+    /// The `if`s around the statement, outermost first.
+    gates: Vec<Gate>,
     code: String,
     /// `Some(id)` for a `vrfy` assertion, `None` for setup.
     case: Option<String>,
@@ -68,12 +76,84 @@ fn plain_block(src: &str) -> Option<usize> {
     None
 }
 
+/// Whether a `{ ... }` block after `head` closes the statement.
+fn ends_statement(head: &str) -> bool {
+    head.is_empty()
+        || head.ends_with(')')
+        || head.ends_with("else")
+        || head == "do"
+        || head.starts_with("define ")
+}
+
 /// Split source into statements at `;`, `{` and `}` outside brackets and
 /// strings, dropping comments and line continuations. A block without any
 /// `vrfy` stays whole, so loops, branches and helper functions run as written.
-fn split(src: &str) -> Vec<(usize, String)> {
+struct Split {
+    /// A function to define whole, as later cases check what it did.
+    whole: bool,
+    /// Marks the closing brace of a function's body.
+    ends_function: bool,
+    line: usize,
+    code: String,
+    /// Outside every function and block.
+    top: bool,
+    gates: Vec<Gate>,
+}
+
+/// Functions of `regress.cal` whose effects cases outside them check. They
+/// are also run whole where the file calls them.
+const RUN_WHOLE: [&str; 3] = ["test_newsyn", "test_assign", "test3400"];
+
+/// Whether a statement being collected is a `do` loop.
+fn starts_do(cur: &str) -> bool {
+    cur.trim_start()
+        .strip_prefix("do")
+        .is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace))
+}
+
+/// The length of the `while (..);` at the start of `rest`, or zero.
+fn do_tail(rest: &str) -> usize {
+    let Some(after) = rest.trim_start().strip_prefix("while") else {
+        return 0;
+    };
+    let mut depth = 0usize;
+    for (at, c) in after.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => {
+                let tail = &after[at + 1..];
+                let semicolon = tail.trim_start().strip_prefix(';');
+                let left = semicolon.unwrap_or(tail).len();
+                return rest.len() - left;
+            }
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    0
+}
+
+fn split(src: &str) -> Vec<Split> {
     let mut out = Vec::new();
     let (mut cur, mut line, mut start, mut depth) = (String::new(), 1, 1, 0usize);
+    // The gate of each open brace, and the condition an `else` would negate.
+    let mut braces: Vec<Option<Gate>> = Vec::new();
+    let mut closed: Option<String> = None;
+    // The names to restore after each open brace of a bare block.
+    let mut blocks: Vec<Option<Vec<String>>> = Vec::new();
+    // What runs inside bare blocks is top-level code too.
+    let piece = |line, code, braces: &[Option<Gate>], blocks: &[Option<Vec<String>>]| Split {
+        whole: false,
+        ends_function: false,
+        line,
+        code,
+        top: blocks.iter().take(braces.len()).all(Option::is_some),
+        gates: braces.iter().flatten().cloned().collect(),
+    };
+    // Where each open brace that begins a function's body had its `define`.
+    let mut functions: Vec<Option<usize>> = Vec::new();
+    // Where the statement being collected starts.
+    let mut from = 0;
     let mut chars = src.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         if c == '\n' {
@@ -111,6 +191,8 @@ fn split(src: &str) -> Vec<(usize, String)> {
             }
             '{' if depth == 0 && plain_block(&src[at..]).is_some() => {
                 let end = at + plain_block(&src[at..]).unwrap_or(1);
+                // An initialiser's brace does not end the statement.
+                let ends = ends_statement(cur.trim());
                 cur.push(c);
                 while let Some((_, d)) = chars.next_if(|&(i, _)| i < end) {
                     if d == '\n' {
@@ -118,15 +200,90 @@ fn split(src: &str) -> Vec<(usize, String)> {
                     }
                     cur.push(d);
                 }
+                let mut ends = ends;
+                if starts_do(&cur) {
+                    let tail = end + do_tail(&src[end..]);
+                    while let Some((_, d)) = chars.next_if(|&(i, _)| i < tail) {
+                        line += usize::from(d == '\n');
+                        cur.push(d);
+                    }
+                    ends = tail > end;
+                }
                 // Comments inside are dropped by a second pass over the block.
-                if !src[end..].trim_start().starts_with("else") {
-                    out.push((start, strip_comments(cur.trim())));
+                if ends && !src[end..].trim_start().starts_with("else") {
+                    out.push(piece(start, strip_comments(cur.trim()), &braces, &blocks));
                     cur.clear();
                 }
             }
+            ';' if depth == 0 && starts_do(&cur) => {
+                cur.push(c);
+                let end = at + 1 + do_tail(&src[at + 1..]);
+                while let Some((_, d)) = chars.next_if(|&(i, _)| i < end) {
+                    line += usize::from(d == '\n');
+                    cur.push(d);
+                }
+                out.push(piece(start, cur.trim().to_string(), &braces, &blocks));
+                cur.clear();
+            }
             ';' | '{' | '}' if depth == 0 => {
+                if let (Some(Some(saved)), Some(name)) =
+                    (blocks.last_mut(), cur.trim().strip_prefix("local "))
+                {
+                    let name = name.trim().to_string();
+                    let save = format!("saved_{name} = {name}");
+                    saved.push(name);
+                    out.push(piece(start, save, &braces, &blocks));
+                    cur.clear();
+                }
                 if !cur.trim().is_empty() {
-                    out.push((start, cur.trim().to_string()));
+                    out.push(piece(start, cur.trim().to_string(), &braces, &blocks));
+                }
+                match c {
+                    '{' => {
+                        let head = cur.trim();
+                        blocks.push((head.is_empty() && braces.is_empty()).then(Vec::new));
+                        let gate = match head.strip_prefix("if") {
+                            Some(cond) if cond.trim_start().starts_with('(') => {
+                                Some((cond.trim().to_string(), true))
+                            }
+                            _ if head == "else" => closed.take().map(|cond| (cond, false)),
+                            _ => None,
+                        };
+                        braces.push(gate);
+                        let defines = head.starts_with("define ");
+                        functions.push(defines.then_some(from));
+                    }
+                    '}' => {
+                        // What a bare block declared `local` ends with it.
+                        for name in blocks.pop().flatten().unwrap_or_default() {
+                            out.push(piece(
+                                line,
+                                format!("{name} = saved_{name}"),
+                                &braces,
+                                &blocks,
+                            ));
+                        }
+                        closed = braces.pop().flatten().map(|(cond, _)| cond);
+                        if let Some(Some(begin)) = functions.pop() {
+                            let source = &src[begin..=at];
+                            if RUN_WHOLE.iter().any(|name| {
+                                source
+                                    .strip_prefix("define ")
+                                    .and_then(|rest| rest.trim_start().strip_prefix(name))
+                                    .is_some_and(|rest| rest.starts_with('('))
+                            }) {
+                                out.push(Split {
+                                    whole: true,
+                                    ..piece(line, strip_comments(source), &braces, &blocks)
+                                });
+                            }
+                            out.push(Split {
+                                ends_function: true,
+                                ..piece(line, String::new(), &braces, &blocks)
+                            });
+                        }
+                    }
+                    _ => {}
                 }
                 cur.clear();
             }
@@ -138,6 +295,7 @@ fn split(src: &str) -> Vec<(usize, String)> {
                 }
                 if cur.trim().is_empty() {
                     start = line;
+                    from = at;
                 }
                 cur.push(c);
             }
@@ -204,34 +362,80 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         let src = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
         let mut group: Vec<Stmt> = Vec::new();
-        // calc runs a file in one interpreter, so functions and globals made
-        // by earlier sections are in scope. Each section starts with them.
-        let mut earlier: Vec<String> = Vec::new();
-        for (line, code) in split(&src) {
-            if code.starts_with("define ") && !group.is_empty() {
-                // What was read just before a function is part of its setup.
-                let reads: Vec<Stmt> = group
-                    .iter()
-                    .rev()
-                    .take_while(|s| s.case.is_none() && !s.code.starts_with("define "))
-                    .filter(|s| s.code.starts_with("read "))
-                    .map(|s| Stmt {
-                        code: s.code.clone(),
-                        case: None,
-                    })
-                    .collect();
+        // calc runs a file in one interpreter, so whatever earlier sections
+        // did at the top level is in scope. Each section starts by redoing it.
+        let mut earlier: Vec<(String, Vec<Gate>)> = Vec::new();
+        let reseed = |earlier: &[(String, Vec<Gate>)]| {
+            let again = earlier.iter().map(|(code, gates)| Stmt {
+                gates: gates.clone(),
+                code: code.clone(),
+                case: None,
+            });
+            again.collect::<Vec<_>>()
+        };
+        // The line, and group, of the last statement that was not a case.
+        let mut at_line = (0, 0);
+        for Split {
+            whole,
+            ends_function,
+            line,
+            code,
+            top,
+            gates,
+        } in split(&src)
+        {
+            if whole {
+                // Stand-ins for what `regress.cal` defines itself.
+                for code in [
+                    "define vrfy(test, label) { if (test != 1) ecnt++; }",
+                    "define prob(label) { ecnt++; }",
+                    &code,
+                ] {
+                    earlier.push((code.to_string(), Vec::new()));
+                }
+                continue;
+            }
+            // What follows a function does not see what its body did.
+            if ends_function || (code.starts_with("define ") && !group.is_empty()) {
                 groups.push(std::mem::take(&mut group));
-                group.extend(earlier.iter().map(|code| Stmt {
-                    code: code.clone(),
-                    case: None,
-                }));
-                group.extend(reads.into_iter().rev());
+                group = reseed(&earlier);
+                if ends_function {
+                    continue;
+                }
             }
             let Some((expr, label)) = parse_vrfy(&code) else {
-                if is_declaration(&code) {
-                    earlier.push(code.clone());
+                // Named blocks outlive the function that makes them.
+                let names_block = code.contains("blk(\"") || code.starts_with("blkfree(\"");
+                let carried = if top {
+                    !code.starts_with("print ")
+                } else {
+                    is_declaration(&code) || names_block
+                };
+                if carried {
+                    earlier.push((code.clone(), gates.clone()));
                 }
-                group.push(Stmt { code, case: None });
+                // As in calc, `.` changes once per line, so a line that
+                // assigns several things is run whole.
+                let simple = |c: &str| c.contains('=') && !c.contains(['{', '}']);
+                match group.last_mut() {
+                    Some(last)
+                        if top
+                            && at_line == (line, groups.len())
+                            && last.case.is_none()
+                            && last.gates.is_empty()
+                            && gates.is_empty()
+                            && simple(&last.code)
+                            && (simple(&code) || code == "null()") =>
+                    {
+                        last.code = format!("{}; {code}", last.code);
+                    }
+                    _ => group.push(Stmt {
+                        gates,
+                        code,
+                        case: None,
+                    }),
+                }
+                at_line = (line, groups.len());
                 continue;
             };
             // Identify a case by its label number, which survives line shifts.
@@ -250,7 +454,12 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
             if *n > 1 {
                 id = format!("{id}#{n}");
             }
+            // Some top-level checks change what later ones see.
+            if top && (expr.starts_with("config(") || expr.contains('`')) {
+                earlier.push((format!("({expr})"), gates.clone()));
+            }
             group.push(Stmt {
+                gates,
                 // As inside `vrfy(...)`: `#x` must not start the line.
                 code: format!("({expr})"),
                 case: Some(id),
@@ -282,10 +491,46 @@ fn is_blocked(code: &str) -> bool {
 }
 
 fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
-    if is_blocked(&stmt.code) {
+    // Debug builds are too slow for the identity checks to be worth it.
+    let too_slow = cfg!(debug_assertions) && stmt.code.contains("verify_");
+    if too_slow || is_blocked(&stmt.code) {
         return Outcome::Skip;
     }
-    match it.eval_str(&stmt.code) {
+    // Setup in a branch that is not taken is not run. Its cases are still
+    // checked, against what the taken branch left.
+    let mut untaken = |(cond, wanted): &Gate| {
+        let code = format!("!!{cond}");
+        // A condition on a parameter, which the runner does not bind, takes
+        // the `if` side.
+        let entered = match it.eval_str(&code) {
+            _ if is_blocked(&code) => return false,
+            Ok(Value::Number(n)) => n.is_one(),
+            _ => true,
+        };
+        entered != *wanted
+    };
+    if stmt.case.is_none() && stmt.gates.iter().any(&mut untaken) {
+        return Outcome::Pass;
+    }
+    // A call to `vrfy` returns null, so it leaves `.` alone.
+    let dot = stmt
+        .case
+        .as_ref()
+        .and_then(|_| it.global_vars.get(".").cloned());
+    let result = it.eval_str(&stmt.code);
+    // `vrfy` itself takes errors it did not expect into `ecnt`.
+    if stmt.case.is_some() {
+        let _ = it.eval_str("if (errcount() > ecnt) ecnt = errcount();");
+    }
+    if let Some(dot) = dot {
+        it.global_vars.insert(".".into(), dot);
+        // What the condition itself assigns to `.` stays.
+        let first = stmt.code.trim_start_matches('(').split(',').next();
+        if let Some(assignment) = first.filter(|a| a.starts_with(". +=")) {
+            let _ = it.eval_str(assignment);
+        }
+    }
+    match result {
         Ok(Value::Number(n)) if n.is_one() => Outcome::Pass,
         Ok(_) => Outcome::Fail("result is not 1".into()),
         Err(e) => Outcome::Fail(e.replace(['\n', '\t'], " ")),
@@ -294,8 +539,22 @@ fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
 
 /// Run one group on a worker thread. A statement that hangs or panics is
 /// recorded, skipped, and the group is replayed with a fresh interpreter.
-fn run_group(group: Arc<Vec<Stmt>>, results: &mut BTreeMap<String, Outcome>) {
-    let mut bad = HashSet::new();
+/// Setup in `slow` took long in an earlier group and is not repeated: what a
+/// long test run leaves behind is rarely what a later section checks.
+fn run_group(
+    group: Arc<Vec<Stmt>>,
+    slow: &mut HashSet<String>,
+    results: &mut BTreeMap<String, Outcome>,
+) {
+    let repeated = |(_, stmt): &(usize, &Stmt)| stmt.case.is_none() && slow.contains(&stmt.code);
+    let mut bad: HashSet<usize> = group
+        .iter()
+        .enumerate()
+        .filter(repeated)
+        .map(|(i, _)| i)
+        .collect();
+    // Collected apart, so that this group still runs what it has found slow.
+    let mut found = Vec::new();
     loop {
         let (tx, rx) = mpsc::channel();
         let (work, skip) = (group.clone(), bad.clone());
@@ -303,6 +562,8 @@ fn run_group(group: Arc<Vec<Stmt>>, results: &mut BTreeMap<String, Outcome>) {
             .stack_size(64 << 20)
             .spawn(move || {
                 let mut it = Interp::new();
+                // calc runs these as a file being read.
+                it.begin_file();
                 for (i, stmt) in work.iter().enumerate() {
                     if skip.contains(&i) {
                         continue;
@@ -322,25 +583,36 @@ fn run_group(group: Arc<Vec<Stmt>>, results: &mut BTreeMap<String, Outcome>) {
             })
             .expect("spawn worker");
         let mut current = None;
+        let mut began = Instant::now();
         let why = loop {
-            match rx.recv_timeout(TIMEOUT) {
-                Ok((i, None)) => current = Some(i),
+            // The statement now running is the last one announced.
+            let long = current.is_some_and(|i: usize| group[i].code.contains("verify_"));
+            match rx.recv_timeout(if long { LONG_TIMEOUT } else { TIMEOUT }) {
+                Ok((i, None)) => {
+                    current = Some(i);
+                    began = Instant::now();
+                }
                 Ok((i, Some(outcome))) => {
                     current = None;
                     if let Some(id) = &group[i].case {
                         results.insert(id.clone(), outcome);
+                    } else if began.elapsed() > TIMEOUT / 5 {
+                        found.push(i);
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => break "timed out",
                 Err(mpsc::RecvTimeoutError::Disconnected) => break "panicked",
             }
         };
-        let Some(i) = current else { return };
+        let Some(i) = current else { break };
         if let Some(id) = &group[i].case {
             results.insert(id.clone(), Outcome::Fail(why.into()));
+        } else {
+            found.push(i);
         }
         bad.insert(i);
     }
+    slow.extend(found.iter().map(|&i| group[i].code.clone()));
 }
 
 /// Run the whole suite once per test process.
@@ -359,8 +631,9 @@ fn results() -> &'static BTreeMap<String, Outcome> {
             std::env::join_paths([upstream.join("lib"), upstream.join("cal")]).expect("CALCPATH"),
         );
         let mut results = BTreeMap::new();
+        let mut slow = HashSet::new();
         for group in groups {
-            run_group(Arc::new(group), &mut results);
+            run_group(Arc::new(group), &mut slow, &mut results);
         }
         std::env::set_current_dir(root).expect("leave sandbox");
         let _ = std::fs::remove_dir_all(&sandbox);

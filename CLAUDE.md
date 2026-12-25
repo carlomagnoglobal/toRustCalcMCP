@@ -831,6 +831,10 @@ of `README.md`, add tests, and re-run the §3 smoke tests.
    - ✅ The upstream runner gives each section the file's earlier functions and globals
    - ⬜ Failures are grouped in `BACKLOG.md`
 
+### 17.19 Remaining upstream failures — 3,582 of 3,753 pass
+   - ✅ `goto`, file-level `static`, `param(n) =`, `fscanf` into variables, complex inverse versines
+   - ⬜ What is left is grouped in `BACKLOG.md`
+
 ## 100% Coverage Achieved
 
 **Final Statistics:**

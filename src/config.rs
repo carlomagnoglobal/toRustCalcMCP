@@ -67,6 +67,8 @@ pub struct Config {
     pub fullzero: bool,
     /// `1 / 2` rather than `1/2`.
     pub fraction_space: bool,
+    /// Spaces around the sign of a complex number.
+    pub complex_space: bool,
     /// calc's rounding mode for printing.
     pub outround: u32,
 }
@@ -89,6 +91,7 @@ impl Default for Config {
             fullzero: false,
             outround: 24,
             fraction_space: false,
+            complex_space: false,
         }
     }
 }
