@@ -1098,7 +1098,7 @@ fn test_srand() {
 fn test_srandom() {
     let mut it = Interp::new();
     // As in calc, the state before is returned, and it can be restored.
-    let result = it.eval_render("s = srandom(); x = srandom(999); x = srandom(s); srandom() == s");
+    let result = it.eval_render("s = srandom(); x = srandom(2^40); x = srandom(s); srandom() == s");
     assert_eq!(result.unwrap(), "1");
 }
 
@@ -1113,16 +1113,35 @@ fn test_rand() {
     assert!(val >= i32::MIN as i64 && val <= i32::MAX as i64);
 }
 
+/// Values taken from `calc` 2.15.1.0.
 #[test]
 fn test_random() {
     let mut it = Interp::new();
-    // Set seed to get deterministic results
-    it.eval_render("seed(1)").unwrap();
-    let result = it.eval_render("random()").unwrap();
-    // Should be approximately in [0, 1)
-    let clean = result.trim_start_matches('~');
-    let val: f64 = clean.parse().unwrap_or(-1.0);
-    assert!((0.0..1.0).contains(&val));
+    for (call, value) in [
+        ("random()", "9203168135432720454"),
+        ("x = randombit(-64); random(216091)", "198302"),
+        ("x = srandom(0, 7); random()", "17623806477073369676"),
+        ("x = srandom(2^40 + 3, 12); random(-46, 46)", "-25"),
+        (
+            "x = srandom(2^40, 2^35, 2^36, 5); randombit(70)",
+            "896492283626626968516",
+        ),
+        (
+            "x = srandom(0); random(5, 6); random()",
+            "5\n9203168135432720454",
+        ),
+    ] {
+        assert_eq!(it.eval_render(call).unwrap(), value, "{call}");
+    }
+    for call in [
+        "srandom(5)",
+        "srandom(-1)",
+        "srandom(0, 21)",
+        "srandom(0, 2^32 + 3)",
+        "random(0)",
+    ] {
+        assert!(it.eval_render(call).is_err(), "{call}");
+    }
 }
 
 #[test]
@@ -5096,7 +5115,9 @@ fn test_random_ranges() {
 #[test]
 fn test_generator_state_and_new_random_forms() {
     assert_eq!(
-        render("s = srandom(); x = rand(1000000); t = srandom(s); rand(1000000) == x; israndom(s)"),
+        render(
+            "s = srandom(); x = random(1000000); t = srandom(s); random(1000000) == x; israndom(s)"
+        ),
         "1\n1"
     );
     assert_eq!(

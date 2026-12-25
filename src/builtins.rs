@@ -1,6 +1,7 @@
 //! Builtin functions (~40 of them).
 
 use crate::block::{self, copy_into, Block};
+use crate::blum::{self, Blum};
 use crate::config::{Config, Mode};
 use crate::errors;
 use crate::eval::Interp;
@@ -1328,7 +1329,7 @@ fn f_zeta(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(number::zeta(n(a, 0)?, &eps)?))
 }
 
-/// Whether `rand`, `srand` and `randbit` are calc's: a digits file is named, or
+/// Whether `rand`, `srand` and `randbit` are calc's: calc's `zrand.c` is named, or
 /// `srand` has been given a table.
 fn uses_calc_rand(it: &Interp) -> bool {
     it.calc_rand.is_some() || std::env::var_os(rand::DIGITS_VARIABLE).is_some()
@@ -1346,7 +1347,7 @@ fn rand_defaults(it: &mut Interp) -> Result<Rc<rand::Defaults>, String> {
 /// The generator in use, starting it as `srand(0)` would.
 fn calc_rand(it: &mut Interp) -> Result<&mut rand::Generator, String> {
     if it.calc_rand.is_none() {
-        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0])?);
+        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0], rand::FIRST_RUN)?);
     }
     it.calc_rand
         .as_mut()
@@ -1419,17 +1420,23 @@ fn in_range(name: &str, it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(integer(low + offset))
 }
 
-// Random float [0, 1), or an integer in a range
+/// calc's `random([[min,] beyond])`, from its Blum-Blum-Shub generator.
 fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("random", a, 0, 2)?;
-    if !a.is_empty() {
-        return in_range("random", it, a);
+    let (low, beyond) = match a.len() {
+        0 => return Ok(integer(it.blum.bits(64))),
+        1 => (BigInt::from(0), int(a, 0)?),
+        _ => (int(a, 0)?, int(a, 1)?),
+    };
+    let span = beyond - &low;
+    if !span.is_positive() || span.bits() > MAX_RANDOM_BITS {
+        return Err("random: range out of bounds".to_string());
     }
-    let r = number::random(&mut it.rng_seed);
-    Num::from_float(r)
-        .ok_or_else(|| "random: non-finite result".to_string())
-        .map(Value::Number)
+    Ok(integer(low + it.blum.below(&span)))
 }
+
+/// More random bits than this at once are refused.
+const MAX_RANDOM_BITS: u64 = 1_000_000;
 
 // Random bit
 fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -1469,7 +1476,7 @@ fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 /// calc's `srand([seed, table or state])`, returning the state before. An
-/// integer seed without a digits file seeds the port's own generator.
+/// integer seed without calc's `zrand.c` seeds the port's own generator.
 fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("srand", a, 0, 1)?;
     let table = |items: &[Value]| {
@@ -1483,11 +1490,17 @@ fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         };
         items.iter().map(low).collect::<Result<Vec<_>, _>>()
     };
+    // The state before, where there is one: only a given table, or calc's
+    // `zrand.c`, gives calc's generator.
+    if uses_calc_rand(it) {
+        calc_rand(it)?;
+    }
+    let left = it.calc_rand.as_ref().map_or(rand::FIRST_RUN, |g| g.left());
     let next = match a.first() {
         None => return Ok(Value::Rand(Box::new(calc_rand(it)?.clone()))),
         Some(Value::Rand(state)) => (**state).clone(),
-        Some(Value::List(items)) => rand::Generator::new(&table(items)?)?,
-        Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?)?,
+        Some(Value::List(items)) => rand::Generator::new(&table(items)?, left)?,
+        Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?, left)?,
         Some(_) if !uses_calc_rand(it) => return f_seed(it, a),
         Some(_) => {
             let seed = int(a, 0)?;
@@ -1495,33 +1508,64 @@ fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 return Err("srand: negative seeds are reserved".to_string());
             }
             let chunks = seed.magnitude().to_u64_digits();
-            rand_defaults(it)?.seeded(&chunks)?
+            rand_defaults(it)?.seeded(&chunks, left)?
         }
     };
-    // Without a digits file there may be no state before this one.
-    if uses_calc_rand(it) {
-        calc_rand(it)?;
-    }
     let old = it.calc_rand.replace(next);
     Ok(old.map_or(Value::Null, |state| Value::Rand(Box::new(state))))
 }
-/// `srandom([seed or state])`, returning the state before. It works on the
-/// port's own generator, so the numbers are not `calc`'s.
+/// calc's `srandom([seed or state])`, `srandom(seed, modulus or 1 to 20)` and
+/// `srandom(seed, p, q, trials)`, returning the state before.
 fn f_srandom(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("srandom", a, 0, 1)?;
-    let before = Value::Random(it.rng_seed);
-    match a.first() {
-        None => {}
-        Some(Value::Random(state)) => it.rng_seed = *state,
-        Some(_) => {
-            let seed = int(a, 0)?;
-            // Zero gives the state the program started with.
-            it.rng_seed = match seed.magnitude().iter_u64_digits().next() {
-                None => crate::eval::FIRST_SEED,
-                Some(low) => low,
-            };
-        }
+    argc_range("srandom", a, 0, 4)?;
+    if a.len() == 3 {
+        return Err("srandom: takes 0, 1, 2 or 4 arguments".to_string());
     }
+    let before = Value::Random(Box::new(it.blum.clone()));
+    if let [Value::Random(state)] = a {
+        it.blum = (**state).clone();
+        return Ok(before);
+    }
+    if a.is_empty() {
+        return Ok(before);
+    }
+    let limit = BigInt::from(1u64 << 32);
+    let seed = int(a, 0)?;
+    if !seed.is_zero() && seed < limit {
+        return Err("srandom: the seed must be 0 or at least 2^32".to_string());
+    }
+    let mut next = match a.len() {
+        1 if seed.is_zero() => Blum::default(),
+        1 => it.blum.clone(),
+        2 => {
+            let modulus = int(a, 1)?;
+            if modulus < limit {
+                let at = modulus
+                    .to_usize()
+                    .filter(|k| (1..=blum::PREDEFINED).contains(k));
+                Blum::numbered(at.ok_or("srandom: a small modulus must be from 1 to 20")?)
+            } else if &modulus % 4u32 != BigInt::from(1) {
+                return Err("srandom: the modulus must be 1 mod 4".to_string());
+            } else {
+                Blum::with_modulus(modulus.magnitude().clone())
+            }
+        }
+        _ => {
+            let trials = int(a, 3)?.to_i64().filter(|t| t.abs() < 1 << 24);
+            let trials = trials.ok_or("srandom: too many trials")?;
+            // Both primes are 3 mod 4.
+            let prime = |from: BigInt| {
+                let skip = BigInt::from(0);
+                number::nextcand(&from, trials, &skip, &BigInt::from(3), &BigInt::from(4))
+            };
+            let modulus = prime(int(a, 1)?)? * prime(int(a, 2)?)?;
+            Blum::with_modulus(modulus.magnitude().clone())
+        }
+    };
+    if !seed.is_zero() {
+        next.reseed(seed.magnitude());
+    }
+    it.blum = next;
     Ok(before)
 }
 
@@ -5908,28 +5952,18 @@ fn f_setbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // randombit([n]): integer made of n random bits (default 1)
 fn f_randombit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("randombit", a, 0, 1)?;
-    let bits = if a.is_empty() {
-        1
-    } else {
-        let count = int(a, 0)?;
-        // A negative count skips that many bits and returns how many.
-        if count.is_negative() {
-            let skip = count.magnitude().to_u64().filter(|&n| n <= 100_000);
-            for _ in 0..skip.ok_or("randombit: n too large")? {
-                number::randbit(&mut it.rng_seed);
-            }
-            return Ok(integer(-count));
-        }
-        count.to_u64().ok_or("randombit: n out of range")?
+    let count = match a.len() {
+        0 => BigInt::from(1),
+        _ => int(a, 0)?,
     };
-    if bits > 100_000 {
-        return Err("randombit: n too large".to_string());
+    let size = count.magnitude().to_u64().filter(|&n| n <= MAX_RANDOM_BITS);
+    let size = size.ok_or("randombit: count too large")?;
+    // A negative count skips that many bits and returns how many.
+    if count.is_negative() {
+        it.blum.skip(size);
+        return Ok(integer(-count));
     }
-    let mut acc = BigInt::from(0);
-    for _ in 0..bits {
-        acc = (acc << 1) | BigInt::from(number::randbit(&mut it.rng_seed));
-    }
-    Ok(Value::Number(Num::from_integer(acc)))
+    Ok(integer(it.blum.bits(size)))
 }
 
 // Simple primality test (trial division for small primes, then test a few bases)

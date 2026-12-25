@@ -679,7 +679,7 @@ fn upstream_worker() {
         return;
     };
     let cal = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/upstream/cal");
-    let mut groups = load(&cal);
+    let groups = load(&cal);
     let mut results = BTreeMap::new();
     let mut slow = HashSet::new();
     for unit in work.split(',') {
