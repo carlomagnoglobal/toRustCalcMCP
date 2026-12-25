@@ -86,6 +86,8 @@ fn ends_statement(head: &str) -> bool {
 /// strings, dropping comments and line continuations. A block without any
 /// `vrfy` stays whole, so loops, branches and helper functions run as written.
 struct Split {
+    /// Marks the closing brace of a function's body.
+    ends_function: bool,
     line: usize,
     code: String,
     /// Outside every function and block.
@@ -132,11 +134,14 @@ fn split(src: &str) -> Vec<Split> {
     let mut blocks: Vec<Option<Vec<String>>> = Vec::new();
     // What runs inside bare blocks is top-level code too.
     let piece = |line, code, braces: &[Option<Gate>], blocks: &[Option<Vec<String>>]| Split {
+        ends_function: false,
         line,
         code,
         top: blocks.iter().take(braces.len()).all(Option::is_some),
         gates: braces.iter().flatten().cloned().collect(),
     };
+    // Which open braces begin a function's body.
+    let mut functions: Vec<bool> = Vec::new();
     let mut chars = src.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         if c == '\n' {
@@ -233,6 +238,7 @@ fn split(src: &str) -> Vec<Split> {
                             _ => None,
                         };
                         braces.push(gate);
+                        functions.push(head.starts_with("define "));
                     }
                     '}' => {
                         // What a bare block declared `local` ends with it.
@@ -245,6 +251,12 @@ fn split(src: &str) -> Vec<Split> {
                             ));
                         }
                         closed = braces.pop().flatten().map(|(cond, _)| cond);
+                        if functions.pop() == Some(true) {
+                            out.push(Split {
+                                ends_function: true,
+                                ..piece(line, String::new(), &braces, &blocks)
+                            });
+                        }
                     }
                     _ => {}
                 }
@@ -327,26 +339,37 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
         // calc runs a file in one interpreter, so whatever earlier sections
         // did at the top level is in scope. Each section starts by redoing it.
         let mut earlier: Vec<(String, Vec<Gate>)> = Vec::new();
+        let reseed = |earlier: &[(String, Vec<Gate>)]| {
+            let again = earlier.iter().map(|(code, gates)| Stmt {
+                gates: gates.clone(),
+                code: code.clone(),
+                case: None,
+            });
+            again.collect::<Vec<_>>()
+        };
         for Split {
+            ends_function,
             line,
             code,
             top,
             gates,
         } in split(&src)
         {
-            if code.starts_with("define ") && !group.is_empty() {
+            // What follows a function does not see what its body did.
+            if ends_function || (code.starts_with("define ") && !group.is_empty()) {
                 groups.push(std::mem::take(&mut group));
-                group.extend(earlier.iter().map(|(code, gates)| Stmt {
-                    gates: gates.clone(),
-                    code: code.clone(),
-                    case: None,
-                }));
+                group = reseed(&earlier);
+                if ends_function {
+                    continue;
+                }
             }
             let Some((expr, label)) = parse_vrfy(&code) else {
+                // Named blocks outlive the function that makes them.
+                let names_block = code.contains("blk(\"") || code.starts_with("blkfree(\"");
                 let carried = if top {
                     !code.starts_with("print ")
                 } else {
-                    is_declaration(&code)
+                    is_declaration(&code) || names_block
                 };
                 if carried {
                     earlier.push((code.clone(), gates.clone()));
@@ -373,6 +396,10 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
             *n += 1;
             if *n > 1 {
                 id = format!("{id}#{n}");
+            }
+            // Some top-level checks change what later ones see.
+            if top && (expr.starts_with("config(") || expr.contains('`')) {
+                earlier.push((format!("({expr})"), gates.clone()));
             }
             group.push(Stmt {
                 gates,
