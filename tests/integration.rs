@@ -4977,3 +4977,12 @@ fn test_initialisers_fill_in_order_and_matrix_squares() {
         "0\n1 + 2i\n-3 - 4i"
     );
 }
+
+#[test]
+fn test_logarithm_digits_and_reciprocals_of_division_by_zero() {
+    assert_eq!(render("ln(exp(6)); ln(exp(5)^16); log(1e66)"), "6\n80\n66");
+    assert_eq!(
+        render("e = 1/0\nx = 1/e; y = inverse(e); z = e^-3\nx; y; z"),
+        "0\n0\n0"
+    );
+}

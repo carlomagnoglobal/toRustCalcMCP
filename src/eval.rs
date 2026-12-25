@@ -1951,6 +1951,14 @@ impl Interp {
 
     /// Apply an operator other than `&&` and `||` to two values.
     pub fn binary_values(&mut self, op: BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        // As in calc, what `1/0` gives is taken for infinite: a number over
+        // it, or it to a negative power, is zero.
+        let infinite = |v: &Value| matches!(v, Value::Error(10001));
+        let over = op == BinOp::Div && matches!(lv, Value::Number(_)) && infinite(&rv);
+        let negative = matches!(&rv, Value::Number(n) if n.is_integer() && n < &Num::zero());
+        if over || (op == BinOp::Pow && infinite(&lv) && negative) {
+            return Ok(Value::Number(Num::zero()));
+        }
         // An error value propagates through every operator but `==` and `!=`.
         if !matches!(op, BinOp::Eq | BinOp::Ne) {
             if let Some(error) = [&lv, &rv].iter().find(|v| matches!(v, Value::Error(_))) {

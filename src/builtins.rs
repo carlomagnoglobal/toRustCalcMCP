@@ -2525,6 +2525,9 @@ fn f_det(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_inverse(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if let [Value::Error(10001)] = a {
+        return Ok(Value::Number(Num::zero()));
+    }
     argc("inverse", a, 1)?;
     match &a[0] {
         Value::List(rows) => {
