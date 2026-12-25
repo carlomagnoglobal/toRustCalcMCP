@@ -4,7 +4,7 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,497 of 3,753** pass in release, 254 fail, 2 are skipped.
+- Upstream: **3,535 of 3,753** pass in release, 216 fail, 2 are skipped.
 - Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
 - GitHub workflows CI and Release are disabled until January 2027, so PRs #19 to
   #21 and this branch have not been built on macOS.
@@ -22,28 +22,26 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## What still fails
 
-**Gaps in the port or its test runner: 37**
+**Gaps in the port or its test runner: 17**
 
 | Cases | Cause |
 |------:|-------|
-| 12 | 11 need addresses of numbers and strings (`&*a`), which depends on how `calc` shares and frees values; 1 is `++(*++p)++` |
-| 12 | the upstream runner: side effects of earlier cases and blocks are not replayed |
-| 4 | last digits of complex inverse functions, where `calc` itself rounds less accurately |
-| 3 | timeouts on huge complex or `pi()` powers |
-| 6 | one-offs: matrices and lists as association keys, `isfile(files(3))`, a `quit` inside `dotest`, `E_POWER_4`, `tnum++` |
+| 11 | addresses of numbers and strings (`&*a`), which depend on how `calc` shares and frees values |
+| 5 | the runner does not run braced functions, so what they assign or return is missing (5548, 5854-5863, 3407) |
+| 1 | 8703 runs `set8700.line`, which needs `protect()`, `strcpy`/`strncpy` into a value and the `#` operator |
 
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.
 
-**Not closable as things are: 217**
+**Not closable as things are: 199**
 
 | Cases | Why |
 |------:|-----|
 | 165 | need `random()` or RAND's digits |
-| 22 | builtins left out on purpose (`memsize name calclevel inputlevel calcpath saveval`) |
 | 12 | `sha1` and `hash()` of non-strings |
 | 5 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either |
 | 12 | `acovercos`, `ahacoversin`, `ahavercos`, `ahacovercos`: the port follows `calc help`, `calc` itself does otherwise |
+| 4 | the last digits expected are `calc`'s own rounding error, so they need its algorithm |
 | 1 | the text of `calc`'s error messages, which is in its LGPL source |
 
 ## Needs your decision
@@ -74,6 +72,10 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
   and it takes a rounding mode.
 - `getenv` of an unset variable and `sleep` return null; `putenv` returns 0.
 - An octet of a block is passed to a function by reference.
+- `memsize name calclevel inputlevel calcpath saveval` are new; `free(a, b)`
+  clears variables; `files(n)` gives the file, not its name.
+- `strprintf("%r", ..)` of a complex number gives both parts as fractions.
+- Any value can index an association.
 - `d2dm`, `d2dms`, `g2gm`, `g2gms`, `h2hm` and `h2hms` store into variables
   when given them; `d2r`, `r2d`, `g2r` and `r2g` multiply by pi exactly.
 - `config()` knows `calc`'s other items; `mod`, `quo`, `quomod`, `round`,
