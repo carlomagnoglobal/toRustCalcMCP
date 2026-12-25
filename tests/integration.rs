@@ -4961,3 +4961,19 @@ fn test_prefix_steps_after_headers_and_quiet_loops() {
     );
     assert_eq!(render("j = 0\nwhile (j < 3) j++\nj"), "3");
 }
+
+#[test]
+fn test_initialisers_fill_in_order_and_matrix_squares() {
+    assert_eq!(
+        render("mat A[3] = {1,2,3}; A = {A[0], A[2], A[1]}; A[1]; A[2]"),
+        "3\n3"
+    );
+    assert_eq!(
+        render("mat M[2,2] = {1,2,3,4}; S = ssq(M, M); S[0,0]; S[1,1]"),
+        "14\n44"
+    );
+    assert_eq!(
+        render("config(\"complex_space\", 1); 1+2i; -3-4i"),
+        "0\n1 + 2i\n-3 - 4i"
+    );
+}

@@ -343,6 +343,16 @@ impl Default for Interp {
     }
 }
 
+/// The elements a `{..}` initialiser fills.
+fn slots(value: &mut Value) -> Result<&mut Vec<Value>, String> {
+    match value {
+        Value::Matrix(m) => Ok(&mut m.data),
+        Value::Object(o) => Ok(&mut o.values),
+        Value::List(list) => Ok(list),
+        _ => Err("only a matrix, object or list takes {..}".to_string()),
+    }
+}
+
 /// Whether a statement only assigns. As in calc, such a statement prints
 /// nothing and its value does not become `.`.
 fn is_assignment(expr: &Expr) -> bool {
@@ -970,7 +980,14 @@ impl Interp {
     }
 
     /// `value` with successive elements replaced by the initialiser's items.
-    fn initialise(&mut self, mut value: Value, items: &[Option<Expr>]) -> Result<Value, String> {
+    /// `{..}` over `value`. As in calc, the elements are stored one at a time,
+    /// so a later one can read what an earlier one set in `into`.
+    fn initialise(
+        &mut self,
+        mut value: Value,
+        items: &[Option<Expr>],
+        into: Option<&Place>,
+    ) -> Result<Value, String> {
         if let Value::Block(b) = &value {
             for (at, item) in items.iter().enumerate() {
                 if let Some(e) = item {
@@ -981,23 +998,24 @@ impl Interp {
             }
             return Ok(value);
         }
-        let slots = match &mut value {
-            Value::Matrix(m) => &mut m.data,
-            Value::Object(o) => &mut o.values,
-            Value::List(list) => list,
-            _ => return Err("only a matrix, object or list takes {..}".to_string()),
-        };
-        if items.len() > slots.len() {
+        if items.len() > slots(&mut value)?.len() {
             return Err("too many initialiser values".to_string());
         }
-        for (slot, item) in slots.iter_mut().zip(items) {
-            match item {
+        // Constants cannot see the variable, so need no storing on the way.
+        let constant = |item: &Option<Expr>| matches!(item, None | Some(Expr::Number(_)));
+        let into = into.filter(|_| !items.iter().all(constant));
+        for (at, item) in items.iter().enumerate() {
+            let new = match item {
                 Some(Expr::InitList(inner)) => {
-                    let old = std::mem::replace(slot, Value::Null);
-                    *slot = self.initialise(old, inner)?;
+                    let old = std::mem::replace(&mut slots(&mut value)?[at], Value::Null);
+                    self.initialise(old, inner, None)?
                 }
-                Some(e) => *slot = self.eval(e)?,
-                None => {}
+                Some(e) => self.eval(e)?,
+                None => continue,
+            };
+            slots(&mut value)?[at] = new;
+            if let Some(place) = into {
+                self.store(place, value.clone())?;
             }
         }
         Ok(value)
@@ -1132,6 +1150,19 @@ impl Interp {
         Some(result.map(|_| self.get_var(name).unwrap_or(Value::Null)))
     }
 
+    /// The list in `x = {..}`, which reads and fills `x` itself.
+    fn own_initialiser<'a>(&self, name: &str, rhs: &'a Expr) -> Option<&'a [Option<Expr>]> {
+        match rhs {
+            Expr::Init(base, items) if matches!(&**base, Expr::Var(n) if n == name) => {
+                match &**items {
+                    Expr::InitList(items) => Some(items),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
         match e {
             Expr::Number(s) => {
@@ -1160,7 +1191,15 @@ impl Interp {
                 .get_var(name)
                 .ok_or_else(|| format!("undefined variable: {name}")),
             Expr::Assign(name, rhs) => {
-                let v = self.catching(|it| it.eval(rhs))?;
+                let v = self.catching(|it| match it.own_initialiser(name, rhs) {
+                    // `x = {..}` fills `x` as it goes.
+                    Some(items) => {
+                        let place = it.resolve(&Expr::Var(name.clone()))?;
+                        let old = it.load(&place, true)?;
+                        it.initialise(old, items, Some(&place))
+                    }
+                    None => it.eval(rhs),
+                })?;
                 if let Some(result) = self.assign_object(name, &v) {
                     return result;
                 }
@@ -1183,7 +1222,7 @@ impl Interp {
                 let mut new = match &**rhs {
                     Expr::InitList(items) => {
                         let old = self.load(&place, true)?;
-                        self.initialise(old, items)?
+                        self.initialise(old, items, Some(&place))?
                     }
                     other => self.eval(other)?,
                 };
@@ -1215,7 +1254,7 @@ impl Interp {
                     }
                     other => self.eval(other)?,
                 };
-                self.initialise(value, items)
+                self.initialise(value, items, None)
             }
             Expr::MatNew(levels) => self.new_matrix(levels),
             Expr::ObjNew(kind) => self.new_object(kind),

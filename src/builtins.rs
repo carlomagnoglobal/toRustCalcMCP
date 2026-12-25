@@ -1573,7 +1573,7 @@ fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // config(name [, value]): read or set a named config item; returns the old value
 /// The settings `config("all")` saves and restores.
-const CONFIG_ITEMS: [&str; 52] = [
+const CONFIG_ITEMS: [&str; 53] = [
     "mode",
     "mode2",
     "display",
@@ -1586,6 +1586,7 @@ const CONFIG_ITEMS: [&str; 52] = [
     "fullzero",
     "outround",
     "fraction_space",
+    "complex_space",
     "mod",
     "quo",
     "quomod",
@@ -1701,6 +1702,7 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "leadzero" => flag(it.cfg.leadzero),
         "fullzero" => flag(it.cfg.fullzero),
         "fraction_space" => flag(it.cfg.fraction_space),
+        "complex_space" => flag(it.cfg.complex_space),
         "outround" => Value::Number(Num::from_integer(BigInt::from(it.cfg.outround))),
         "mode" => Value::Str(it.cfg.mode.calc_name().to_string()),
         "mode2" => Value::Str(it.cfg.mode2.map_or("off", |m| m.calc_name()).to_string()),
@@ -1772,7 +1774,8 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 }
                 it.cfg.obase = b;
             }
-            "tilde" | "tilde_space" | "leadzero" | "fullzero" | "fraction_space" => {
+            "tilde" | "tilde_space" | "leadzero" | "fullzero" | "fraction_space"
+            | "complex_space" => {
                 let on = match &a[1] {
                     Value::Str(s) => matches!(s.as_str(), "on" | "yes" | "true" | "1"),
                     _ => !n(a, 1)?.is_zero(),
@@ -1782,6 +1785,7 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                     "tilde_space" => &mut it.cfg.tilde_space,
                     "leadzero" => &mut it.cfg.leadzero,
                     "fraction_space" => &mut it.cfg.fraction_space,
+                    "complex_space" => &mut it.cfg.complex_space,
                     _ => &mut it.cfg.fullzero,
                 };
                 *setting = on;
@@ -5717,14 +5721,20 @@ fn f_dp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_ssq(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("ssq", a, 1, 100)?;
-    if a.iter().any(|v| matches!(v, Value::Complex(..))) {
-        let mut sum = integer(BigInt::from(0));
+    argc_range("ssq", a, 1, usize::MAX)?;
+    if a.iter()
+        .any(|v| matches!(v, Value::Complex(..) | Value::Matrix(_)))
+    {
+        // Summed from the first square: a matrix cannot be added to zero.
+        let mut sum = None;
         for v in a {
             let square = it.binary_values(BinOp::Mul, v.clone(), v.clone())?;
-            sum = it.binary_values(BinOp::Add, sum, square)?;
+            sum = Some(match sum {
+                Some(sum) => it.binary_values(BinOp::Add, sum, square)?,
+                None => square,
+            });
         }
-        return Ok(sum);
+        return sum.ok_or_else(|| "ssq: nothing to sum".to_string());
     }
     fn add_sq(acc: &mut Num, v: &Value) -> Result<(), String> {
         match v {

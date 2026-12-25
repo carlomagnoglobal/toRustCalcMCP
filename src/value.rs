@@ -140,10 +140,11 @@ impl Value {
                     real_str
                 } else if r.is_zero() {
                     format!("{}i", imag_clean)
-                } else if i.numer().is_positive() {
-                    format!("{}+{}i", real_str, imag_clean)
                 } else {
-                    format!("{}-{}i", real_str, imag_clean.trim_start_matches('-'))
+                    let sign = if i.numer().is_positive() { "+" } else { "-" };
+                    let space = if cfg.complex_space { " " } else { "" };
+                    let part = imag_clean.trim_start_matches('-');
+                    format!("{real_str}{space}{sign}{space}{part}i")
                 }
             }
             // As in calc, writing stops at a NUL.

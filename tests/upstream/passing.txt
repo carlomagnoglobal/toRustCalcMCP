@@ -956,6 +956,7 @@ regress.cal:2901
 regress.cal:2902
 regress.cal:2903
 regress.cal:2904
+regress.cal:2905
 regress.cal:2906
 regress.cal:2907
 regress.cal:2908
@@ -1266,6 +1267,7 @@ regress.cal:4427
 regress.cal:4429
 regress.cal:443
 regress.cal:4431
+regress.cal:4434
 regress.cal:4436
 regress.cal:4439
 regress.cal:444
@@ -1559,6 +1561,7 @@ regress.cal:5615
 regress.cal:5616
 regress.cal:5619
 regress.cal:562
+regress.cal:5620
 regress.cal:5623
 regress.cal:5624
 regress.cal:5626
@@ -1570,6 +1573,7 @@ regress.cal:5630
 regress.cal:5631
 regress.cal:5632
 regress.cal:564
+regress.cal:565
 regress.cal:5701
 regress.cal:5702
 regress.cal:5703
@@ -3421,4 +3425,5 @@ test8400.quit.cal:8403
 test8500.divmod.cal:L223
 test8600.maxargs.cal:8601
 test8600.maxargs.cal:8602
+test8600.maxargs.cal:8603
 test8600.maxargs.cal:8605
