@@ -8842,9 +8842,40 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
     if eps < Num::new(1.into(), BigInt::from(10).pow(finest)) {
         return Err(format!("{name}: eps below 1e-{finest} is not supported"));
     }
-    let guard = Num::from_integer(BigInt::from(10).pow(10));
-    let saved = std::mem::replace(&mut it.cfg.epsilon, &eps / guard);
-    let result = call_plain(it, name, f, args);
+    // calc's inverse sines, cosines and their relatives round their steps to
+    // `eps` itself in the complex case, so there they get no finer precision.
+    let rounds_at_eps = matches!(
+        name,
+        "asin"
+            | "acos"
+            | "asinh"
+            | "acosh"
+            | "asec"
+            | "acsc"
+            | "asech"
+            | "acsch"
+            | "aversin"
+            | "acoversin"
+            | "avercos"
+            | "acovercos"
+            | "ahaversin"
+            | "ahacoversin"
+            | "ahavercos"
+            | "ahacovercos"
+    );
+    let saved = std::mem::replace(&mut it.cfg.epsilon, eps.clone());
+    let complex = |v: &Value| matches!(v, Value::Complex(..));
+    let mut result = None;
+    if rounds_at_eps {
+        let coarse = call_plain(it, name, f, args);
+        if args.iter().any(complex) || coarse.as_ref().is_ok_and(complex) {
+            result = Some(coarse);
+        }
+    }
+    let result = result.unwrap_or_else(|| {
+        it.cfg.epsilon = &eps / Num::from_integer(BigInt::from(10).pow(10));
+        call_plain(it, name, f, args)
+    });
     it.cfg.epsilon = saved;
     // calc halves an already rounded result for these.
     let unit = match name {

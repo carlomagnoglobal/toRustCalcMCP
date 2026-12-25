@@ -4,7 +4,7 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,578 of 3,753** pass in release, 173 fail, 2 are skipped. Three of the
+- Upstream: **3,582 of 3,753** pass in release, 169 fail, 2 are skipped. Three of the
   passes (5350, 5366, 5367) match one random bit of `calc`'s by chance and are
   kept out of the baseline.
 - Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
@@ -34,14 +34,14 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.
 
-**Not closable as things are: 161**
+**Not closable as things are: 157**
 
 | Cases | Why |
 |------:|-----|
 | 141 | need the exact numbers of `random()`, or RAND's digits |
 | 9 | `sha1` of non-strings |
 | 5 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either |
-| 5 | the last digits expected are `calc`'s own rounding error, so they need its algorithm |
+| 1 | `cos(6, 1e-10)`, whose expected last digit is `calc`'s own rounding error |
 | 1 | the text of `calc`'s error messages, which is in its LGPL source |
 
 ## Needs your decision
@@ -83,6 +83,9 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
   clears variables; `files(n)` gives the file, not its name.
 - `strprintf("%r", ..)` of a complex number gives both parts as fractions.
 - Any value can index an association.
+- Complex results of the inverse sines, cosines and their relatives (with
+  `asinh`, `acosh`) are rounded step by step at `eps`, as `calc`. They can be off
+  by more than `eps` where before they were accurate.
 - `hash()` gives `calc`'s values for strings, numbers, null and lists (of a list,
   only the last and first elements count, as in `calc`); other types do not match.
 - `acovercos`, `ahavercos`, `ahacoversin` and `ahacovercos` give `calc`'s values

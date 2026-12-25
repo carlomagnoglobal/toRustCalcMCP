@@ -5123,3 +5123,19 @@ fn test_hash_as_calc() {
         assert_eq!(it.eval_render(call).unwrap(), value, "{call}");
     }
 }
+
+/// Values taken from `calc` 2.15.1.0, which rounds the steps of these to `eps`
+/// and so differs from the true value in the last digits.
+#[test]
+fn test_complex_inverses_round_as_calc() {
+    let mut it = Interp::new();
+    for (call, value) in [
+        ("aversin(2+3i,1e-10)", "1.8783999763+1.8641615439i"),
+        ("acrd(-31,1e-10)", "-3.1415926536+6.8658899902i"),
+        ("asin(1+1.5i,1e-10)", "0.5235987756+1.3169578969i"),
+        ("aversin(-23,1e-10)", "3.870766702i"),
+    ] {
+        let got = it.eval_render(call).unwrap();
+        assert_eq!(got.trim_start_matches('~'), value, "{call}");
+    }
+}

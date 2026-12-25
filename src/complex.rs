@@ -114,15 +114,17 @@ impl Ctx {
         Ok((cos, (sinh.1, -sinh.0)))
     }
 
-    fn asin(&self, z: &C) -> Result<C, String> {
-        let root = self.sqrt(&sub(&real(1), &self.mul(z, z)))?;
-        let log = self.ln(&add(&Self::times_i(z), &root))?;
-        Ok((log.1, -log.0))
+    // As in calc, the square root and the logarithm of these four are each
+    // rounded to `eps`, so the last digits can be off by more than `eps`.
+    // The forms are the ones whose results agree with calc's.
+    fn asin(&self, z: &C, eps: &Num) -> Result<C, String> {
+        let w = self.asinh(&Self::times_i(z), eps)?;
+        Ok((w.1, -w.0))
     }
 
-    fn acos(&self, z: &C) -> Result<C, String> {
-        let root = self.sqrt(&sub(&real(1), &self.mul(z, z)))?;
-        let log = self.ln(&add(z, &Self::times_i(&root)))?;
+    fn acos(&self, z: &C, eps: &Num) -> Result<C, String> {
+        let root = to_eps(self.sqrt(&sub(&real(1), &self.mul(z, z)))?, eps);
+        let log = to_eps(self.ln(&add(z, &Self::times_i(&root)))?, eps);
         Ok((log.1, -log.0))
     }
 
@@ -136,16 +138,21 @@ impl Ctx {
         Ok((turned.0 / int(2), turned.1 / int(2)))
     }
 
-    fn asinh(&self, z: &C) -> Result<C, String> {
-        let root = self.sqrt(&add(&self.mul(z, z), &real(1)))?;
-        self.ln(&add(z, &root))
+    fn asinh(&self, z: &C, eps: &Num) -> Result<C, String> {
+        let root = to_eps(self.sqrt(&add(&self.mul(z, z), &real(1)))?, eps);
+        // Left of the imaginary axis it is -asinh(-z).
+        if z.0.is_negative() {
+            let log = to_eps(self.ln(&sub(&root, z))?, eps);
+            return Ok((-log.0, -log.1));
+        }
+        Ok(to_eps(self.ln(&add(z, &root))?, eps))
     }
 
     // These two follow calc's choice of branch, one logarithm of one root
     // or quotient.
-    fn acosh(&self, z: &C) -> Result<C, String> {
-        let root = self.sqrt(&sub(&self.mul(z, z), &real(1)))?;
-        self.ln(&add(z, &root))
+    fn acosh(&self, z: &C, eps: &Num) -> Result<C, String> {
+        let root = to_eps(self.sqrt(&sub(&self.mul(z, z), &real(1)))?, eps);
+        Ok(to_eps(self.ln(&add(z, &root))?, eps))
     }
 
     fn atanh(&self, z: &C) -> Result<C, String> {
@@ -153,6 +160,14 @@ impl Ctx {
         let log = self.ln(&ratio)?;
         Ok((log.0 / int(2), log.1 / int(2)))
     }
+}
+
+/// Both parts to the nearest multiple of `eps`.
+fn to_eps((re, im): C, eps: &Num) -> C {
+    (
+        number::round_to_epsilon(&re, eps),
+        number::round_to_epsilon(&im, eps),
+    )
 }
 
 /// Whether `name` of the real number `x` has a complex result.
@@ -200,18 +215,18 @@ pub fn apply(name: &str, re: &Num, im: &Num, eps: &Num) -> Option<Result<C, Stri
             }
             "sech" => ctx.inv(&ctx.cosh_sinh(z)?.0)?,
             "csch" => ctx.inv(&ctx.cosh_sinh(z)?.1)?,
-            "asin" => ctx.asin(z)?,
-            "acos" => ctx.acos(z)?,
+            "asin" => ctx.asin(z, eps)?,
+            "acos" => ctx.acos(z, eps)?,
             "atan" => ctx.atan(z)?,
             "acot" => ctx.atan(&ctx.inv(z)?)?,
-            "asec" => ctx.acos(&ctx.inv(z)?)?,
-            "acsc" => ctx.asin(&ctx.inv(z)?)?,
-            "asinh" => ctx.asinh(z)?,
-            "acosh" => ctx.acosh(z)?,
+            "asec" => ctx.acos(&ctx.inv(z)?, eps)?,
+            "acsc" => ctx.asin(&ctx.inv(z)?, eps)?,
+            "asinh" => ctx.asinh(z, eps)?,
+            "acosh" => ctx.acosh(z, eps)?,
             "atanh" => ctx.atanh(z)?,
             "acoth" => ctx.atanh(&ctx.inv(z)?)?,
-            "asech" => ctx.acosh(&ctx.inv(z)?)?,
-            "acsch" => ctx.asinh(&ctx.inv(z)?)?,
+            "asech" => ctx.acosh(&ctx.inv(z)?, eps)?,
+            "acsch" => ctx.asinh(&ctx.inv(z)?, eps)?,
             "cis" => ctx.exp(&Ctx::times_i(z))?,
             "cas" => add(&cos()?, &sin()?),
             "versin" => sub(&one, &cos()?),
