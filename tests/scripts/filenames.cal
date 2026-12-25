@@ -1,0 +1,49 @@
+x="abs"
+help $x
+x=5
+help $x;2+3
+x="abs acos"
+help $x
+x="nothere"
+help $x acos
+x=""
+help $x
+x="?"
+help $x
+x="full/a"
+help $x;
+x=list(1)
+help $x
+x="$x"
+help $x
+static sq="abs"
+help $sq
+help abs $nosuch 2+3
+help abs $nosuch;5
+help abs $nosuch abs(-7); 9
+x="/tmp"
+cd $x
+cd $nosuch;4
+x="nofile.cal"
+read $x
+read $nosuch;6
+read -once $nosuch 7
+write $nosuch;8
+x="-once"
+help $x
+help ""
+help '' abs
+man abs
+man $nosuch
+help $
+help $x+1
+help $nosuch;2+3
+help "$x"
+help "abs" "acos"
+read "$x"
+read $x5 abs(-3)
+read -once $nosuch 7
+cd /nosuch; 4
+write /nosuch/a; 4
+write $x5
+quit

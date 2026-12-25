@@ -5955,3 +5955,22 @@ fn test_declarations_inside_expressions() {
     );
     assert_eq!(render("(global gk) = 6; gk; abs(global gm)"), "6\n0");
 }
+
+#[test]
+fn test_undefine_outside_the_command_line() {
+    // There `undefine` is run in its turn.
+    assert_eq!(
+        render("define f(x) = 2*x; print f(4); undefine f; isdefined(\"f\")"),
+        "8\n0"
+    );
+    assert_eq!(
+        render("global a = 3; static a = 4; print a; undefine static a; a"),
+        "4\n3"
+    );
+    // Ending a `static` leaves the functions alone.
+    assert_eq!(
+        render("define f(x) = 2*x; static b; undefine static b; f(4)"),
+        "8"
+    );
+    assert!(Interp::new().eval_str("undefine static 5").is_err());
+}

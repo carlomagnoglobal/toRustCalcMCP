@@ -24,9 +24,11 @@ Small ones left:
 
 - An element of a temporary value, as in `list(1)[0]`, may be an argument of
   `hash`; calc reports an error.
-- An `undefine` on a line with an error does nothing; calc still removes the
-  function.
-- `help $x`, with a variable that does not exist, gives another error text.
+- On the command line a `local` outside functions lasts beyond its line, so
+  `help $x` finds it; calc does not.
+- `show global` lists the variables by name; calc in the order of its own table.
+- In `read a $b`, an error while `a` runs does not keep `$b` from being read;
+  calc then takes `$b` for a new command.
 
 Cannot be matched, or would mean nothing here:
 
@@ -75,6 +77,10 @@ bytes from beyond its string.
 - `config` and `epsilon` take only what calc takes (`epsilon` must be below 1).
 - `hash()` and `sha1()` give calc's values for every type that calc hashes.
 - A line with an error still declares its `static` names and `obj` types.
+- On the command line `undefine` acts when its line is read, so before anything
+  else on it runs, and even if the line has an error. `undefine static x` works.
+- `help`, `read` and `write` take `$x` for the name in the variable `x`, and
+  `read` takes several files of any form. `man` is `help`.
 - `global x`, `local x` and `static x` may stand inside an expression.
 - `atan2`, `hypot`, `pi` and `agd` take a negative `eps`.
 - Mistakes are told in calc's words, with the file and line, and with its

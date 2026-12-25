@@ -148,7 +148,13 @@ impl StaticNames {
         hidden
     }
 
-    fn name(&self, name: &str) -> String {
+    /// Stop hiding `name`, as `undefine static` does.
+    pub fn reveal(&mut self, name: &str) {
+        self.hidden.remove(name);
+    }
+
+    /// The variable that `name` stands for.
+    pub fn name(&self, name: &str) -> String {
         self.hidden
             .get(name)
             .map_or(name, String::as_str)
@@ -802,20 +808,31 @@ impl Parser {
     fn parse_undefine(&mut self) -> Result<Expr, String> {
         self.advance();
         let mut names = Vec::new();
+        let mut all = false;
         if self.at_end() || self.new_line() {
             return Ok(Expr::Block(Vec::new()));
         }
         loop {
             match self.advance() {
+                Some(Tok::Ident(word)) if word == "static" => match self.advance() {
+                    Some(Tok::Ident(name)) if !self.in_define => self.files.reveal(&name),
+                    Some(Tok::Ident(_)) => {}
+                    _ => return Err("expected a name after undefine static".to_string()),
+                },
                 Some(Tok::Ident(name)) => names.push(name),
-                Some(Tok::Star) => return Ok(Expr::Undefine(Vec::new())),
+                Some(Tok::Star) => all = true,
                 _ => return Err("expected function name after undefine".to_string()),
             }
             // Commas between the names are allowed, as in calc.
             if self.peek() == Some(&Tok::Comma) {
                 self.advance();
-            } else if self.at_end() || self.new_line() {
-                return Ok(Expr::Undefine(names));
+            }
+            if self.at_end() || self.new_line() {
+                return Ok(match (all, names.is_empty()) {
+                    (true, _) => Expr::Undefine(Vec::new()),
+                    (false, true) => Expr::Block(Vec::new()),
+                    (false, false) => Expr::Undefine(names),
+                });
             }
         }
     }

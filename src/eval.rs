@@ -680,6 +680,9 @@ impl Interp {
         command: crate::calc::syntax::Command,
         names: &mut crate::parser::StaticNames,
     ) {
+        for name in command.ended {
+            names.reveal(&name);
+        }
         for name in command.statics {
             let hidden = names.hide(&name);
             self.global_vars.insert(hidden, Value::Number(Num::zero()));
@@ -712,7 +715,7 @@ impl Interp {
     }
 
     /// Remove the named user functions, or all of them when `names` is empty.
-    fn undefine_functions(&mut self, names: &[String]) {
+    pub(crate) fn undefine_functions(&mut self, names: &[String]) {
         self.functions
             .retain(|name, _| !names.is_empty() && !names.contains(name));
     }
@@ -881,7 +884,7 @@ impl Interp {
 
     /// Say on the command line that a function changed, as `resource_debug`
     /// asks: its lowest bit for what is typed and the next for files.
-    fn announce(&mut self, change: &str) {
+    pub(crate) fn announce(&mut self, change: &str) {
         let level = self.debug_levels.get("resource_debug").copied();
         let bit = if self.read_stack.is_empty() { 1 } else { 2 };
         if self.console && level.unwrap_or(3) & bit != 0 {
@@ -2702,7 +2705,15 @@ impl Interp {
                 let home =
                     || std::env::var("HOME").map_err(|_| "cd: no home directory".to_string());
                 let to = to.clone().map_or_else(home, Ok)?;
-                std::env::set_current_dir(&to).map_err(|e| format!("cd: {to}: {e}"))?;
+                match std::env::set_current_dir(&to) {
+                    // calc only says so.
+                    Err(e) if self.console => {
+                        let e = e.to_string();
+                        eprintln!("{to}: {}", e.split(" (os error").next().unwrap_or(&e));
+                    }
+                    Err(e) => return Err(format!("cd: {to}: {e}")),
+                    Ok(()) => {}
+                }
                 Ok(Value::Null)
             }
             Expr::Help(name) => {
@@ -2719,6 +2730,8 @@ impl Interp {
                 self.emit(&text);
                 Ok(Value::Null)
             }
+            // Done already, when the command was checked.
+            Expr::Undefine(_) if self.console => Ok(Value::Null),
             Expr::Undefine(names) => {
                 // As in calc, naming something that is not a function is harmless.
                 let known = |name: &&String| self.function(name).is_some();
