@@ -1653,8 +1653,11 @@ fn f_putenv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(integer(BigInt::from(0)))
 }
 
-fn f_system(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_system(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("system", a, 1)?;
+    if !it.allowed.execute {
+        return Err("system: not allowed by -m".to_string());
+    }
     let cmd = match &a[0] {
         Value::Str(s) => s.clone(),
         _ => return Err("system: argument must be a string".to_string()),
@@ -2070,12 +2073,9 @@ fn f_hash(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // scan(): read one line from stdin, split into whitespace tokens (numbers parsed)
-fn f_scan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_scan(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("scan", a, 0, 1)?;
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("scan: read error: {}", e))?;
+    let line = it.read_terminal("scan", "")?.unwrap_or_default();
     let vals: Vec<Value> = line
         .split_whitespace()
         .map(|tok| match number::parse_number(tok) {
@@ -2087,13 +2087,10 @@ fn f_scan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // scanf(fmt): read one line from stdin and scan values per the format
-fn f_scanf(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_scanf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("scanf", a, 1, 2)?;
     let fmt = str_arg("scanf", a, 0)?.to_string();
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("scanf: read error: {}", e))?;
+    let line = it.read_terminal("scanf", "")?.unwrap_or_default();
     Ok(Value::List(scan_str(&line, &fmt)?))
 }
 
@@ -3074,13 +3071,17 @@ use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 
 /// Open `path` as calc's `fopen` mode asks (`r`, `w` or `a`, each optionally
 /// with `+`; `b` is ignored), creating or truncating as the mode requires.
-fn open_with_mode(name: &str, path: &str, mode: &str) -> Result<FileMode, String> {
+fn open_with_mode(it: &Interp, name: &str, path: &str, mode: &str) -> Result<FileMode, String> {
     let bad = || format!("{name}: mode must be r, w or a, optionally with + and b");
     let letters: String = mode.chars().filter(|&c| c != 'b').collect();
     let (kind, plus) = match letters.strip_suffix('+') {
         Some(kind) => (kind, true),
         None => (letters.as_str(), false),
     };
+    let (read, write) = (plus || kind == "r", plus || kind != "r");
+    if (read && !it.allowed.read) || (write && !it.allowed.write) {
+        return Err(format!("{name}: opening {path} is not allowed by -m"));
+    }
     let mut options = OpenOptions::new();
     match kind {
         "r" => options.read(true).write(plus),
@@ -3092,8 +3093,8 @@ fn open_with_mode(name: &str, path: &str, mode: &str) -> Result<FileMode, String
         .open(path)
         .map_err(|e| format!("{name}: cannot open {path}: {e}"))?;
     Ok(FileMode {
-        read: plus || kind == "r",
-        write: plus || kind != "r",
+        read,
+        write,
         append: kind == "a",
     })
 }
@@ -3277,7 +3278,7 @@ fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     } else {
         it.open_files[idx].0.clone()
     };
-    it.file_modes[idx] = open_with_mode("freopen", &name, &mode)?;
+    it.file_modes[idx] = open_with_mode(it, "freopen", &name, &mode)?;
     it.open_files[idx] = (name, 0);
     // As in calc, success gives nothing.
     Ok(Value::Null)
@@ -3342,7 +3343,7 @@ fn f_cp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fopen", a, 2)?;
     let filename = str_arg("fopen", a, 0)?.to_string();
-    let mode = open_with_mode("fopen", &filename, str_arg("fopen", a, 1)?)?;
+    let mode = open_with_mode(it, "fopen", &filename, str_arg("fopen", a, 1)?)?;
 
     let fd = it.next_fd;
     it.open_files.push((filename, 0)); // path, position
@@ -4213,7 +4214,10 @@ fn f_memread(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Get command-line argument
 fn f_argv(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("argv", a, 1)?;
+    argc_range("argv", a, 0, 1)?;
+    if a.is_empty() {
+        return Ok(integer(it.argv_vec.len().into()));
+    }
     let n = int(a, 0)?.to_usize().ok_or("argv: index out of range")?;
 
     if n < it.argv_vec.len() {
@@ -7412,50 +7416,84 @@ fn f_puts(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-fn f_getline(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_getline(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("getline", a, 0)?;
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(_) => {
-            // Remove trailing newline
-            if line.ends_with('\n') {
-                line.pop();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-            }
-            Ok(Value::Str(line))
-        }
-        Err(e) => Err(format!("getline: read error: {}", e)),
-    }
+    let line = it.read_terminal("getline", "")?;
+    Ok(Value::Str(line.unwrap_or_default()))
 }
 
 // Read input with prompt
-fn f_input(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_input(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("input", a, 1)?;
-    let prompt = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("input: prompt must be string".to_string()),
-    };
+    let line = it.read_terminal("input", str_arg("input", a, 0)?)?;
+    Ok(Value::Str(line.unwrap_or_default()))
+}
 
-    print!("{}", prompt);
-    use std::io::Write;
-    std::io::stdout().flush().ok();
+/// `prompt(x)`: show `x` and read a line, null at the end of input.
+fn f_prompt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("prompt", a, 1)?;
+    let text = it.show(&a[0])?;
+    let line = it.read_terminal("prompt", &text)?;
+    Ok(line.map_or(Value::Null, Value::Str))
+}
 
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(_) => {
-            // Remove trailing newline
-            if line.ends_with('\n') {
-                line.pop();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-            }
-            Ok(Value::Str(line))
-        }
-        Err(e) => Err(format!("input: read error: {}", e)),
+/// `calc_tty()`: calc puts the terminal back as it needs it. The port sets it
+/// for each line it reads, so only the check for a terminal is left.
+fn f_calc_tty(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("calc_tty", a, 0)?;
+    match std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        true => Ok(Value::Null),
+        false => Err("E_TTY".to_string()),
     }
+}
+
+/// `stoponerror(n)`: set whether an error ends the program; gives the old value.
+fn f_stoponerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("stoponerror", a, 0, 1)?;
+    let old = it.stop_on_error;
+    if !a.is_empty() {
+        let new = int(a, 0).ok().and_then(|n| n.to_i32());
+        match new.filter(|&n| n >= -1) {
+            Some(n) => it.stop_on_error = n.into(),
+            None => eprintln!("stoponerror: value out of range, ignored"),
+        }
+    }
+    Ok(integer(old.into()))
+}
+
+/// `estr(x)`: text that gives `x` when evaluated.
+fn f_estr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("estr", a, 1)?;
+    Ok(Value::Str(crate::value::source_text(&a[0], &it.cfg)))
+}
+
+/// `access(file, mode)`: null if the file exists and allows `mode`, which is
+/// a sum of 4, 2 and 1 or some of `"rwx"`; otherwise the system's error.
+fn f_access(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("access", a, 1, 2)?;
+    let Value::Str(name) = &a[0] else {
+        return Err("E_ACCESS_1".to_string());
+    };
+    let bad = || "E_ACCESS_2".to_string();
+    let mode = match a.get(1) {
+        None | Some(Value::Null) => 0,
+        Some(Value::Str(letters)) => letters.chars().try_fold(0, |mode, letter| {
+            Ok::<_, String>(
+                mode | match letter {
+                    'r' => 4,
+                    'w' => 2,
+                    'x' => 1,
+                    _ => return Err(bad()),
+                },
+            )
+        })?,
+        Some(Value::Number(n)) if n.is_integer() && !n.is_negative() => {
+            (n.to_integer() % BigInt::from(8)).to_i32().unwrap_or(0)
+        }
+        Some(_) => return Err(bad()),
+    };
+    number::access(name, mode)?;
+    Ok(Value::Null)
 }
 
 /// calc's formatted output: `%[-][width][.precision]` followed by a
@@ -9035,6 +9073,12 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("fpathopen".to_string(), f_fpathopen as BuiltinFn);
     builtins.insert("freopen".to_string(), f_freopen as BuiltinFn);
     builtins.insert("files".to_string(), f_files as BuiltinFn);
+    builtins.insert("access".to_string(), f_access as BuiltinFn);
+    builtins.insert("calc_tty".to_string(), f_calc_tty as BuiltinFn);
+    builtins.insert("custom".to_string(), crate::custom::call as BuiltinFn);
+    builtins.insert("estr".to_string(), f_estr as BuiltinFn);
+    builtins.insert("prompt".to_string(), f_prompt as BuiltinFn);
+    builtins.insert("stoponerror".to_string(), f_stoponerror as BuiltinFn);
     builtins.insert("isatty".to_string(), f_isatty as BuiltinFn);
     builtins.insert("ungetc".to_string(), f_ungetc as BuiltinFn);
     builtins.insert("cp".to_string(), f_cp as BuiltinFn);
@@ -9627,6 +9671,32 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "files",
             "files([fd])",
             "open descriptors, or the filename of one",
+        ),
+        (
+            "access",
+            "access(file [,mode])",
+            "null if a file exists and allows mode, else an error",
+        ),
+        (
+            "calc_tty",
+            "calc_tty()",
+            "null on a terminal, else an error",
+        ),
+        (
+            "custom",
+            "custom([name [,args]])",
+            "call a custom function (needs -C)",
+        ),
+        ("estr", "estr(x)", "text that gives x when evaluated"),
+        (
+            "prompt",
+            "prompt(x)",
+            "show x and read a line from the terminal",
+        ),
+        (
+            "stoponerror",
+            "stoponerror([n])",
+            "set whether errors end the program",
         ),
         ("isatty", "isatty(fd)", "1 if descriptor is a terminal"),
         ("ungetc", "ungetc(fd)", "push last-read byte back"),
@@ -10300,7 +10370,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "read bytes from block as string",
         ),
         // Command & script functions (Phase 6.4)
-        ("argv", "argv(n)", "get nth command-line argument"),
+        (
+            "argv",
+            "argv([n])",
+            "nth command-line argument, or how many there are",
+        ),
         ("cmdbuf", "cmdbuf()", "get current command buffer"),
         ("command", "command(str)", "execute shell command"),
         ("eval", "eval(str)", "evaluate string expression"),

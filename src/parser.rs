@@ -43,7 +43,9 @@ pub enum Expr {
     While(Box<Expr>, Box<Expr>),            // cond, body
     For(String, Box<Expr>, Box<Expr>, Box<Expr>), // var, start, end, body
     Block(Vec<Expr>),                       // sequence of statements
-    Print(Vec<(Expr, bool)>),               // args, true when a space precedes
+    /// The arguments, true when a space precedes; then, when a separator ends
+    /// the statement and so leaves the line open, whether that adds a space.
+    Print(Vec<(Expr, bool)>, Option<bool>),
     CFor(Box<Expr>, Box<Expr>, Box<Expr>, Box<Expr>), // init, cond, step, body
     Local(Vec<(String, Option<Expr>)>),
     Global(Vec<(String, Option<Expr>)>),
@@ -64,7 +66,8 @@ pub enum Expr {
     DoWhile(Box<Expr>, Box<Expr>), // body, cond
     /// The value and each `case` (`None` for `default`) with its statements.
     Switch(Box<Expr>, Vec<(Option<Expr>, Vec<Expr>)>),
-    Quit(Option<Box<Expr>>), // `quit "message"` and `abort`
+    /// `quit "message"`; true for `abort`, which leaves every level at once.
+    Quit(Option<Box<Expr>>, bool),
 }
 
 /// Where a declared variable lives.
@@ -83,6 +86,8 @@ pub enum UnOp {
     BitNot,
     /// `#x`: how many bits are set.
     Count,
+    /// `\\x`, which only an object's own function gives a meaning.
+    Backslash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +245,7 @@ impl Parser {
                 "switch" if self.toks.get(self.pos + 1) == Some(&Tok::LParen) => {
                     self.parse_switch()
                 }
-                "quit" | "abort" if self.quits() => self.parse_quit(),
+                "quit" | "exit" | "abort" if self.quits() => self.parse_quit(),
                 "goto" if matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) => {
                     self.pos += 1;
                     match self.advance() {
@@ -317,12 +322,13 @@ impl Parser {
     }
 
     fn parse_quit(&mut self) -> Result<Expr, String> {
+        let abort = matches!(self.peek(), Some(Tok::Ident(word)) if word == "abort");
         self.pos += 1;
         let message = match self.peek() {
             Some(Tok::String(_)) if !self.new_line() => Some(Box::new(self.parse_assignment()?)),
             _ => None,
         };
-        Ok(Expr::Quit(message))
+        Ok(Expr::Quit(message, abort))
     }
 
     /// Start hiding `name` behind a `static` of this file.
@@ -786,7 +792,7 @@ impl Parser {
     /// a line that ends first, outside all brackets: what follows it is the
     /// next statement, not the body.
     fn parse_body(&mut self) -> Result<Expr, String> {
-        if self.new_line() || self.peek() == Some(&Tok::Semicolon) {
+        if self.new_line() || matches!(self.peek(), None | Some(Tok::Semicolon)) {
             return Ok(Expr::Block(Vec::new()));
         }
         self.parse_statement()
@@ -944,16 +950,20 @@ impl Parser {
         self.expect(Tok::Print)?;
         let mut args = Vec::new();
         let mut spaced = false;
+        // What a last `,` or `:` leaves open: the line goes on.
+        let mut open = None;
         while !matches!(
             self.peek(),
             None | Some(Tok::Semicolon | Tok::RParen | Tok::RBrace)
-        ) {
+        ) && !(open.is_some() && self.new_line())
+        {
             let item = match self.peek() {
                 Some(Tok::Comma | Tok::Colon) => Expr::Str(String::new()),
                 _ => self.parse_assignment()?,
             };
             let text = matches!(item, Expr::Str(_));
             args.push((item, spaced));
+            open = None;
             match self.peek() {
                 Some(Tok::Comma) => spaced = true,
                 Some(Tok::Colon) => spaced = false,
@@ -964,9 +974,10 @@ impl Parser {
                 }
                 _ => break,
             }
+            open = Some(spaced);
             self.pos += 1;
         }
-        Ok(Expr::Print(args))
+        Ok(Expr::Print(args, open))
     }
 
     fn parse_block(&mut self) -> Result<Expr, String> {
@@ -1000,6 +1011,7 @@ impl Parser {
                 Some(&Tok::OpEqual(op)) => Some(match op {
                     "+" => BinOp::Add,
                     "-" => BinOp::Sub,
+                    "#" => BinOp::AbsDiff,
                     "*" => BinOp::Mul,
                     "/" => BinOp::Div,
                     "//" => BinOp::IntDiv,
@@ -1007,6 +1019,8 @@ impl Parser {
                     "^" => BinOp::Pow,
                     "&" => BinOp::BitAnd,
                     "|" => BinOp::BitOr,
+                    "~" => BinOp::BitXor,
+                    "\\" => BinOp::AndNot,
                     "<<" => BinOp::Shl,
                     _ => BinOp::Shr,
                 }),
@@ -1132,6 +1146,7 @@ impl Parser {
             let op = match self.peek_infix() {
                 Some(Tok::Plus) => BinOp::Add,
                 Some(Tok::Minus) => BinOp::Sub,
+                Some(Tok::Hash) => BinOp::AbsDiff,
                 _ => break,
             };
             self.advance();
@@ -1180,7 +1195,6 @@ impl Parser {
                 Some(Tok::Amp) => BinOp::BitAnd,
                 Some(Tok::Tilde) => BinOp::BitXor,
                 Some(Tok::Backslash) => BinOp::AndNot,
-                Some(Tok::Hash) => BinOp::AbsDiff,
                 _ => break,
             };
             self.advance();
@@ -1232,6 +1246,11 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(Expr::Unary(UnOp::BitNot, Box::new(expr)))
+            }
+            Some(Tok::Backslash) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Unary(UnOp::Backslash, Box::new(expr)))
             }
             Some(Tok::Hash) => {
                 self.advance();
@@ -1345,7 +1364,7 @@ impl Parser {
             // As in `n >= 1 || quit "too small"`.
             Some(Tok::Ident(s)) if s == "quit" && matches!(self.peek(), Some(Tok::String(_))) => {
                 let message = self.parse_primary()?;
-                Ok(Expr::Quit(Some(Box::new(message))))
+                Ok(Expr::Quit(Some(Box::new(message)), false))
             }
             Some(Tok::Ident(s)) if s == "mat" && self.peek() == Some(&Tok::LBracket) => {
                 self.parse_mat_shape()

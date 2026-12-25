@@ -24,6 +24,16 @@ pub fn string(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
+/// Code as calc reads it, one character for each octet of its UTF-8.
+pub fn source(text: &str) -> String {
+    string(text.as_bytes())
+}
+
+/// Text to show: octets that are UTF-8 as the characters they stand for.
+pub fn display(text: &str) -> String {
+    String::from_utf8(bytes(text)).unwrap_or_else(|_| text.to_string())
+}
+
 /// The text up to the first NUL.
 pub fn text(bytes: &[u8]) -> String {
     string(bytes.split(|&b| b == 0).next().unwrap_or_default())

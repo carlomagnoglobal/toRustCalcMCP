@@ -1774,6 +1774,31 @@ pub fn system(cmd: &str) -> Result<i32, String> {
     }
 }
 
+/// Whether the file `name` exists and allows `mode`, a sum of 4 for reading, 2
+/// for writing and 1 for running. The error is the system's.
+pub fn access(name: &str, mode: i32) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn access(path: *const std::ffi::c_char, mode: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        let path = std::ffi::CString::new(name).map_err(|e| format!("access: {e}"))?;
+        // SAFETY: `path` is a string ending in a NUL that outlives the call.
+        match unsafe { access(path.as_ptr(), mode) } {
+            0 => Ok(()),
+            _ => Err(format!("access: {}", std::io::Error::last_os_error())),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let about = std::fs::metadata(name).map_err(|e| format!("access: {e}"))?;
+        match mode & 2 != 0 && about.permissions().readonly() {
+            true => Err("access: permission denied (os error 13)".to_string()),
+            false => Ok(()),
+        }
+    }
+}
+
 /// Get user/system time in seconds (simplified)
 pub fn usertime() -> Result<f64, String> {
     Ok(std::time::SystemTime::now()

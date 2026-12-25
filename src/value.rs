@@ -175,6 +175,67 @@ impl Value {
 }
 
 /// One real number in the given display mode.
+/// calc's `estr`: a value as text that gives it again when evaluated.
+pub fn source_text(value: &Value, cfg: &Config) -> String {
+    let exact = Config {
+        mode: Mode::Frac,
+        mode2: None,
+        complex_space: false,
+        fraction_space: false,
+        ..cfg.clone()
+    };
+    let all = |values: &[Value]| {
+        let values: Vec<String> = values.iter().map(|v| source_text(v, &exact)).collect();
+        values.join(",")
+    };
+    let filled = |head: String, values: String| match values.is_empty() {
+        true => head,
+        false => format!("{head}={{{values}}}"),
+    };
+    match value {
+        Value::Null => "\"\"".to_string(),
+        Value::Error(code) => format!("error({code})"),
+        Value::Number(_) | Value::Complex(..) => value.render(&exact),
+        Value::Str(text) => format!("\"{}\"", escaped(text)),
+        Value::List(items) => format!("list({})", all(items)),
+        Value::Matrix(m) if m.dims.is_empty() => filled("(mat[])".to_string(), all(&m.data)),
+        Value::Matrix(m) => filled(format!("mat[{}]", matrix::ranges(m)), all(&m.data)),
+        Value::Object(o) => filled(format!("obj {}", o.kind.name), all(&o.values)),
+        Value::Block(b) => {
+            let octets: Vec<String> = b.bytes().iter().map(u8::to_string).collect();
+            let name = b.named.as_ref().map(|(_, name)| format!("\"{name}\","));
+            let name = name.unwrap_or_default();
+            let head = format!("blk({name}{},{})", octets.len(), b.chunk());
+            filled(head, octets.join(","))
+        }
+        _ => "\"???\"".to_string(),
+    }
+}
+
+/// A string's text with what cannot be printed written as escapes.
+fn escaped(text: &str) -> String {
+    let octets = crate::octets::bytes(text);
+    let mut out = String::new();
+    for octet in octets {
+        match octet {
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            7 => out.push_str("\\a"),
+            8 => out.push_str("\\b"),
+            11 => out.push_str("\\v"),
+            12 => out.push_str("\\f"),
+            27 => out.push_str("\\e"),
+            0 => out.push_str("\\0"),
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            32..=126 => out.push(octet.into()),
+            _ => out.push_str(&format!("\\x{octet:02x}")),
+        }
+    }
+    out
+}
+
 /// A number, followed by how `config("mode2")` has it as a comment.
 fn part_text(n: &Num, cfg: &Config) -> String {
     let text = number_text(n, cfg, cfg.mode);

@@ -127,12 +127,8 @@ pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
     // Whether the last token touches the next character, for `p.x`.
     let mut spaced = false;
 
-    // Whether nothing but blanks has been seen on this line.
-    let mut line_start = true;
     while let Some(&ch) = chars.peek() {
         let attached = !spaced;
-        let first = line_start;
-        line_start = ch == '\n' || (line_start && matches!(ch, ' ' | '\t' | '\r'));
         spaced = matches!(ch, ' ' | '\t' | '\n' | '\r' | '#');
         match ch {
             // Whitespace
@@ -142,22 +138,18 @@ pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
                 }
                 chars.next();
             }
-            // `#x` and `a # b` are operators when a value follows at once and
-            // something precedes on the line; otherwise `#` starts a comment.
-            '#' if chars
-                .clone()
-                .nth(1)
-                .is_some_and(|c| c.is_alphanumeric() || "_(\"'~".contains(c))
-                && !first =>
-            {
-                chars.next();
-                toks.push(Tok::Hash);
-            }
-            // Comments
+            // As in calc, `##` and `#!` start a comment. Any other `#` is an
+            // operator, unless it ends its line.
             '#' => {
                 chars.next();
-                while chars.peek().is_some() && chars.peek() != Some(&'\n') {
-                    chars.next();
+                match chars.peek() {
+                    Some('#' | '!') => while chars.next_if(|&c| c != '\n').is_some() {},
+                    Some('=') => {
+                        chars.next();
+                        toks.push(Tok::OpEqual("#"));
+                    }
+                    Some('\n') | None => {}
+                    Some(_) => toks.push(Tok::Hash),
                 }
             }
             '/' if chars.clone().nth(1) == Some('*') => {
@@ -348,11 +340,17 @@ pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
             }
             '~' => {
                 chars.next();
-                toks.push(Tok::Tilde);
+                toks.push(match chars.next_if_eq(&'=') {
+                    Some(_) => Tok::OpEqual("~"),
+                    None => Tok::Tilde,
+                });
             }
             '\\' if !matches!(chars.clone().nth(1), Some('\n' | '\r')) => {
                 chars.next();
-                toks.push(Tok::Backslash);
+                toks.push(match chars.next_if_eq(&'=') {
+                    Some(_) => Tok::OpEqual("\\"),
+                    None => Tok::Backslash,
+                });
             }
             '$' => {
                 chars.next();
@@ -609,4 +607,24 @@ fn lex_ident(chars: &mut std::iter::Peekable<std::str::Chars>) -> Tok {
         "print" => Tok::Print,
         _ => Tok::Ident(ident),
     }
+}
+
+/// Whether `src` stops in the middle of something that a next line can end: an
+/// open bracket, string or comment, or a function without its body.
+pub fn unfinished(src: &str) -> bool {
+    let toks = match lex(src) {
+        Ok(toks) => toks,
+        Err(e) => return e.contains("unterminated"),
+    };
+    let mut depth = 0i64;
+    for tok in &toks {
+        match tok {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+            _ => {}
+        }
+    }
+    let joined = src.trim_end_matches(['\n', '\r']).ends_with('\\');
+    let header = matches!(&toks[..], [Tok::Define, .., Tok::RParen]);
+    depth > 0 || joined || header
 }

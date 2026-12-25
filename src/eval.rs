@@ -279,6 +279,25 @@ const MAX_OUTPUT_LINES: usize = 100_000;
 /// The state the port's random number generator starts in.
 pub(crate) const FIRST_SEED: u64 = 1;
 
+/// How far a `quit` reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Halt {
+    /// In a function, it drops the rest of the line being run.
+    Line,
+    /// Elsewhere, it ends the file or input being read.
+    Input,
+    /// `abort` ends the program.
+    Everything,
+}
+
+/// What calc's `-m` option lets a session do.
+#[derive(Clone, Copy, Debug)]
+pub struct Permissions {
+    pub read: bool,
+    pub write: bool,
+    pub execute: bool,
+}
+
 pub struct Interp {
     pub cfg: Config,
     pub global_vars: HashMap<String, Value>,
@@ -312,10 +331,22 @@ pub struct Interp {
     pub debug_levels: HashMap<String, i64>,
     /// Text settings changed with `config()`.
     pub config_strings: HashMap<String, String>,
-    catching: u32,   // Depth of places where a failure becomes an error value
-    line_open: bool, // Whether the last output line is unfinished
+    /// Whether output goes straight to the terminal, which can also be read.
+    pub console: bool,
+    /// Set by `quit` and `abort`, whose failure then is not an error.
+    pub halted: Option<Halt>,
+    pub allowed: Permissions,
+    /// calc's `stoponerror`: above zero an error ends the program, below zero
+    /// it does not, and at zero the `-c` option decides.
+    pub stop_on_error: i64,
+    /// Whether `custom()` may be used, as `-C` says.
+    pub allow_custom: bool,
+    pub custom_registers: Vec<Value>,
+    capturing: u32,              // Depth of places that collect what is printed
+    catching: u32,               // Depth of places where a failure becomes an error value
+    line_open: bool,             // Whether the last output line is unfinished
     read_done: HashSet<PathBuf>, // Files already read, for `read -once`
-    read_stack: Vec<PathBuf>, // Directories of the files being read
+    read_stack: Vec<PathBuf>,    // Directories of the files being read
     /// Whether values become `.`, which `saveval` sets.
     pub(crate) saving: bool,
     /// How many `eval` calls are running.
@@ -352,6 +383,17 @@ impl Default for Interp {
             obj_types: HashMap::new(),
             debug_levels: HashMap::new(),
             config_strings: HashMap::new(),
+            console: false,
+            halted: None,
+            allowed: Permissions {
+                read: true,
+                write: true,
+                execute: true,
+            },
+            stop_on_error: 0,
+            allow_custom: false,
+            custom_registers: vec![Value::Number(Num::zero()); 32],
+            capturing: 0,
             catching: 0,
             line_open: false,
             read_done: HashSet::new(),
@@ -536,7 +578,8 @@ impl Interp {
             // A call that gives null takes the place of the line's earlier values.
             if self.saving && matches!(value, Value::Null) && matches!(s, Expr::Call(..)) {
                 last = None;
-            } else if self.saving && !matches!(value, Value::Null) && !matches!(s, Expr::Print(_)) {
+            } else if self.saving && !matches!(value, Value::Null) && !matches!(s, Expr::Print(..))
+            {
                 last = Some(value.clone());
             }
             each(self, s, value);
@@ -545,6 +588,7 @@ impl Interp {
     }
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
+        let src = &crate::octets::source(src);
         self.output.clear();
         self.line_open = false;
         let mut failed = None;
@@ -560,7 +604,17 @@ impl Interp {
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect();
-        Ok(lines.join("\n"))
+        Ok(crate::octets::display(&lines.join("\n")))
+    }
+
+    /// Say on the command line that a function changed, as `resource_debug`
+    /// asks: its lowest bit for what is typed and the next for files.
+    fn announce(&mut self, change: &str) {
+        let level = self.debug_levels.get("resource_debug").copied();
+        let bit = if self.read_stack.is_empty() { 1 } else { 2 };
+        if self.console && level.unwrap_or(3) & bit != 0 {
+            self.emit(&format!("{change}\n"));
+        }
     }
 
     /// Add text to the output; a line stays open until a newline.
@@ -578,6 +632,48 @@ impl Interp {
             }
             self.line_open = !ends;
         }
+        if self.console && self.capturing == 0 {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let mut text = self.output.join("\n");
+            self.output.clear();
+            if !self.line_open {
+                text.push('\n');
+            }
+            // Nobody is left to tell when the output is closed.
+            let _ = out.write_all(&crate::octets::bytes(&text));
+            let _ = out.flush();
+        }
+    }
+
+    /// Run `src` with its output going straight to the terminal.
+    pub fn eval_console(&mut self, src: &str) -> Result<(), String> {
+        self.halted = None;
+        let src = &crate::octets::source(src);
+        let mut failed = None;
+        self.run(src, |it, stmt, value| {
+            if let Err(e) = it.echo(stmt, &value) {
+                failed = failed.take().or(Some(e));
+            }
+        })?;
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// A line typed at the terminal, without its newline; `None` at the end of
+    /// input. Only a session on a terminal has input of its own.
+    pub fn read_terminal(&mut self, name: &str, prompt: &str) -> Result<Option<String>, String> {
+        if !self.console {
+            return Err(format!("{name}: this session has no terminal to read from"));
+        }
+        self.emit(prompt);
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line);
+        self.line_open = false;
+        match read {
+            Ok(0) => Ok(None),
+            Ok(_) => Ok(Some(line.trim_end_matches(['\n', '\r']).to_string())),
+            Err(e) => Err(format!("{name}: read error: {e}")),
+        }
     }
 
     /// Write the value of a top-level statement, as calc shows it: a `print`
@@ -587,15 +683,15 @@ impl Interp {
             return Ok(());
         }
         let text = match (stmt, value) {
-            (Expr::Print(_), Value::Str(text)) => text.clone(),
+            (Expr::Print(..), Value::Str(text)) => text.clone(),
             // As in calc, writing stops at a NUL.
             (_, Value::Str(text)) => {
                 format!("\"{}\"", text.split('\0').next().unwrap_or_default())
             }
             _ => self.show(value)?,
         };
-        self.line_open = false;
-        self.emit(&(text + "\n"));
+        let open = matches!(stmt, Expr::Print(_, Some(_)));
+        self.emit(&(text + if open { "" } else { "\n" }));
         Ok(())
     }
 
@@ -613,7 +709,9 @@ impl Interp {
         if matches!(value, Value::Object(_)) {
             let before = std::mem::take(&mut self.output);
             let open = std::mem::take(&mut self.line_open);
+            self.capturing += 1;
             let result = matrix::user_op(self, "print", std::slice::from_ref(value));
+            self.capturing -= 1;
             let printed = std::mem::replace(&mut self.output, before);
             self.line_open = open;
             if let Some(result) = result {
@@ -803,9 +901,9 @@ impl Interp {
     /// Evaluate a statement inside a block or loop, keeping what it prints.
     fn exec(&mut self, stmt: &Expr) -> Result<Value, String> {
         let value = self.eval(stmt)?;
-        if let (Expr::Print(_), Value::Str(text)) = (stmt, &value) {
-            self.line_open = false;
-            self.emit(&format!("{text}\n"));
+        if let (Expr::Print(_, open), Value::Str(text)) = (stmt, &value) {
+            let end = if open.is_some() { "" } else { "\n" };
+            self.emit(&format!("{text}{end}"));
             return Ok(Value::Null);
         }
         Ok(value)
@@ -1206,7 +1304,12 @@ impl Interp {
         self.read_stack.len() + self.evaluating
     }
 
-    fn find_file(&self, name: &str) -> Option<PathBuf> {
+    /// What `begin_file` began has ended.
+    pub fn end_file(&mut self) {
+        self.read_stack.pop();
+    }
+
+    pub(crate) fn find_file(&self, name: &str) -> Option<PathBuf> {
         let calcpath = Self::calcpath();
         let dirs = self
             .read_stack
@@ -1231,7 +1334,10 @@ impl Interp {
         None
     }
 
-    fn read_file(&mut self, name: &str, once: bool) -> Result<(), String> {
+    pub(crate) fn read_file(&mut self, name: &str, once: bool) -> Result<(), String> {
+        if !self.allowed.read {
+            return Err("read: not allowed by -m".to_string());
+        }
         let path = self
             .find_file(name)
             .ok_or_else(|| format!("read: cannot find {name}"))?;
@@ -1242,7 +1348,8 @@ impl Interp {
             return Err("read: files nested too deeply".to_string());
         }
         let fail = |e: String| format!("read {name}: {e}");
-        let source = std::fs::read_to_string(&path).map_err(|e| fail(e.to_string()))?;
+        let source = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+        let source = crate::octets::string(&source);
         // The file's `static` names are its own.
         let mut names = Default::default();
         let lines = crate::parser::parse_within(&source, &mut names).map_err(fail)?;
@@ -1260,6 +1367,11 @@ impl Interp {
             return Err(e);
         }
         self.read_stack.pop();
+        // `quit` ends the file it is in, and no more.
+        if result.is_err() && self.halted == Some(Halt::Input) {
+            self.halted = None;
+            return Ok(());
+        }
         result.map(|_| ())
     }
 
@@ -1574,7 +1686,12 @@ impl Interp {
             }
             Expr::Define(name, params, body) => {
                 let func = Value::Function(params.clone(), std::rc::Rc::new((**body).clone()));
+                let change = match self.function(name) {
+                    Some(_) => "redefined",
+                    None => "defined",
+                };
                 self.set_var(name.clone(), func);
+                self.announce(&format!("{name}({}) {change}", params.join(",")));
                 Ok(Value::Null)
             }
             Expr::If(cond, then_b, else_b) => {
@@ -1609,13 +1726,28 @@ impl Interp {
                 self.switch(value, cases)?;
                 Ok(Value::Null)
             }
-            Expr::Quit(message) => Err(match message {
-                Some(e) => match self.eval(e)? {
-                    Value::Str(text) => text,
-                    other => self.show(&other)?,
-                },
-                None => "quit".to_string(),
-            }),
+            Expr::Quit(message, abort) => {
+                let text = match message {
+                    Some(e) => match self.eval(e)? {
+                        Value::Str(text) => text,
+                        other => self.show(&other)?,
+                    },
+                    None => String::new(),
+                };
+                self.halted = Some(match (abort, self.scope_stack.is_empty()) {
+                    (true, _) => Halt::Everything,
+                    (false, true) => Halt::Input,
+                    (false, false) => Halt::Line,
+                });
+                if self.console && !text.is_empty() {
+                    self.line_open = false;
+                    self.emit(&format!("{text}\n"));
+                }
+                Err(match text.is_empty() {
+                    true => "quit".to_string(),
+                    false => text,
+                })
+            }
             Expr::For(var, start, end, body) => {
                 let start_val = self.eval(start)?;
                 let end_val = self.eval(end)?;
@@ -1675,7 +1807,12 @@ impl Interp {
             Expr::Label(_, statement) => self.exec(statement),
             Expr::Undefine(names) => {
                 // As in calc, naming something that is not a function is harmless.
+                let known = |name: &&String| self.function(name).is_some();
+                let gone: Vec<String> = names.iter().filter(known).cloned().collect();
                 self.undefine_functions(names);
+                for name in gone {
+                    self.announce(&format!("{name}() undefined"));
+                }
                 Ok(Value::Null)
             }
             Expr::Ref(target) => self.eval(target),
@@ -1753,7 +1890,7 @@ impl Interp {
                 self.set_var(name.clone(), new.clone());
                 Ok(if *prefix { new } else { old })
             }
-            Expr::Print(args) => {
+            Expr::Print(args, open) => {
                 let values: Vec<(Value, bool)> = args
                     .iter()
                     .map(|(a, spaced)| Ok((self.eval(a)?, *spaced)))
@@ -1765,6 +1902,9 @@ impl Interp {
                         output.push(' ');
                     }
                     output.push_str(&self.show(v)?);
+                }
+                if *open == Some(true) {
+                    output.push(' ');
                 }
                 Ok(Value::Str(output))
             }
@@ -2015,6 +2155,12 @@ impl Interp {
                     None => return Err("no content function for this object".to_string()),
                 }
             }
+            (UnOp::Backslash, v) => {
+                match matrix::user_op(self, "backslash", std::slice::from_ref(&v)) {
+                    Some(result) => result?,
+                    None => return self.raise_or("E_BACKSLASH", "\\\\ needs an object"),
+                }
+            }
             (UnOp::Count, v) => content(&v)?,
             (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
             (UnOp::Neg, Value::Str(s)) => Value::Str(s.chars().rev().collect()),
@@ -2071,7 +2217,7 @@ impl Interp {
             }
             (_, lv, rv) => (lv, rv),
         };
-        if self.catching == 0 {
+        if !self.wants_errors() {
             return self.binary_values(op, lv, rv);
         }
         let args = [lv, rv];
@@ -2109,11 +2255,25 @@ impl Interp {
         result
     }
 
+    /// Whether a failure is to give calc's error value. On the command line it
+    /// always is, as in calc; elsewhere only where the value is used.
+    fn wants_errors(&self) -> bool {
+        self.catching > 0 || self.console
+    }
+
     /// Turn a failure into its error value where one is wanted.
     fn failure(&mut self, site: &str, args: &[Value], message: String) -> Result<Value, String> {
         match errors::classify(site, args, &message) {
-            Some(code) if self.catching > 0 => self.raise(code),
+            Some(code) if self.wants_errors() => self.raise(code),
             _ => Err(message),
+        }
+    }
+
+    /// The error value named `name` where one is wanted, else a failure.
+    fn raise_or(&mut self, name: &str, message: &str) -> Result<Value, String> {
+        match errors::code(name) {
+            Some(code) if self.wants_errors() => self.raise(code),
+            _ => Err(message.to_string()),
         }
     }
 

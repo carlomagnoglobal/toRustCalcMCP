@@ -10,6 +10,7 @@ pub mod builtins;
 pub mod cli;
 pub mod complex;
 pub mod config;
+pub mod custom;
 pub mod errors;
 pub mod eval;
 pub mod fixed;

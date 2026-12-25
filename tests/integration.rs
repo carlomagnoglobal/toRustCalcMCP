@@ -5258,3 +5258,154 @@ fn test_line_end_gives_an_empty_body() {
         assert_eq!(it.eval_render(code).unwrap(), output, "{code}");
     }
 }
+
+/// Run `rcalc` with these arguments and input; its output and exit status.
+fn rcalc(args: &[&str], input: &str) -> (String, i32) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rcalc"))
+        .args(args)
+        .env_remove("CALCRC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start rcalc");
+    let mut stdin = child.stdin.take().expect("its input");
+    // It may end before it has read everything.
+    let _ = stdin.write_all(input.as_bytes());
+    drop(stdin);
+    let out = child.wait_with_output().expect("its output");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (text, out.status.code().unwrap_or(-1))
+}
+
+#[test]
+fn test_command_line_options_follow_calc() {
+    for (args, input, output, status) in [
+        (&["-q", "2", "+", "3"][..], "", "5\n", 0),
+        // The port's own: arguments that are no single text run one by one.
+        (&["-q", "1+1", "2+2"], "", "2\n4\n", 0),
+        (&["-q", "-m", "frac", "1/3"], "", "1/3\n", 0),
+        (&["-qp"], "print 1\nxx\nprint 2\n", "1\n", 1),
+        (&["-q", "-c", "-p"], "print 1\nxx\nprint 2\n", "1\n2\n", 0),
+        (
+            &["-q", "-p"],
+            "stoponerror(-1);\nxx\nprint 5\n",
+            "0\n5\n",
+            0,
+        ),
+        (&["-q", "-p"], "print 1/0;5\n", "Error E_DIVBYZERO\n5\n", 0),
+        (
+            &["-q", "-p"],
+            "define f(x)\n{ return x+1;\n}\nf(2)\n",
+            "f(x) defined\n3\n",
+            0,
+        ),
+        (&["-q", "-d", "-p"], "define f(x)=x\nf(2)\n", "2\n", 0),
+        (&["-q", "-m", "4", "system(\"echo hi\")"], "", "", 1),
+        (&["-q", "print 1; quit; print 2"], "", "1\n", 0),
+        (
+            &["-q", "print argv(), argv(1)"],
+            "",
+            "2 print argv(), argv(1)\n",
+            0,
+        ),
+        (
+            &[
+                "-q",
+                "-D",
+                "1:2",
+                "print config(\"calc_debug\"), config(\"lib_debug\")",
+            ],
+            "",
+            "1 2\n",
+            0,
+        ),
+        (
+            &["-q", "-p"],
+            "x = prompt(\"? \")\nhello\nprint x, size(x)\n",
+            "? hello 5\n",
+            0,
+        ),
+        (&["-q", "print 1,;print 2:;print 3"], "", "1 23\n", 0),
+        (&["-q", "print \"é\", size(\"é\")"], "", "é 2\n", 0),
+        (&["-q", "print calc_tty()"], "", "Error E_TTY\n", 0),
+        (
+            &["-q", "print custom(\"argv\")"],
+            "",
+            "Error E_NO_C_ARG\n",
+            0,
+        ),
+        (
+            &[
+                "-q",
+                "-C",
+                "print custom(\"register\", 3, 7), custom(\"register\", 3)",
+            ],
+            "",
+            "0 7\n",
+            0,
+        ),
+        (
+            &["-q", "-C", "print custom(\"pmodm127\", 1234567)"],
+            "",
+            "69344\n",
+            0,
+        ),
+    ] {
+        assert_eq!(
+            rcalc(args, input),
+            (output.to_string(), status),
+            "{args:?} {input:?}"
+        );
+    }
+    assert_eq!(rcalc(&["-z"], "").1, 2);
+}
+
+#[test]
+fn test_quit_ends_what_it_is_in() {
+    let inside = "define f() {quit \"q\"; print \"no\"}\nprint 0; f(); print 2\nprint 3\n";
+    assert_eq!(
+        rcalc(&["-q", "-d", "-p"], inside),
+        ("0\nq\n3\n".to_string(), 0)
+    );
+    let abort = inside.replace("quit", "abort");
+    assert_eq!(
+        rcalc(&["-q", "-d", "-p"], &abort),
+        ("0\nq\n".to_string(), 0)
+    );
+}
+
+#[test]
+fn test_hash_is_an_operator() {
+    assert_eq!(
+        render("7 # 9; 3/4 # 2/3 == 1/12; 2 + 3 # 4 * 2; # 27"),
+        "2\n1\n3\n4"
+    );
+    assert_eq!(render("a = 5; a #= 2; a  ## not this"), "3");
+    assert_eq!(render("a = 12; a ~= 10; a; a \\= 4; a"), "6\n2");
+}
+
+#[test]
+fn test_estr_and_access() {
+    assert_eq!(
+        render("print estr(list(1/3, 2-3i, \"a\\n\", null())), estr(mat[2:3] = {1, 2})"),
+        "list(1/3,2-3i,\"a\\n\",\"\") mat[2:3]={1,2}"
+    );
+    assert_eq!(
+        render("print estr(blk(2, 5)), estr(error(5))"),
+        "blk(2,5)={0,0} error(5)"
+    );
+    assert_eq!(render("isnull(access(\"Cargo.toml\", \"r\"))"), "1");
+    assert_eq!(render("x = access(\"no such file\"); x == error(2)"), "1");
+    assert_eq!(render("x = access(3); errsym(x)"), "\"E_ACCESS_1\"");
+}
+
+/// Only a session on a terminal has input of its own to read.
+#[test]
+fn test_input_is_refused_without_a_terminal() {
+    for call in ["prompt(\"x\")", "input(\"x\")", "getline()", "scan()"] {
+        assert!(Interp::new().eval_render(call).is_err(), "{call}");
+    }
+}

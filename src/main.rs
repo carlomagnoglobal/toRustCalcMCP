@@ -2,32 +2,24 @@ use std::env;
 use torustcalcmcp::cli;
 use torustcalcmcp::mcp;
 
-fn main() -> Result<(), String> {
-    torustcalcmcp::with_deep_stack(run)
+fn main() {
+    let status = torustcalcmcp::with_deep_stack(run).unwrap_or_else(|message| {
+        eprintln!("error: {message}");
+        2
+    });
+    std::process::exit(status);
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<i32, String> {
     let args: Vec<String> = env::args().collect();
-    let prog = args.first().map(|s| s.as_str()).unwrap_or("calc");
-    let is_rcalc = prog.ends_with("rcalc");
-
     let args = &args[1..];
 
     // Check for --mcp flag
     if args.contains(&"--mcp".to_string()) || args.contains(&"mcp".to_string()) {
         mcp::serve_stdio().map_err(|e| e.to_string())?;
-        return Ok(());
+        return Ok(0);
     }
 
-    // If argv[0] ends with "rcalc", force CLI mode
-    if is_rcalc {
-        let (cfg, exprs) = cli::parse_args(args)?;
-        cli::run(cfg, exprs)?;
-        return Ok(());
-    }
-
-    // Default: CLI mode
     let (cfg, exprs) = cli::parse_args(args)?;
-    cli::run(cfg, exprs)?;
-    Ok(())
+    cli::run(cfg, exprs)
 }

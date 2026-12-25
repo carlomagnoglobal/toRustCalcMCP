@@ -127,6 +127,11 @@ fn counts(total: usize, data: &[Value]) -> String {
 }
 
 fn matrix_header(m: &Matrix) -> String {
+    format!("mat [{}] {}", ranges(m), counts(m.data.len(), &m.data))
+}
+
+/// The dimensions of a matrix as `mat` takes them: `3,1:4`.
+pub fn ranges(m: &Matrix) -> String {
     let ranges: Vec<String> = m
         .dims
         .iter()
@@ -135,11 +140,7 @@ fn matrix_header(m: &Matrix) -> String {
             _ => format!("{low}:{high}"),
         })
         .collect();
-    format!(
-        "mat [{}] {}",
-        ranges.join(","),
-        counts(m.data.len(), &m.data)
-    )
+    ranges.join(",")
 }
 
 /// One element of a listing; nested matrices and lists are only summarised.
