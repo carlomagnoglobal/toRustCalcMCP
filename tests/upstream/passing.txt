@@ -3551,4 +3551,5 @@ test8500.divmod.cal:L223
 test8600.maxargs.cal:8601
 test8600.maxargs.cal:8602
 test8600.maxargs.cal:8603
+test8600.maxargs.cal:8604
 test8600.maxargs.cal:8605

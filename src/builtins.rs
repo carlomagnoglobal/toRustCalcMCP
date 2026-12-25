@@ -2016,7 +2016,7 @@ fn hash_value(h: u32, v: &Value, cfg: &Config) -> u32 {
 }
 
 fn f_hash(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("hash", a, 1, 100)?;
+    argc_range("hash", a, 1, 1024)?;
     let h = a
         .iter()
         .fold(0x811c_9dc5_u32, |h, v| hash_value(h, v, &it.cfg));
