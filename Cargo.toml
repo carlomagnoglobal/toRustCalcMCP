@@ -8,7 +8,6 @@ license = "MIT"
 exclude = ["tests/upstream", "tests/upstream_regress.rs"]
 authors = ["Elis Javier Mendez Perez"]
 repository = "https://github.com/carlomagnoglobal/toRustCalcMCP"
-homepage = "https://github.com/carlomagnoglobal/toRustCalcMCP"
 readme = "README.md"
 keywords = ["calculator", "arbitrary-precision", "mcp", "math"]
 categories = ["mathematics", "command-line-utilities"]

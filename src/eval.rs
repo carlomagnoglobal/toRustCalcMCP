@@ -2337,7 +2337,15 @@ impl Interp {
     fn split_into(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
         let parts = builtins::split_shape(name).map_or(0, |(_, parts)| parts);
         if args.len() > parts + 2 || !args[1..=parts].iter().all(writable) {
-            return Err(format!("{name}: expected variables for the parts"));
+            // calc looks at the rounding mode first.
+            let mode = match args.get(parts + 1) {
+                Some(rnd) => self.eval(rnd)?,
+                None => Value::Number(Num::zero()),
+            };
+            let whole = matches!(mode, Value::Number(n) if n.is_integer() && n >= Num::zero());
+            let number = if whole { 1 } else { 4 };
+            let error = format!("E_{}_{number}", name.to_uppercase());
+            return self.raise_or(&error, &format!("{name}: expected variables for the parts"));
         }
         let mut argv = vec![self.eval(&args[0])?];
         if let Some(rnd) = args.get(parts + 1) {
@@ -2762,7 +2770,7 @@ impl Interp {
 
     /// Whether a failure is to give calc's error value. On the command line it
     /// always is, as in calc; elsewhere only where the value is used.
-    fn wants_errors(&self) -> bool {
+    pub(crate) fn wants_errors(&self) -> bool {
         self.catching > 0 || self.console
     }
 

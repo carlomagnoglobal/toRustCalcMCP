@@ -4,6 +4,7 @@
 
 pub const RCALC_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod argcheck;
 pub mod assoc;
 pub mod block;
 pub mod blum;

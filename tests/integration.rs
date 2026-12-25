@@ -2106,7 +2106,7 @@ fn test_rcsub() {
 #[test]
 fn test_rcmul() {
     let mut it = Interp::new();
-    // rcmul(3, 4, 5) = (3 * 4) mod 5 = 12 mod 5 = 2
+    // 12 * R^-1 mod 5, where R = 2^32 is 1 mod 5
     let result = it.eval_render("rcmul(3, 4, 5)").unwrap();
     assert_eq!(result.trim(), "2");
 }
@@ -5496,8 +5496,8 @@ fn test_command_line_options_follow_calc() {
         (
             &["-q", "-m", "4", "cp(\"/etc/hostname\", \"/no/b\")"],
             "",
-            "",
-            1,
+            "Error E_CP_1\n",
+            0,
         ),
         (&["-q", "-m", "4", "write x"], "", "", 1),
         (&["-q", "print 1; quit; print 2"], "", "1\n", 0),
@@ -5603,5 +5603,77 @@ fn test_estr_and_access() {
 fn test_input_is_refused_without_a_terminal() {
     for call in ["prompt(\"x\")", "input(\"x\")", "getline()", "scan()"] {
         assert!(Interp::new().eval_render(call).is_err(), "{call}");
+    }
+}
+
+/// Which of a builtin's checks fails first, and details of rounding, REDC and
+/// the means. Every value is what calc 2.15.1.0 prints.
+#[test]
+fn test_argument_checks_and_number_details() {
+    let lines = [
+        (
+            "print exp(1, 2), exp(\"a\", 1), exp(\"a\")",
+            "Error E_EXP_1 Error E_EXP_1 Error E_EXP_2",
+        ),
+        (
+            "print asech(1, -12), csc(0), csch(0), excsc(0)",
+            "Error E_SECH_1 Error E_CSC_5 Error E_DIVBYZERO Error E_EXCSC_3",
+        ),
+        (
+            "print log(0), log2(0), atan(1i), acsc(0)",
+            "Error E_LOG_5 Error E_LOG2_4 Error E_ATAN_3 Error E_ACSC_3",
+        ),
+        (
+            "print head(1, 1/2), head(1, 2), tail(1, 1)",
+            "Error E_HEAD_2 Error E_HEAD_1 Error E_TAIL_1",
+        ),
+        (
+            "print substr(1, 2, 3), substr(\"abc\", -1, 2)",
+            "Error E_SUBSTR_1 Error E_SUBSTR_2",
+        ),
+        (
+            "print round(\"a\", \"b\"), round(\"a\", 1, \"c\"), round(\"a\")",
+            "Error E_ROUND_2 Error E_ROUND_3 Error E_ROUND_1",
+        ),
+        (
+            "print d2dm(5, 1, 2), dm2d(1, \"a\"), hm2h(1, \"a\")",
+            "Error E_D2DM_1 Error E_DM2D_1 Error E_H2HM_1",
+        ),
+        (
+            "print round(1234.567, 2, 32), round(0.00123, 2, 56), round(-1234.567, 5, 33)",
+            "1200 0.0012 -1234.5",
+        ),
+        (
+            "print bround(2.7, 1), bround(7, 2, 56), bround(5/3, 3, 56)",
+            "2.5 8 1.75",
+        ),
+        (
+            "print rcin(3, 7), rcout(3, 7), rcmul(3, 4, 7), rcsq(2, 7), rcpow(3, 2, 7)",
+            "5 6 3 1 4",
+        ),
+        (
+            "print rcin(3, 2^32+15), rcmul(3, 5, 2^40+1), rcsq(9, 2^64+13)",
+            "675 983040 14626412462869658398",
+        ),
+        (
+            "print avg(-12, null()), hmean(1, null()), hmean(1, 0), ssq(1i, 2)",
+            "-6 2 0 3",
+        ),
+        (
+            "print sum(1i, 2), sum(list(1, list(2, 3)), 4), ilog2(3+4i), ilog(100, -10)",
+            "2+1i 10 2 2",
+        ),
+        (
+            "print arg(-1, 1e-5), arg(-1, 2.75), gcdrem(12, 0), pmod(2, 3, 0)",
+            "3.14159 2.75 1 8",
+        ),
+        (
+            "print mmin(7, 5/2), meq(1/2, 3, 5/2), trunc(-5/2, -12), popcnt(7, 2.75)",
+            "-0.5 1 0 3",
+        ),
+    ];
+    for (input, output) in lines {
+        let got = rcalc(&["-q", "-p"], &format!("{input}\n"));
+        assert_eq!(got, (format!("{output}\n"), 0), "{input}");
     }
 }

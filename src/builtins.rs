@@ -133,33 +133,76 @@ fn f_frac(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Floor
 fn f_floor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("floor", a, 1)?;
+    if let Value::Complex(..) = &a[0] {
+        return appr_value(&a[0], &Num::one(), 0);
+    }
     Ok(Value::Number(number::floor(n(a, 0)?)))
 }
 
 // Ceiling
 fn f_ceil(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ceil", a, 1)?;
+    if let Value::Complex(..) = &a[0] {
+        return appr_value(&a[0], &Num::one(), 1);
+    }
     Ok(Value::Number(number::ceil(n(a, 0)?)))
 }
 
 // Round to nearest integer
 fn f_round(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("round", a, 1, 3)?;
-    let places = match a.len() {
-        1 => 0,
-        _ => int(a, 1)?.to_i64().ok_or("round: places out of range")?,
+    round_places(it, "round", a, 10)
+}
+
+/// `round` and `bround`: to a number of places in `base`, or with 32 in the
+/// rounding mode to a number of significant figures.
+fn round_places(it: &Interp, name: &str, a: &[Value], base: u32) -> Result<Value, String> {
+    let places = match a.get(1) {
+        None | Some(Value::Null) => 0,
+        Some(_) => int(a, 1)?
+            .to_i32()
+            .filter(|places| places.abs() <= 1 << 24)
+            .ok_or_else(|| format!("{name}: places out of range"))?,
     };
-    if places.unsigned_abs() > 100_000 {
-        return Err("round: places out of range".to_string());
+    let mode = match a.get(2) {
+        None | Some(Value::Null) => config_mode(it, "round"),
+        Some(_) => u8::try_from(int(a, 2)?.mod_floor(&BigInt::from(64)))
+            .map_err(|_| format!("{name}: bad mode"))?,
+    };
+    let round = |x: &Num| -> Result<Num, String> {
+        let mut places = places;
+        if mode & 32 != 0 {
+            if x.is_zero() {
+                return Ok(Num::zero());
+            }
+            let before_point = number::ilog_int(x, &BigInt::from(base))? + Num::one();
+            places -= before_point.to_i32().unwrap_or(0);
+        }
+        let unit = Num::from_integer(BigInt::from(base)).pow(-places);
+        Ok(number::appr(x, &unit, mode & 31))
+    };
+    fn each(x: &Value, round: &dyn Fn(&Num) -> Result<Num, String>) -> Result<Value, String> {
+        Ok(match x {
+            Value::Number(x) => Value::Number(round(x)?),
+            Value::Complex(re, im) => complex_or_real(round(re)?, round(im)?),
+            Value::List(items) => Value::List(
+                items
+                    .iter()
+                    .map(|v| each(v, round))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Null => Value::Null,
+            _ => return Err("not a number".to_string()),
+        })
     }
-    let mode = mode_arg("round", a, 2, config_mode(it, "round"))?;
-    let scale = Num::from_integer(BigInt::from(10).pow(places.unsigned_abs() as u32));
-    let unit = if places < 0 {
-        scale
-    } else {
-        Num::one() / scale
-    };
-    appr_value(&a[0], &unit, mode)
+    each(&a[0], &round)
+}
+
+fn complex_or_real(re: Num, im: Num) -> Value {
+    match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
+    }
 }
 
 // Minimum
@@ -168,13 +211,15 @@ fn f_round(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Average
 fn f_avg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("avg", a, 1, 100)?;
+    if a.is_empty() {
+        return Ok(Value::Null);
+    }
+    argc_range("avg", a, 1, 1024)?;
     // Lists count element by element; a matrix is one value.
     fn gather<'a>(a: &'a [Value], out: &mut Vec<&'a Value>) {
         for v in a {
             match v {
                 Value::List(items) => gather(items, out),
-                Value::Null => {}
                 v => out.push(v),
             }
         }
@@ -182,7 +227,9 @@ fn f_avg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let mut all = Vec::new();
     gather(a, &mut all);
     let count = Value::Number(Num::from_integer(BigInt::from(all.len())));
-    let mut all = all.into_iter();
+    let all = all.into_iter();
+    // calc counts null values, but does not add them.
+    let mut all = all.filter(|v| !matches!(v, Value::Null));
     let Some(first) = all.next() else {
         return Ok(Value::Null);
     };
@@ -400,13 +447,22 @@ fn f_im(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Argument (phase angle) of a complex number
 fn f_arg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("arg", a, 1)?;
+    argc_range("arg", a, 1, 2)?;
+    let eps = match a.len() {
+        2 => n(a, 1)?.abs(),
+        _ => it.epsilon(),
+    };
+    if eps.is_zero() {
+        return Err("arg: eps must not be zero".to_string());
+    }
     let r = real_part(&a[0])?;
     let i = imag_part(&a[0])?;
-    if r.is_zero() && i.is_zero() {
-        return Ok(Value::Number(Num::zero()));
+    if i.is_zero() {
+        return Ok(Value::Number(match r.is_negative() {
+            true => number::round_to_epsilon(&number::pi_to(&eps), &eps),
+            false => Num::zero(),
+        }));
     }
-    let eps = it.epsilon();
     Ok(Value::Number(number::atan2(&i, &r, &eps)?))
 }
 
@@ -621,19 +677,16 @@ fn f_gcdrem(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("gcdrem", a, 2)?;
     let x = int(a, 0)?;
     let y = int(a, 1)?;
+    if y.is_zero() {
+        return Ok(integer(BigInt::one()));
+    }
     Ok(Value::Number(Num::from_integer(number::gcdrem(&x, &y))))
 }
 
 // bround(x, places): round to binary places
-fn f_bround(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("bround", a, 1, 2)?;
-    let x = n(a, 0)?;
-    let places = if a.len() == 2 {
-        int(a, 1)?.to_i64().ok_or("bround: places out of range")?
-    } else {
-        0
-    };
-    Ok(Value::Number(number::bround(x, places)))
+fn f_bround(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("bround", a, 1, 3)?;
+    round_places(it, "bround", a, 2)
 }
 
 // btrunc(x, places): truncate to binary places
@@ -999,15 +1052,30 @@ fn f_logn(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer log base 10
 fn f_ilog10(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog10", a, 1)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return ilog_complex(re, im, &BigInt::from(10));
+    }
     Ok(Value::Number(number::ilog_int(
         n(a, 0)?,
         &BigInt::from(10),
     )?))
 }
 
+/// calc takes the larger logarithm of the two parts.
+fn ilog_complex(re: &Num, im: &Num, base: &BigInt) -> Result<Value, String> {
+    let parts = [re, im].into_iter().filter(|part| !part.is_zero());
+    let logs = parts.map(|part| number::ilog_int(part, base));
+    let logs = logs.collect::<Result<Vec<Num>, String>>()?;
+    let largest = logs.into_iter().max().ok_or("ilog: logarithm of zero")?;
+    Ok(Value::Number(largest))
+}
+
 // Integer log base 2
 fn f_ilog2(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog2", a, 1)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return ilog_complex(re, im, &BigInt::from(2));
+    }
     Ok(Value::Number(number::ilog_int(n(a, 0)?, &BigInt::from(2))?))
 }
 
@@ -1025,7 +1093,12 @@ fn f_ilog(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer log base n
 fn f_ilogn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog", a, 2)?;
-    Ok(Value::Number(number::ilog_int(n(a, 0)?, &int(a, 1)?)?))
+    // Only the size of the base counts.
+    let base = int(a, 1)?.abs();
+    if let Value::Complex(re, im) = &a[0] {
+        return ilog_complex(re, im, &base);
+    }
+    Ok(Value::Number(number::ilog_int(n(a, 0)?, &base)?))
 }
 
 // Sine
@@ -2135,93 +2208,51 @@ fn f_scanf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::List(scan_str(&line, &fmt)?))
 }
 
-// REDC (Montgomery) residue arithmetic. R = 2^bitlen(m).
-fn redc_r(m: &BigInt) -> BigInt {
-    BigInt::from(1) << m.bits()
+/// The odd modulus of a REDC call, and the powers of two that go with it: `R`
+/// modulo `m`, and its inverse. As in calc, `R` is 2 to the number of bits in
+/// the 32-bit words that `m` fills.
+fn redc_modulus(name: &str, a: &[Value], at: usize) -> Result<(BigInt, BigInt, BigInt), String> {
+    let m = int(a, at)?;
+    if !m.is_positive() || (&m % BigInt::from(2)).is_zero() {
+        return Err(format!("{name}: modulus must be a positive odd integer"));
+    }
+    let r = (BigInt::one() << (m.bits().div_ceil(32) * 32)).mod_floor(&m);
+    let inverse = r.extended_gcd(&m).x.mod_floor(&m);
+    Ok((m, r, inverse))
 }
 
 // rcin(x, m): convert into REDC form: x*R mod m
 fn f_rcin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcin", a, 2)?;
-    let x = int(a, 0)?;
-    let m = int(a, 1)?;
-    if m <= BigInt::from(0) || (&m % BigInt::from(2)).is_zero() {
-        return Err("rcin: modulus must be a positive odd integer".to_string());
-    }
-    let r = redc_r(&m);
-    Ok(Value::Number(Num::from_integer(normalize_mod(
-        &(x * r),
-        &m,
-    ))))
+    let (m, r, _) = redc_modulus("rcin", a, 1)?;
+    Ok(integer((int(a, 0)? * r).mod_floor(&m)))
 }
 
 // rcout(x, m): convert out of REDC form: x*R^-1 mod m
-fn f_rcout(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rcout(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcout", a, 2)?;
-    let x = int(a, 0)?;
-    let m = int(a, 1)?;
-    if m <= BigInt::from(0) || (&m % BigInt::from(2)).is_zero() {
-        return Err("rcout: modulus must be a positive odd integer".to_string());
-    }
-    let r = redc_r(&m);
-    // R^-1 mod m via the existing extended-Euclid builtin
-    let rinv = match f_rcinv(
-        it,
-        &[
-            Value::Number(Num::from_integer(normalize_mod(&r, &m))),
-            Value::Number(Num::from_integer(m.clone())),
-        ],
-    )? {
-        Value::Number(v) => v.numer().clone(),
-        _ => unreachable!(),
-    };
-    Ok(Value::Number(Num::from_integer(normalize_mod(
-        &(x * rinv),
-        &m,
-    ))))
+    let (m, _, inverse) = redc_modulus("rcout", a, 1)?;
+    Ok(integer((int(a, 0)? * inverse).mod_floor(&m)))
 }
 
 // rcpow(x, k, m): x^k within the REDC domain
-fn f_rcpow(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rcpow(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcpow", a, 3)?;
-    let x = int(a, 0)?;
-    let k = int(a, 1)?.to_u64().ok_or("rcpow: exponent out of range")?;
-    let m = int(a, 2)?;
-    if m <= BigInt::from(0) || (&m % BigInt::from(2)).is_zero() {
-        return Err("rcpow: modulus must be a positive odd integer".to_string());
+    let (m, r, inverse) = redc_modulus("rcpow", a, 2)?;
+    let (x, power) = (int(a, 0)?, int(a, 1)?);
+    if power.is_negative() {
+        return Err("rcpow: negative power".to_string());
     }
-    // convert out, exponentiate mod m, convert back in
-    let plain = match f_rcout(
-        it,
-        &[
-            Value::Number(Num::from_integer(x)),
-            Value::Number(Num::from_integer(m.clone())),
-        ],
-    )? {
-        Value::Number(v) => v.numer().clone(),
-        _ => unreachable!(),
-    };
-    let powered = plain.modpow(&BigInt::from(k), &m);
-    f_rcin(
-        it,
-        &[
-            Value::Number(Num::from_integer(powered)),
-            Value::Number(Num::from_integer(m)),
-        ],
-    )
+    let plain = (x * inverse).mod_floor(&m);
+    Ok(integer((plain.modpow(&power, &m) * r).mod_floor(&m)))
 }
 
 // rcsq(x, m): x^2 within the REDC domain
-fn f_rcsq(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rcsq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcsq", a, 2)?;
+    let (m, _, inverse) = redc_modulus("rcsq", a, 1)?;
     let x = int(a, 0)?;
-    let m = int(a, 1)?;
-    let args = [
-        Value::Number(Num::from_integer(x)),
-        Value::Number(Num::from_integer(BigInt::from(2))),
-        Value::Number(Num::from_integer(m)),
-    ];
-    f_rcpow(it, &args)
+    Ok(integer((&x * &x * inverse).mod_floor(&m)))
 }
 
 // free*(): cache-release no-ops — this port computes bernoulli/euler/REDC
@@ -2425,7 +2456,11 @@ fn f_pmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("pmod: negative power".to_string());
     }
     if m.is_zero() {
-        return Err("pmod: modulus by zero".to_string());
+        // Nothing to reduce by: the power itself.
+        let power = power
+            .to_u32()
+            .filter(|p| u64::from(*p) * x.bits() < 1 << 28);
+        return Ok(integer(x.pow(power.ok_or("pmod: power too large")?)));
     }
     Ok(integer(x.modpow(&power, &m)))
 }
@@ -2508,12 +2543,12 @@ fn integer(value: BigInt) -> Value {
 
 fn f_appr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("appr", a, 1, 3)?;
-    let epsilon = if a.len() > 1 {
+    let epsilon = if a.len() > 1 && a[1] != Value::Null {
         n(a, 1)?.clone()
     } else {
         it.epsilon()
     };
-    let mode = if a.len() > 2 {
+    let mode = if a.len() > 2 && a[2] != Value::Null {
         // Only the five lowest bits matter.
         let z = int(a, 2)?;
         u8::try_from(z.mod_floor(&BigInt::from(32))).map_err(|_| "appr: bad mode")?
@@ -3190,10 +3225,14 @@ fn fd_index(name: &str, it: &Interp, fd: i64) -> Result<usize, String> {
 // ferror(fd): 1 if the descriptor's file is in an error state (unreadable), else 0
 fn f_ferror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ferror", a, 1)?;
+    if it.wants_errors() && !matches!(a[0], Value::File(_)) {
+        return Err("E_FERROR_1".to_string());
+    }
     let fd = fd_arg("ferror", a)?;
     let ok = match fd_index("ferror", it, fd) {
         Ok(idx) => std::fs::metadata(&it.open_files[idx].0).is_ok(),
-        Err(_) => false,
+        // The three standard streams are always in order.
+        Err(_) => (0..3).contains(&fd),
     };
     Ok(Value::boolean(!ok))
 }
@@ -4731,17 +4770,8 @@ fn f_rcsub(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Multiply in residue class: (a * b) mod m
 fn f_rcmul(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcmul", a, 3)?;
-    let a_val = int(a, 0)?;
-    let b_val = int(a, 1)?;
-    let m = int(a, 2)?;
-
-    if m.is_zero() {
-        return Err("rcmul: modulus cannot be zero".to_string());
-    }
-
-    let prod = &a_val * &b_val;
-    let result = normalize_mod(&prod, &m);
-    Ok(Value::Number(Num::from_integer(result)))
+    let (m, _, inverse) = redc_modulus("rcmul", a, 2)?;
+    Ok(integer((int(a, 0)? * int(a, 1)? * inverse).mod_floor(&m)))
 }
 
 // Modular inverse using extended Euclidean algorithm
@@ -5801,17 +5831,15 @@ fn prime_count_up_to(n: u64) -> u64 {
 // mmin(x, m): residue of x mod m with minimal absolute value
 fn f_mmin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("mmin", a, 2)?;
-    let x = int(a, 0)?;
-    let m = int(a, 1)?.abs();
+    let (x, m) = (n(a, 0)?, n(a, 1)?.abs());
     if m.is_zero() {
-        return Ok(Value::Number(Num::from_integer(x)));
+        return Ok(Value::Number(x.clone()));
     }
-    let mut r = normalize_mod(&x, &m);
-    let twice = &r * BigInt::from(2);
-    if twice > m {
+    let mut r = x - &m * (x / &m).floor();
+    if &r + &r > m {
         r -= &m;
     }
-    Ok(Value::Number(Num::from_integer(r)))
+    Ok(Value::Number(r))
 }
 
 // minv(a, m): modular inverse (same math as rcinv)
@@ -5823,13 +5851,11 @@ fn f_minv(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // meq(a, b, m): 1 if a ≡ b (mod m)
 fn f_meq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("meq", a, 3)?;
-    let x = int(a, 0)?;
-    let y = int(a, 1)?;
-    let m = int(a, 2)?;
-    if m.is_zero() {
-        return Ok(Value::boolean(x == y));
-    }
-    Ok(Value::boolean(((x - y) % m).is_zero()))
+    let (difference, m) = (n(a, 0)? - n(a, 1)?, n(a, 2)?);
+    Ok(Value::boolean(match m.is_zero() {
+        true => difference.is_zero(),
+        false => (difference / m).is_integer(),
+    }))
 }
 
 // mne(a, b, m): 1 if a ≢ b (mod m)
@@ -5951,43 +5977,23 @@ fn f_dp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_ssq(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("ssq", a, 1, usize::MAX)?;
-    if a.iter()
-        .any(|v| matches!(v, Value::Complex(..) | Value::Matrix(_)))
-    {
-        // Summed from the first square: a matrix cannot be added to zero.
-        let mut sum = None;
-        for v in a {
-            let square = it.binary_values(BinOp::Mul, v.clone(), v.clone())?;
-            sum = Some(match sum {
-                Some(sum) => it.binary_values(BinOp::Add, sum, square)?,
-                None => square,
-            });
-        }
-        return sum.ok_or_else(|| "ssq: nothing to sum".to_string());
-    }
-    fn add_sq(acc: &mut Num, v: &Value) -> Result<(), String> {
-        match v {
-            Value::Number(x) => {
-                *acc = &*acc + &(x * x);
-                Ok(())
-            }
-            Value::List(items) => {
-                for item in items {
-                    add_sq(acc, item)?;
+    fn add(it: &mut Interp, sum: Value, values: &[Value]) -> Result<Value, String> {
+        values.iter().try_fold(sum, |sum, v| match v {
+            Value::List(items) => add(it, sum, items),
+            Value::Null => Ok(sum),
+            // calc's error for squaring anything else.
+            Value::Str(_) | Value::Hash(_) | Value::File(_) => Err("E_SQUARE".to_string()),
+            v => {
+                let square = it.binary_values(BinOp::Mul, v.clone(), v.clone())?;
+                match sum {
+                    Value::Null => Ok(square),
+                    sum => it.binary_values(BinOp::Add, sum, square),
                 }
-                Ok(())
             }
-            Value::Matrix(m) => m.data.iter().try_for_each(|item| add_sq(acc, item)),
-            Value::Complex(..) => Err("ssq: complex".to_string()),
-            _ => Err("ssq: arguments must be numbers or lists".to_string()),
-        }
+        })
     }
-    let mut acc = Num::zero();
-    for v in a {
-        add_sq(&mut acc, v)?;
-    }
-    Ok(Value::Number(acc))
+    argc_range("ssq", a, 1, usize::MAX)?;
+    add(it, Value::Null, a)
 }
 
 // setbit(x, n [, v]): set (v=1, default) or clear (v=0) bit n of integer x
@@ -6750,13 +6756,19 @@ fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Sum all numeric elements in list
-fn f_sum_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_sum_list(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    fn add(it: &mut Interp, sum: Value, values: &[Value]) -> Result<Value, String> {
+        values.iter().try_fold(sum, |sum, v| match (sum, v) {
+            (sum, Value::List(items)) => add(it, sum, items),
+            (sum, Value::Null) => Ok(sum),
+            (Value::Null, v) => Ok(v.clone()),
+            (sum, v) => it.binary_values(BinOp::Add, sum, v.clone()),
+        })
+    }
     if let Some(result) = of_strings("sum", a) {
         return Ok(result);
     }
-    let mut all = Vec::new();
-    numbers("sum", a, &mut all)?;
-    Ok(Value::Number(all.into_iter().sum()))
+    add(it, Value::Null, a)
 }
 
 // Multiply all numeric elements in list
@@ -8068,7 +8080,7 @@ fn f_igray(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_popcount(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("popcnt", a, 1, 2)?;
     let x = n(a, 0)?;
-    let zeros = a.len() == 2 && int(a, 1)?.is_zero();
+    let zeros = a.len() == 2 && n(a, 1)?.is_zero();
     let count = |part: &BigInt| {
         let part = part.magnitude();
         let ones: u64 = part
@@ -8152,38 +8164,42 @@ fn f_gmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Harmonic mean
-fn f_hmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_hmean(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if a.is_empty() {
         return Err("hmean: expects at least 1 argument".to_string());
     }
-    let items = match a {
-        [Value::List(items)] => items.clone(),
-        _ => a.to_vec(),
-    };
-
+    fn flatten(a: &[Value], out: &mut Vec<Value>) {
+        for v in a {
+            match v {
+                Value::List(items) => flatten(items, out),
+                v => out.push(v.clone()),
+            }
+        }
+    }
+    let mut items = Vec::new();
+    flatten(a, &mut items);
     if items.is_empty() {
         return Ok(Value::Null);
     }
+    if items
+        .iter()
+        .any(|v| matches!(v, Value::Number(x) if x.is_zero()))
+    {
+        return Ok(Value::Number(Num::zero()));
+    }
 
-    let mut sum_inv = Num::zero();
-    let mut count = 0;
-
+    // calc's mean: the count over the sum of the inverses.
+    let one = || Value::Number(Num::one());
+    let count = Value::Number(Num::from_integer(BigInt::from(items.len())));
+    let mut sum = Value::Number(Num::zero());
     for item in items {
-        if let Value::Number(n) = item {
-            if n == Num::zero() {
-                return Err("hmean: division by zero".to_string());
-            }
-            sum_inv = &sum_inv + &(Num::from_integer(BigInt::from(1)) / &n);
-            count += 1;
+        if item == Value::Null {
+            continue;
         }
+        let inverse = it.binary_values(BinOp::Div, one(), item)?;
+        sum = it.binary_values(BinOp::Add, sum, inverse)?;
     }
-
-    if count == 0 {
-        return Ok(Value::Null);
-    }
-
-    let n_over_sum = Num::from_integer(BigInt::from(count)) / &sum_inv;
-    Ok(Value::Number(n_over_sum))
+    it.binary_values(BinOp::Div, count, sum)
 }
 
 // Phase 12: System & Utility Functions
@@ -8732,17 +8748,16 @@ fn f_mode(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Truncate to integer (remove fractional part)
 fn f_trunc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("trunc", a, 1)?;
-    let n = match &a[0] {
-        Value::Number(num) => num.clone(),
-        _ => return Err("trunc: argument must be number".to_string()),
+    argc_range("trunc", a, 1, 2)?;
+    let places = match a.len() {
+        2 => int(a, 1)?.to_i32().ok_or("trunc: too many places")?,
+        _ => 0,
     };
-
-    // Truncate: convert to integer and back
-    let numer = n.numer().clone();
-    let denom = n.denom().clone();
-    let int_part = &numer / &denom;
-    Ok(Value::Number(Num::from_integer(int_part)))
+    if places.abs() > 1_000_000 {
+        return Err("trunc: too many places".to_string());
+    }
+    let unit = Num::from_integer(BigInt::from(10)).pow(places);
+    Ok(Value::Number((n(a, 0)? * &unit).trunc() / unit))
 }
 
 // 2^x (exponential base 2)
@@ -8902,6 +8917,9 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
 fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("param", a, 1)?;
     let at = int(a, 0)?.to_usize().ok_or("param: out of range")?;
+    if at == 0 && it.frames.is_empty() {
+        return Ok(Value::Number(Num::zero()));
+    }
     if at > 0 {
         return it.argument(at);
     }
@@ -8944,6 +8962,11 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
 }
 
 fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if it.wants_errors() {
+        if let Some(error) = crate::argcheck::check(name, a) {
+            return Err(error);
+        }
+    }
     // calc gives up on these for a huge imaginary part.
     if let ("tan" | "cot" | "sec" | "csc", Some(Value::Complex(_, im))) = (name, a.first()) {
         if im.abs() > Num::from_integer(BigInt::from(1_000_000_000)) {
@@ -8954,7 +8977,17 @@ fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<V
     // As in calc, these work on each element of a list.
     if matches!(
         name,
-        "mod" | "round" | "bround" | "appr" | "btrunc" | "trunc" | "quo"
+        "mod"
+            | "round"
+            | "bround"
+            | "appr"
+            | "btrunc"
+            | "trunc"
+            | "quo"
+            | "int"
+            | "frac"
+            | "ceil"
+            | "floor"
     ) {
         if let Some(Value::Matrix(m)) = a.first() {
             let mut out = m.clone();
