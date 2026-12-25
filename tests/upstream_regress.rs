@@ -502,9 +502,7 @@ fn is_blocked(code: &str) -> bool {
 }
 
 fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
-    // Debug builds are too slow for the identity checks to be worth it.
-    let too_slow = cfg!(debug_assertions) && stmt.code.contains("verify_");
-    if too_slow || is_blocked(&stmt.code) {
+    if is_blocked(&stmt.code) {
         return Outcome::Skip;
     }
     // Setup in a branch that is not taken is not run. Its cases are still
@@ -843,7 +841,7 @@ fn upstream_cases_in_baseline_still_pass() {
 }
 
 #[test]
-#[ignore = "full upstream parity is not reached yet"]
+#[ignore = "needs calc's zrand.c in RCALC_RAND_DIGITS"]
 fn upstream_full_parity() {
     let results = results();
     assert!(results.values().all(passed), "{}", summary(results));
