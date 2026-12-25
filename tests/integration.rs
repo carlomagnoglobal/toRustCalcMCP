@@ -3759,10 +3759,7 @@ fn test_copy_cmp_swap_test_null() {
     assert_eq!(it.eval_render("cmp(2, 3)").unwrap(), "-1");
     assert_eq!(it.eval_render("cmp(\"b\", \"a\")").unwrap(), "1");
     assert_eq!(it.eval_render("cmp(list(1,2), list(1,2))").unwrap(), "0");
-    assert_eq!(
-        it.eval_render("swap(1, 2)").unwrap(),
-        "list (2 elements, 2 nonzero):\n\t[[0]] = 2\n\t[[1]] = 1"
-    );
+    assert_eq!(it.eval_render("swap(1, 2)").unwrap(), "Error E_SWAP_3");
     assert_eq!(it.eval_render("test(5)").unwrap(), "1");
     assert_eq!(it.eval_render("test(0)").unwrap(), "0");
     assert_eq!(it.eval_render("test(\"\")").unwrap(), "0");
@@ -5800,7 +5797,7 @@ fn test_scripts_print_what_calc_prints() {
         assert_eq!(output, wanted, "{}", path.display());
         count += 1;
     }
-    assert!(count >= 8);
+    assert!(count >= 12);
 }
 
 #[test]

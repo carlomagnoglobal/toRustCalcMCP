@@ -6132,15 +6132,18 @@ fn f_or(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(&x | &y)))
 }
 
-fn f_xor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Err("xor: expects at least 1 argument".to_string());
+fn f_xor(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let first = a.first().ok_or("xor: expects at least 1 argument")?;
+    let kind = std::mem::discriminant(first);
+    if a.iter().any(|v| std::mem::discriminant(v) != kind) {
+        return Err("E_XOR_1".to_string());
     }
-    let mut out = int(a, 0)?;
-    for at in 1..a.len() {
-        out ^= int(a, at)?;
+    if !matches!(first, Value::Number(_) | Value::Str(_)) {
+        return Err("E_XOR_2".to_string());
     }
-    Ok(integer(out))
+    a[1..].iter().try_fold(first.clone(), |out, v| {
+        it.binary_values(BinOp::BitXor, out, v.clone())
+    })
 }
 
 // Bitwise complement (two's complement for negative numbers)
@@ -7181,7 +7184,8 @@ fn cmp_values(x: &Value, y: &Value) -> Result<i64, String> {
 // values, so the swapped pair is returned as a list)
 fn f_swap(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("swap", a, 2)?;
-    Ok(Value::List(vec![a[1].clone(), a[0].clone()]))
+    // Two variables are exchanged before the call gets here.
+    Err("E_SWAP_3".to_string())
 }
 
 // test(x): 1 if x is "true" (nonzero / nonempty), else 0
@@ -9828,7 +9832,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "dst with leading elements from src",
         ),
         ("cmp", "cmp(a,b)", "compare values (-1/0/1)"),
-        ("swap", "swap(a,b)", "swapped pair [b, a]"),
+        ("swap", "swap(a,b)", "exchange the values of two variables"),
         ("test", "test(x)", "1 if x is true (nonzero/nonempty)"),
         ("null", "null()", "the null value"),
         ("frem", "frem(x,y)", "x with all factors of y removed"),

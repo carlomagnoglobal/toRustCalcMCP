@@ -1,6 +1,6 @@
 # toRustCalcMCP
 
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT%20AND%20LGPL--2.1-blue)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 [![Crates.io](https://img.shields.io/badge/crates.io-toRustCalcMCP-brightgreen)](https://crates.io/crates/toRustCalcMCP)
 
@@ -45,8 +45,14 @@ echo '3*4' | rcalc -p        # pipe mode
 rcalc                        # interactive REPL (Ctrl-D to exit)
 ```
 
-Flags: `-p` pipe mode, `-q` quiet, `-m real|frac|int|hex|oct|bin|sci|eng`, `-v` version, `-h` help.
-Several classic calc flags (`-c -C -d -e -i -O -s -u`) are accepted and ignored.
+The options are calc's (`rcalc -h` lists them). `-q` skips the startup files,
+`-p` reads commands from standard input, `-c` goes on after an error, `-i` reads
+input after the commands, and `-m 0..7` limits what scripts may do. `-m frac` (or
+`real int hex oct bin sci eng`) is the port's own and sets the output mode.
+
+As in calc, a result follows a tab, except with `-p`. A line that names an
+undefined variable does not run at all; over MCP and in the web REPL it runs up
+to that name.
 
 ## Web REPL usage
 
@@ -60,7 +66,7 @@ A modern browser-based REPL with:
 - Interactive expression evaluation
 - Command history (↑/↓ arrow keys)
 - Syntax-highlighted output
-- Full calc functionality (483 builtin names)
+- Full calc functionality (about 500 builtin names)
 - Responsive design for mobile/desktop
 
 Try it: open http://localhost:8888 and enter `2^256` or `sin(pi()/6)`.
@@ -83,6 +89,7 @@ for a client registration snippet.
 | `calc_eval` | evaluate an expression | `expression` (req), `mode`, `digits`, `epsilon` |
 | `calc_config` | get/set session precision & display | `action` (`get`/`set`), `mode`, `digits`, `epsilon` |
 | `calc_functions` | list builtins | `filter` (optional substring) |
+| `calc_session` | reset the session, or show its state | `action` (`reset`/`state`) |
 
 `calc_eval`'s `mode`/`digits`/`epsilon` are per-call overrides; `calc_config set`
 changes them for the session.
@@ -124,14 +131,14 @@ and `s[i]` reads or writes one octet.
   a list.
 - `config()` controls printing as in `calc`: `tilde`, `tilde_space`,
   `leadzero`, `fullzero`, `fraction_space`, `outround`, and `all` to save and
-  restore. Numbers cut short round halves to even. Unlike `calc`, the default is
-  `0.5` rather than `.5`.
+  restore. Numbers cut short round halves to even.
 - `copy(src, dst[, ssi[, num[, dsi]]])` changes a `dst` variable in place, for
   lists, matrices and strings.
 - Blocks: `blk()`, named blocks, `blkcpy` and `copy` between blocks, files,
   strings and matrices. `peek`, `poke`, `blksize` and `memread` take a block.
 - Pointers: `&x`, `*p` and pointer arithmetic; `a \\ b` and `#x`.
-- `calc`'s `rand()`, `randbit` and `srand`: see [calc's generator](#calcs-random-generator).
+- `calc`'s `rand()`, `randbit` and `srand`: see [calc's generator](#calcs-random-generator);
+  `random()`, `randombit` and `srandom`, its Blum generator.
 - `;`-separated statements; the value of each is printed (calc behaviour).
 - Numeric literals: integers, `a/b` rationals, decimals, `1.2e-3`, `0x`/`0b`.
 - Lists: `list(1,2,3); append(x,4); slice(x,1,3)`.
@@ -146,29 +153,21 @@ and `s[i]` reads or writes one octet.
   works over MCP too, which can already run `system()`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
-- **More than 480 builtin names** (calc's 350, minus 7 documented interpreter internals, plus extensions) — see implementation status below.
+- **About 500 builtin names**: calc's 350 and the port's own.
 
 ## Precision model
 
 Numbers are exact rationals. Irrational results are approximated to within the
 session `epsilon` (default exact `1/10^20`), exactly like calc. Transcendentals (`exp`,
-`ln`, `sin`, `cos`, `tan`) are computed at arbitrary precision via Taylor series
-and Newton's method. `sqrt`, `sin`, `cos`, etc. converge until term < epsilon.
-`pi`/`e` are 60-digit constants. A leading `~` in real-mode output marks an
+`ln`, `sin`, `cos`, `tan`) are computed at arbitrary precision, with calc's steps
+and working precision, so that the last digit is calc's too. A leading `~` in real-mode output marks an
 inexact (rounded/non-terminating) rendering, as in calc.
 
-## Implementation Status — full upstream parity ✅
+## Implementation status
 
-calc upstream (`lcn2/calc` func.c) defines 350 builtins. This port registers
-343 of them, plus extensions and aliases beyond upstream (statistics, hashing,
-bit tricks, system info, and more).
-
-### Intentionally not implemented (7 interpreter internals)
-
-These upstream names are artifacts of calc's C interpreter and are not
-implemented, rather than shipping fake stubs:
-
-`access`, `calc_tty`, `custom`, `estr`, `prompt`, `protect`, `stoponerror`
+All 350 builtins, all statements, types, settings and command-line options of
+calc are present, and about 150 more builtins beyond them (statistics, hashing,
+bit tricks, system information and others).
 
 ### calc's random generator
 
@@ -177,34 +176,25 @@ implemented, rather than shipping fake stubs:
 matches `calc`'s for the same table.
 
 `calc`'s own starting table comes from RAND's *A Million Random Digits*, which
-is not part of this project. To use it, put your own copy of the digits file on
-disk and name it:
+is not part of this project. To use it, name your own copy of the digits, or the
+`zrand.c` of calc's source, which holds the table made from them:
 
 ```bash
-export RCALC_RAND_DIGITS=/path/to/digits.txt
+export RCALC_RAND_DIGITS=/path/to/zrand.c
 rcalc 'x = srand(0); rand() == 0x1fe5b46fba7e069d'   # 1 if it matches calc
 ```
 
-This path has not been tried against the real file, so run that check first.
-Seeding with a non-zero integer also takes two constants from the file.
-Without either, `rand()` is the port's own 32-bit generator.
+With calc's `zrand.c` every upstream test of `rand()` passes. Without a file,
+`rand()` is the port's own 32-bit generator, and gives other numbers.
 
-### Known deviations from upstream
+### Differences from calc
 
-- Out-parameter builtins return values instead: `d2dm`/`d2dms` (and the g/h
-  family) return `[deg, min]` / `[deg, min, sec]` lists; `quomod` returns
-  `[q, r]`; `search`/`rsearch` return an index or null.
-- `modify` returns a new value; `copy`, `blkcpy`, `poke` and `swap` change the
-  variables they are given.
-- `base()` and `base2()` select the output mode, as in `calc`; neither changes
-  the input base. `sha1` hashes strings only.
-- The matrix builtins also accept lists of lists, and lists and matrices keep
-  negative indices for lists only.
-- `#` starts a comment unless it stands mid-line directly before a value.
-- Octets above 127, as `~"abc"` makes, print as UTF-8 characters; calc writes
-  the raw bytes.
-- Associative arrays list their keys in sorted order.
-- `free*()` are no-ops: nothing is cached, values are computed on demand.
+- The matrix builtins also accept lists of lists, and lists accept negative
+  indices.
+- Several builtins take more forms than in calc, and a function's name can stand
+  for the function (`select(L, f)`).
+- Some error messages on standard error are worded differently.
+- [`BACKLOG.md`](BACKLOG.md) has the full list.
 
 ### Full language features
 
@@ -222,24 +212,9 @@ Without either, `rand()` is the port's own 32-bit generator.
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,582
-currently pass in a release build, so "parity" here refers to builtin **names**,
-not behaviour or the scripting language.
-
-## Scope — Architecture & Design
-
-calc upstream is ~92,000 lines of C with ~350 builtins and a full,
-Turing-complete scripting language. This port is a faithful **core**, structured
-for incremental, additive expansion:
-
-- ✅ **Exact-rational numeric engine** — matches calc's native model
-- ✅ **Complete lexer/parser** — handles the full expression syntax
-- ✅ **Tree-walk evaluator** — with user-defined functions, control flow, scoping
-- ✅ **Builtin registry** — extensible function map with auto-cataloging
-- ✅ **CLI & MCP server** — two front-ends, one engine
-- 🔄 **Incremental builtins** — each category slots in cleanly without rework
-
-The architecture is stable; adding more functions is straightforward.
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions 3,751 pass and 2 are
+skipped when `RCALC_RAND_DIGITS` names calc's `zrand.c`; without it 49 tests of
+`rand()` fail. `regress.cal` also runs whole in `rcalc` and passes.
 
 ## In honor of calc
 
@@ -248,12 +223,14 @@ it, and **Ernest Bowen** contributed much of its numeric work and help text, wit
 others credited in `calc help credit`. This port exists because of their work.
 
 The aim of the port is to run every feature of calc, and to add features of its
-own on top. It is not there yet: [`BACKLOG.md`](BACKLOG.md) lists what is missing.
+own on top. [`BACKLOG.md`](BACKLOG.md) lists where it still differs.
 
 ## License
 
-This port is released under the [MIT License](LICENSE).
+This port's own code is released under the [MIT License](LICENSE).
 
 The original [`calc`](https://github.com/lcn2/calc) is licensed under LGPL-2.1,
-and the MIT License does not cover it. Its test suite, vendored in
-`tests/upstream/`, keeps calc's licenses (see `tests/upstream/COPYING-LGPL`).
+and the MIT License does not cover it. [`src/calc/`](src/calc/) holds code and
+error messages taken from calc and is under LGPL-2.1 (see
+`src/calc/COPYING-LGPL`), so the crate as a whole is `MIT AND LGPL-2.1-only`.
+calc's test suite, in `tests/upstream/`, keeps calc's licenses too.

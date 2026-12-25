@@ -31,7 +31,13 @@ its design and behaviour to them. See https://github.com/lcn2/calc.
 
 calc is licensed under the GNU Lesser General Public License, version 2.1. The
 MIT License above covers this port's own code only. It does not relicense calc,
-or anything copied or derived from calc's source code, which stays under LGPL-2.1
-and must say so where it appears. The files under tests/upstream/ are calc's own
-and keep their licenses (see tests/upstream/README.md). This project is not
+or anything copied or derived from calc's source code, which stays under
+LGPL-2.1:
+
+- src/calc/ holds code translated from calc, and calc's error messages. It is
+  under LGPL-2.1 (see src/calc/COPYING-LGPL). The programs built here include
+  it, so whoever passes them on must also meet the LGPL's terms for that part.
+- tests/upstream/ holds calc's own test files, which keep their licenses (see
+  tests/upstream/README.md).
+ This project is not
 endorsed by calc's authors.

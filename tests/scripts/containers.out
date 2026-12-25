@@ -1,0 +1,42 @@
+dbl(x) defined
+nul(x) defined
+
+list (3 elements, 3 nonzero):
+	[[0]] = 2
+	[[1]] = 4
+	[[2]] = 6
+
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 2
+  [1] = 4
+
+Error E_MODIFY_1
+Error E_MODIFY_4
+
+list (3 elements, 3 nonzero):
+	[[0]] = NULL
+	[[1]] = NULL
+	[[2]] = NULL
+
+Error E_MODIFY_1
+Error E_MODIFY_5
+
+  assoc (1 element):
+  [1] = 5
+
+obj pt {2, 4}
+Error E_MODIFY_4
+"abc"
+"bc"
+Error E_XOR_1
+5
+7
+1.5
+Error E_XOR_1
+Error E_XOR_2
+""
+Error E_SWAP_3
+2
+1
+-3

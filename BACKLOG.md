@@ -4,51 +4,78 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
 
 ## Where things stand
 
-- Upstream: **3,747 of 3,753** pass with `RCALC_RAND_DIGITS` naming calc's
-  `zrand.c`, 4 fail, 2 are skipped (949, 950). Without that file 3,698 pass: the
-  other 49 need `rand()`'s default table.
-- `regress.cal` also runs whole, in one session, to its last line; the same four
-  cases fail. calc 2.15.1.0 itself crashes near case 9832 of this newer file.
-- All 350 builtins of calc and all its config names are present.
+- Upstream: of 3,753 cases **3,751 pass, 0 fail**, 2 are skipped (949 and 950)
+  with `RCALC_RAND_DIGITS` naming calc's `zrand.c`. Without that file 3,702 pass
+  and 49 fail, all for want of `rand()`'s default table.
+- `regress.cal` also runs whole, in one session, and passes. calc 2.15.1.0 itself
+  crashes near case 9832 of this newer file.
+- All 350 builtins of calc, its statements, config names and options are present.
+- 4,245 calls of real and complex functions gave calc's result to the last digit.
+- Code and error texts taken from calc are in `src/calc/`, under LGPL-2.1.
 - Branch `calc-full-features`, not pushed. Workflows are off until January 2027.
 - Latest release: `v0.8.0`; 0.9.0 is not tagged.
 
-## What still fails
+## Where it still differs from calc
 
-| Case | What blocks it |
-|------|----------------|
-| 7623, 7628, 7632 | need calc's sharing and freeing of number values (`&*a`), which copied values here do not have |
-| 9907 | expects calc's own text, "Bad arguments for +", from `strerror` |
+calc 2.15.1.0, as installed, is the reference.
 
-## Still to do
+Not done yet:
 
-- `ungetc` only steps back: it should take the character given, return null, and
-  give `E_UNGETC_3` before the first read.
-- `printf`: `%n` (engineering form) and `%c` of a number (calc prints the
-  number); an unknown letter prints as itself, without the `%`.
-- Error names when a number stands for a file or name: `fopen(5,"r")`,
-  `fputs(5,"a")` and `freopen(5,"r")` should give `.._1`, not `.._2`.
-- Add the 12 newly passing cases to the baseline (`UPDATE_UPSTREAM_BASELINE=1`,
-  without the digits file).
-- README, CLAUDE.md and `tests/upstream/README.md` still have old counts
-  (343 of 350, 483 names, 3,582), old notes on `rand`, `random`, `sha1` and `#`
-  comments, and lack the newer source files.
-- This file's inventory of smaller differences from calc is not written up yet.
-  Known: list and matrix arguments accepted where calc has an error, `swap` of
-  plain values, `errsym(list())`, `memsize` values, the last digit of some
-  complex functions, no leading tab on results, own wording of errors.
+- Compile errors other than undefined names have the port's own wording, and
+  errors in a file do not give its name and line number. Nor are there calc's
+  warnings, such as "Constant before comma operator".
+- `Element "a" is undefined` comes only when the line runs, not before.
+- `files(0)` does not give the position of standard input, output and error.
+- `scan` drops the rest of the last line it reads.
+- These settings are kept but change nothing: `maxscan`, `trace`, `mul2`, `sq2`,
+  `pow2`, `redc2`, `redecl_warn`, `dupvar_warn`, `ctrl_d`. The four sizes only
+  choose between algorithms in calc, with equal results.
+- Cannot be matched: `memsize`, `show sizes`,
+  `opcodes`, `numbers`, `strings`, `literals`, `constants` and `redcdata`, and
+  some `sysinfo` names, report on the memory and source of the C program.
+
+On purpose:
+
+- The port's own forms stay: lists and matrices where calc wants a number,
+  negative list indices, a function's name as a value, `for i = 1, 10`, several
+  separate commands on the command line, `ungetc(f)` with no character.
+- `argv(0)` is `rcalc`; pointers to values print as `v-ptr`, with no address.
+- Outside the command line (library, MCP, web), a line runs up to an undefined
+  name, results have no tab, and there is no limit on errors (`errmax`).
+- `error("text")` outside the command line fails with that text.
+- Recursion stops after a set depth, and results of many millions of digits are
+  refused, instead of using up the memory.
+
+Nothing to match: calc crashes on `errsym(list())`, and `xor("abc","   ")` shows
+bytes from beyond its string.
 
 ## Needs your decision
 
-- **`strerror` texts (9907):** may calc's error messages be copied?
 - **`rand()`'s default table:** it is built from RAND's digits, so it is not in
-  the repository. Keep reading the user's copy?
+  the repository, by your rule. Keep reading the user's copy?
 - **The four versines** give calc's values, which for much of the range do not
   invert their functions, though `calc help` says they do. Keep them?
 - **`E_INVALID_ADDR_OP`:** the port follows newer upstream, which rejects
-  arithmetic on value addresses; calc 2.15.1.0 allows it.
+  arithmetic on value addresses; calc 2.15.1.0 allows it. Upstream's tests want
+  the newer behaviour.
 
 ## Behaviour changes since `v0.8.0`
+
+- On the command line: a result follows a tab, except with `-p`; a line naming an
+  undefined variable does not run, and a function that uses one is not defined; a
+  function must declare the variables it assigns; an error ends piped input
+  without `-c`; the 21st error value ends the session (`errmax`).
+- Each value in top-level braces is shown; a top-level `return` ends its line.
+- `-q`, `-p`, `-m 0..7` and the other options mean what they do in calc.
+- `##` starts a comment to the end of the line; a lone `#` is calc's operator.
+- Last digits of logarithms, arctangents, powers, roots and all functions of
+  complex numbers are calc's, which can be one off the nearest. Quotients such as
+  the complex `tan` are no longer rounded, as in calc. `power(x, n)` is rounded
+  even for whole `n`; `x^n` stays exact.
+- `swap(1, 2)` is an error; it gave a list. `xor` takes strings.
+- `freeglobals()` keeps the names, as null; `system()` returns the raw status.
+- `printf` takes only calc's flags, and an unknown letter prints as itself.
+- `ungetc(f, c)` puts back `c` and returns null.
 
 - `blk()` gives a block, not an id number; `peek`, `poke`, `blksize` and
   `memread` take a block, and `blkcpy` takes `calc`'s arguments.

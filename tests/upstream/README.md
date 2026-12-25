@@ -14,9 +14,9 @@ Neither directory is part of the published crate.
 
 ## How they run
 
-`rcalc` does not implement enough of the calc language to execute `regress.cal`
-directly, so `tests/upstream_regress.rs` evaluates each `vrfy(expr, label)`
-assertion on its own:
+`tests/upstream_regress.rs` evaluates each `vrfy(expr, label)` assertion on its
+own, so that one failure does not hide others (CLAUDE.md tells how to run
+`regress.cal` whole):
 
 - A case passes only if `expr` evaluates to `1`.
 - Earlier statements of the same function are replayed as best-effort setup.
@@ -33,8 +33,11 @@ passing; it does **not** require the other cases to pass.
 ```sh
 cargo test --release --test upstream_regress -- --nocapture   # summary
 UPDATE_UPSTREAM_BASELINE=1 cargo test --release --test upstream_regress
-cargo test --release --test upstream_regress -- --ignored     # full parity (fails today)
+cargo test --release --test upstream_regress -- --ignored     # full parity
 ```
+
+`RCALC_RAND_DIGITS` may name calc's `zrand.c`: then the cases for `rand()` pass
+too. Leave it unset when updating the baseline.
 
 The last run writes every non-passing case, with its reason, to
 `target/upstream_failures.tsv`.
