@@ -4519,6 +4519,29 @@ fn test_config_checks_and_effects() {
 }
 
 #[test]
+fn test_write_help_and_shell_statements() {
+    let file = std::env::temp_dir().join(format!("rcalc-write-{}.cal", std::process::id()));
+    let name = file.display();
+    let src = format!(
+        "x = 5; r = -33/7; z = 2-3i; s = \"a\\\"b\"; l = list(1); write \"{name}\"; \
+         x = r = z = 0; read \"{name}\"; print x, r == -33/7, z, s"
+    );
+    let shown = render(&src);
+    let written = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(shown, "5 1 2-3i a\"b");
+    assert_eq!(written, "r = -33/7;\ns = \"a\\\"b\";\nx = 5;\nz = 2-3i;\n");
+    assert!(render("help sin").starts_with("sin("));
+    // These words are still names for variables.
+    assert_eq!(
+        render("help = 6; print help / 2; write = 1; print write"),
+        "3\n1"
+    );
+    assert!(Interp::new().eval_str("help nosuchtopic").is_err());
+    assert!(Interp::new().eval_str("cd \"/no/such/place\"").is_err());
+}
+
+#[test]
 fn test_show() {
     for (src, expected) in [
         (

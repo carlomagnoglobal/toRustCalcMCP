@@ -425,6 +425,18 @@ fn repl(session: &mut Session) -> Result<i32, String> {
                 continue;
             }
         }
+        // `!command` runs a command of the system.
+        if let (true, Some(command)) = (pending.is_empty(), line.trim_start().strip_prefix('!')) {
+            let command = match command.trim() {
+                "" => std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string()),
+                command => command.to_string(),
+            };
+            match session.it.allowed.execute {
+                true => drop(crate::number::system(&command).map_err(|e| eprintln!("{e}"))),
+                false => eprintln!("error: commands are not allowed by -m"),
+            }
+            continue;
+        }
         pending.push_str(&line);
         pending.push('\n');
         if crate::lexer::unfinished(&pending) {
@@ -465,7 +477,10 @@ fn print_function_help(filter: Option<&str>) {
         println!("\nUsage:");
         println!("  help <topic>  — show topic documentation (e.g. help intro)");
         println!("  help <name>   — search functions by name (e.g. help sin)");
-        println!("\nAvailable functions (351 total):\n");
+        println!(
+            "\nAvailable functions ({} total):\n",
+            crate::builtins::catalog().len()
+        );
         println!("{:<20} {:<40} Description", "Function", "Signature");
         println!("{}", "─".repeat(100));
         for (name, sig, desc) in crate::builtins::catalog() {

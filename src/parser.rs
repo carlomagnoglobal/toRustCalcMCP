@@ -61,8 +61,11 @@ pub enum Expr {
     Deref(Box<Expr>),
     Break,
     Continue,
-    Step(String, i8, bool),        // name, +1 or -1, prefix
-    Show(String),                  // what `show` is to list
+    Step(String, i8, bool),    // name, +1 or -1, prefix
+    Show(String),              // what `show` is to list
+    WriteGlobals(String),      // `write file`
+    ChangeDir(Option<String>), // `cd [directory]`, home by default
+    Help(String),
     Undefine(Vec<String>),         // user functions to remove; empty for all
     DoWhile(Box<Expr>, Box<Expr>), // body, cond
     /// The value and each `case` (`None` for `default`) with its statements.
@@ -572,7 +575,7 @@ impl Parser {
     fn reads_file(&self) -> bool {
         matches!(
             self.toks.get(self.pos + 1),
-            Some(Tok::Ident(_) | Tok::String(_) | Tok::Minus)
+            Some(Tok::Ident(_) | Tok::String(_) | Tok::Minus | Tok::Slash | Tok::Dot)
         )
     }
 
@@ -600,22 +603,7 @@ impl Parser {
             };
             return Ok(Expr::Read(Box::new(Expr::Var(var)), once));
         }
-        let mut name = String::new();
-        let mut parted = true; // whether an identifier may come next
-        loop {
-            match self.peek() {
-                Some(Tok::Ident(part)) if parted => name.push_str(part),
-                Some(Tok::Number(part)) => name.push_str(part),
-                Some(Tok::Dot) => name.push('.'),
-                Some(Tok::Slash) => name.push('/'),
-                _ => break,
-            }
-            parted = matches!(self.peek(), Some(Tok::Dot | Tok::Slash | Tok::Minus));
-            self.pos += 1;
-        }
-        if name.is_empty() {
-            return Err("expected a file name after read".to_string());
-        }
+        let name = self.parse_file_name()?;
         let first = Expr::Read(Box::new(Expr::Str(name)), once);
         // `read a b c` reads each of them.
         let mut reads = vec![first];
@@ -652,6 +640,9 @@ impl Parser {
                 return Ok(Expr::Show(what));
             }
         }
+        if let Some(command) = self.parse_command()? {
+            return Ok(command);
+        }
         // `name: statement` is a label to `goto`.
         if let (Some(Tok::Ident(label)), Some(Tok::Colon)) =
             (self.peek(), self.toks.get(self.pos + 1))
@@ -668,6 +659,62 @@ impl Parser {
         }
         let first = self.parse_expr()?;
         self.parse_comma_tail(first)
+    }
+
+    /// `write file`, `cd [directory]` and `help topic`.
+    fn parse_command(&mut self) -> Result<Option<Expr>, String> {
+        let Some(Tok::Ident(word)) = self.peek() else {
+            return Ok(None);
+        };
+        let word = word.clone();
+        if !matches!(word.as_str(), "write" | "cd" | "help") {
+            return Ok(None);
+        }
+        let named = match self.toks.get(self.pos + 1) {
+            Some(Tok::String(_) | Tok::Ident(_)) => true,
+            // `write /tmp/x`, though not `help / 2`.
+            Some(Tok::Slash | Tok::Dot) => word != "help",
+            None | Some(Tok::Semicolon) if word == "cd" => false,
+            _ => return Ok(None),
+        };
+        self.pos += 1;
+        let name = match named {
+            true => Some(self.parse_file_name()?),
+            false => None,
+        };
+        Ok(Some(match (word.as_str(), name) {
+            ("cd", name) => Expr::ChangeDir(name),
+            ("write", Some(name)) => Expr::WriteGlobals(name),
+            (_, name) => Expr::Help(name.unwrap_or_default()),
+        }))
+    }
+
+    /// A file name, which needs no quotes if it is made of words, `/`, `.` and
+    /// `-`.
+    fn parse_file_name(&mut self) -> Result<String, String> {
+        if let Some(Tok::String(name)) = self.peek() {
+            let name = name.clone();
+            self.pos += 1;
+            return Ok(name);
+        }
+        let mut name = String::new();
+        let mut parted = true;
+        while !(self.new_line() && !name.is_empty()) {
+            match self.peek() {
+                Some(Tok::Ident(word)) if parted => name.push_str(word),
+                Some(Tok::Number(digits)) if parted => name.push_str(digits),
+                Some(Tok::Slash) => name.push('/'),
+                Some(Tok::Dot) => name.push('.'),
+                Some(Tok::Minus) => name.push('-'),
+                _ => break,
+            }
+            parted = !matches!(self.peek(), Some(Tok::Ident(_) | Tok::Number(_)));
+            self.pos += 1;
+        }
+        match name.is_empty() {
+            true => Err("expected a name".to_string()),
+            false => Ok(name),
+        }
     }
 
     fn parse_undefine(&mut self) -> Result<Expr, String> {

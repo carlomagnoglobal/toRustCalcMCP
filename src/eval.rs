@@ -2121,6 +2121,41 @@ impl Interp {
                 Ok(Value::Null)
             }
             Expr::Label(_, statement) => self.exec(statement),
+            Expr::WriteGlobals(file) => {
+                if !self.allowed.write {
+                    return Err("write: not allowed by -m".to_string());
+                }
+                let mut text = String::new();
+                for (name, value) in self.variables() {
+                    let kept =
+                        matches!(value, Value::Number(_) | Value::Complex(..) | Value::Str(_));
+                    // Not a file's own `static`, whose name holds a NUL.
+                    if kept && !name.contains('\0') {
+                        let value = crate::value::source_text(value, &self.cfg);
+                        text.push_str(&format!("{name} = {value};\n"));
+                    }
+                }
+                std::fs::write(file, crate::octets::bytes(&text))
+                    .map_err(|e| format!("write: {file}: {e}"))?;
+                Ok(Value::Null)
+            }
+            Expr::ChangeDir(to) => {
+                let home =
+                    || std::env::var("HOME").map_err(|_| "cd: no home directory".to_string());
+                let to = to.clone().map_or_else(home, Ok)?;
+                std::env::set_current_dir(&to).map_err(|e| format!("cd: {to}: {e}"))?;
+                Ok(Value::Null)
+            }
+            Expr::Help(name) => {
+                let entry = builtins::catalog().iter().find(|(known, ..)| known == name);
+                let text = match (crate::help::topic(name), entry) {
+                    (Some(text), _) => text.to_string(),
+                    (None, Some((_, usage, about))) => format!("{usage}\n    {about}"),
+                    (None, None) => return Err(format!("help: nothing on {name}")),
+                };
+                self.emit(&(text + "\n"));
+                Ok(Value::Null)
+            }
             Expr::Show(what) => {
                 let text = crate::show::show(self, what)?;
                 self.emit(&text);
