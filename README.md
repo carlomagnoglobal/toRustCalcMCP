@@ -218,7 +218,7 @@ Without either, `rand()` is the port's own 32-bit generator.
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,575
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,578
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

@@ -4,7 +4,7 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,575 of 3,753** pass in release, 176 fail, 2 are skipped. Three of the
+- Upstream: **3,578 of 3,753** pass in release, 173 fail, 2 are skipped. Three of the
   passes (5350, 5366, 5367) match one random bit of `calc`'s by chance and are
   kept out of the baseline.
 - Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
@@ -34,12 +34,12 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.
 
-**Not closable as things are: 164**
+**Not closable as things are: 161**
 
 | Cases | Why |
 |------:|-----|
 | 141 | need the exact numbers of `random()`, or RAND's digits |
-| 12 | `sha1` and `hash()` of non-strings |
+| 9 | `sha1` of non-strings |
 | 5 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either |
 | 5 | the last digits expected are `calc`'s own rounding error, so they need its algorithm |
 | 1 | the text of `calc`'s error messages, which is in its LGPL source |
@@ -61,9 +61,9 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
 - **`random()` like `calc`:** `rand` and `random` take `calc`'s ranges, but from
   the port's own generator. `calc`'s default modulus is only in `calc`'s LGPL source,
   so it cannot be reproduced under the port's MIT license.
-- **`sha1` of numbers and `hash()`:** both depend on `calc`'s internal encoding,
-  which is not documented, and simple guesses checked against `calc`'s output
-  did not match. Only strings are hashed.
+- **`sha1` of numbers:** depends on `calc`'s internal encoding, which is not
+  documented, and searches against `calc`'s output did not find it. Only strings
+  are hashed; a made-up encoding would pass 7205 and 7206 with wrong digests.
 
 ## Behaviour changes since `v0.8.0`
 
@@ -83,6 +83,8 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
   clears variables; `files(n)` gives the file, not its name.
 - `strprintf("%r", ..)` of a complex number gives both parts as fractions.
 - Any value can index an association.
+- `hash()` gives `calc`'s values for strings, numbers, null and lists (of a list,
+  only the last and first elements count, as in `calc`); other types do not match.
 - `acovercos`, `ahavercos`, `ahacoversin` and `ahacovercos` give `calc`'s values
   and no longer always invert their functions.
 - `strcpy` and `strncpy` keep the first string's size and change it, as `calc`;
