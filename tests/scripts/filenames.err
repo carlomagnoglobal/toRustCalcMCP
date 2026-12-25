@@ -1,0 +1,48 @@
+a filename variable must be a string
+
+bogus char in help name
+unable to open help file: nothere - No such file or directory
+bogus char in help name
+unable to open help file: full/a - No such file or directory
+a filename variable must be a string
+
+bogus char in help name
+no such global variable
+
+no such global variable
+
+no such global variable
+
+$x: No such file or directory
+$nosuch: No such file or directory
+Cannot open "nofile.cal"
+
+no such global variable
+
+no such global variable
+
+no such global variable
+
+unable to open help file: -once - No such file or directory
+no such global variable
+
+no such global variable
+
+no such global variable
+
+no such global variable
+
+bogus char in help name
+unable to open help file: absacos - No such file or directory
+Cannot open "$x"
+
+no such global variable
+
+no such global variable
+
+/nosuch: No such file or directory
+Error writing "/nosuch/a"
+
+
+no such global variable
+

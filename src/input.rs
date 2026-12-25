@@ -7,7 +7,7 @@ use crate::builtins;
 use crate::calc::syntax::{self, Known};
 use crate::eval::{Halt, Interp};
 use crate::number::Num;
-use crate::parser::StaticNames;
+use crate::parser::{Expr, StaticNames};
 use crate::value::Value;
 
 /// Text that is being run, command by command.
@@ -61,6 +61,73 @@ impl Source {
         self.line += usize::from(line.ends_with('\n'));
         Some(line.trim_end_matches('\n').to_string())
     }
+}
+
+/// A file or topic as a command names it.
+struct FileName {
+    name: String,
+    /// In quotes a `$` does not stand for a variable's value.
+    quoted: bool,
+    /// Where it ends in the command.
+    end: usize,
+}
+
+/// The command and the names after it, if `text` is a command that takes them.
+fn named(text: &str) -> Option<(&'static str, Vec<FileName>)> {
+    let begun = text.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+    let size = begun
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(begun.len());
+    let (word, rest) = begun.split_at(size);
+    let word = match word {
+        "help" | "man" => "help",
+        "read" => "read",
+        "write" => "write",
+        "cd" => "cd",
+        _ => return None,
+    };
+    let mut rest = rest.trim_start_matches([' ', '\t']);
+    // In this port the others are also names for variables.
+    let names_file = |c: char| c.is_alphanumeric() || "_\"'-/.$~".contains(c);
+    if word != "help" && !rest.starts_with(names_file) {
+        return None;
+    }
+    let mut files: Vec<FileName> = Vec::new();
+    while !rest.is_empty() && !rest.starts_with(['\n', ';']) {
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+        let (name, after) = match quote {
+            Some(quote) => {
+                let inner = &rest[1..];
+                inner.split_once(quote).unwrap_or((inner, ""))
+            }
+            None => {
+                let ends = |c: char| c.is_whitespace() || c == ';';
+                rest.split_at(rest.find(ends).unwrap_or(rest.len()))
+            }
+        };
+        let end = text.len() - after.len();
+        match files.last_mut() {
+            // As everywhere, strings side by side are one.
+            Some(last) if last.quoted && quote.is_some() => {
+                last.name.push_str(name);
+                last.end = end;
+            }
+            _ => files.push(FileName {
+                name: name.to_string(),
+                quoted: quote.is_some(),
+                end,
+            }),
+        }
+        rest = after.trim_start_matches([' ', '\t']);
+    }
+    if files.is_empty() {
+        files.push(FileName {
+            name: "help".to_string(),
+            quoted: true,
+            end: text.len(),
+        });
+    }
+    Some((word, files))
 }
 
 /// Whether reading ends at an octet.
@@ -134,13 +201,18 @@ impl Interp {
                 self.halted = Some(Halt::Reported);
                 return Err("the input is not correct".to_string());
             }
-            if let Some(topics) = crate::help::asked(&text) {
-                self.help(&topics);
-                continue;
-            }
-            let result = crate::parser::parse_within(&text, names)
-                // A command is one line, even if it goes on after a `return`.
-                .and_then(|lines| self.run_file_lines(&[lines.concat()]));
+            let result = match named(&text) {
+                Some((word, files)) => self.on_files(word, &files, names).map_err(|(e, end)| {
+                    // As in calc, what follows the variable is run next.
+                    if let Some(source) = self.sources.last_mut() {
+                        source.at = start + end;
+                    }
+                    e
+                }),
+                None => crate::parser::parse_within(&text, names)
+                    // A command is one line, even if it goes on after a `return`.
+                    .and_then(|lines| self.run_file_lines(&[lines.concat()])),
+            };
             match result {
                 Err(e) if self.halted.is_none() && self.goes_on() => eprintln!("{e}\n"),
                 other => other?,
@@ -149,12 +221,61 @@ impl Interp {
     }
 
     /// Show calc's help on each topic, through `$PAGER` on a terminal.
-    pub(crate) fn help(&mut self, topics: &[String]) {
-        for topic in topics {
-            match crate::help::find(topic) {
-                Ok(text) => self.show_help(&text),
-                Err(e) => eprintln!("{e}"),
+    /// Run `help`, `read`, `write` or `cd`. An error that ends the command tells
+    /// where in it.
+    fn on_files(
+        &mut self,
+        word: &str,
+        files: &[FileName],
+        names: &StaticNames,
+    ) -> Result<(), (String, usize)> {
+        let mut once = false;
+        for file in files {
+            let variable = file.name.strip_prefix('$');
+            let name = match variable.filter(|_| !file.quoted && word != "cd") {
+                Some(variable) => self.file_in(variable, names).map_err(|e| (e, file.end))?,
+                None => file.name.clone(),
+            };
+            let run = match word {
+                "help" if name.is_empty() => continue,
+                "help" => {
+                    match crate::help::find(&name) {
+                        Ok(text) => self.show_help(&text),
+                        Err(e) => eprintln!("{e}"),
+                    }
+                    continue;
+                }
+                "read" if name == "-once" && !once => {
+                    once = true;
+                    continue;
+                }
+                "read" => Expr::Read(Box::new(Expr::Str(name)), std::mem::take(&mut once)),
+                "write" => Expr::WriteGlobals(name),
+                _ => Expr::ChangeDir(Some(name)),
+            };
+            let wrote = match &run {
+                Expr::WriteGlobals(name) => Some(format!("Error writing \"{name}\"\n")),
+                _ => None,
+            };
+            let done = self.run_file_lines(&[vec![run]]);
+            match done.map_err(|e| wrote.unwrap_or(e)) {
+                // The other files are read all the same.
+                Err(e) if word == "read" && self.halted.is_none() && self.goes_on() => {
+                    eprintln!("{e}\n");
+                }
+                Err(e) => return Err((e, file.end)),
+                Ok(()) => {}
             }
+        }
+        Ok(())
+    }
+
+    /// The name in a variable, for `$variable` in the place of a file's name.
+    fn file_in(&self, variable: &str, names: &StaticNames) -> Result<String, String> {
+        match self.global_vars.get(&names.name(variable)) {
+            Some(Value::Str(name)) => Ok(name.to_string()),
+            Some(_) => Err("a filename variable must be a string".to_string()),
+            None => Err("no such global variable".to_string()),
         }
     }
 
@@ -195,6 +316,7 @@ impl Interp {
                 (false, true) => Known::Global,
                 (false, false) => Known::Nothing,
             },
+            global: &|name| self.global_vars.contains_key(name),
             function: &|name| self.function(name).is_some(),
             accepts: &builtins::accepts,
             redeclared: setting("redecl_warn") != 0,
@@ -228,6 +350,15 @@ impl Interp {
         // A line without errors shows it when it runs.
         if command.hint && command.errors > 0 {
             self.emit(crate::show::HINT);
+        }
+        for gone in &command.undefined {
+            match gone {
+                Some(name) => {
+                    self.undefine_functions(std::slice::from_ref(name));
+                    self.announce(&format!("{name}() undefined"));
+                }
+                None => self.undefine_functions(&[]),
+            }
         }
         for name in &command.new {
             self.global_vars

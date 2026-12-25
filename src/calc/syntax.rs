@@ -67,6 +67,8 @@ impl Memory {
 /// The session as the checker sees it.
 pub struct Session<'a> {
     pub variable: &'a dyn Fn(&str) -> Known,
+    /// Whether there is a global variable, even behind a `static`.
+    pub global: &'a dyn Fn(&str) -> bool,
     /// Whether there is a user function of this name.
     pub function: &'a dyn Fn(&str) -> bool,
     /// Whether the port takes this many arguments where calc does not.
@@ -102,6 +104,10 @@ pub struct Command {
     /// declares, which calc makes even if the command has errors.
     pub statics: Vec<String>,
     pub objects: Vec<(String, Vec<String>)>,
+    /// The functions it removes, with `None` for all of them, and the `static`
+    /// names it ends. calc does so while it reads the command.
+    pub undefined: Vec<Option<String>>,
+    pub ended: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -217,6 +223,8 @@ struct Checker<'a> {
     /// What this command declares outside functions and inside one.
     declared: HashMap<String, Known>,
     objects: Vec<(String, Vec<String>)>,
+    undefined: Vec<Option<String>>,
+    ended: Vec<String>,
     own_statics: HashSet<String>,
     labels: Vec<(String, bool)>,
     last: Code,
@@ -258,6 +266,8 @@ pub fn command(
         locals: HashSet::new(),
         declared: HashMap::new(),
         objects: Vec::new(),
+        undefined: Vec::new(),
+        ended: Vec::new(),
         own_statics: HashSet::new(),
         labels: Vec::new(),
         last: Code::None,
@@ -291,6 +301,8 @@ pub fn command(
             .map(|(name, _)| name)
             .collect(),
         objects: checker.objects,
+        undefined: checker.undefined,
+        ended: checker.ended,
     })
 }
 
@@ -1618,14 +1630,23 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a function is there that this command did not remove.
+    fn is_defined(&self, name: &str) -> bool {
+        let removed = |gone: &Option<String>| gone.as_deref().is_none_or(|gone| gone == name);
+        (self.session.function)(name) && !self.undefined.iter().any(removed)
+    }
+
     fn undefine(&mut self) -> Step<()> {
         loop {
             match self.get()? {
-                Tok::Comma | Tok::Op("*") => {}
+                Tok::Comma => {}
+                Tok::Op("*") => self.undefined.push(None),
                 Tok::Symbol(name) if arity(&name).is_some() => {
                     self.warn(format!("Cannot undefine builtin function \"{name}\""));
                 }
-                Tok::Symbol(name) if (self.session.function)(&name) => {}
+                Tok::Symbol(name) if self.is_defined(&name) => {
+                    self.undefined.push(Some(name));
+                }
                 Tok::Symbol(name) => {
                     let which = match self.memory.functions.contains(&name) {
                         true => "defined function",
@@ -1634,9 +1655,17 @@ impl Checker<'_> {
                     self.warn(format!("No {which} \"{name}\" to be undefined"));
                 }
                 Tok::Key("static") => {
-                    if !matches!(self.get()?, Tok::Symbol(_)) {
+                    let Tok::Symbol(name) = self.get()? else {
                         let text = "Non-identifier following \"undefine static\"";
                         return self.error(Skip::ToSemicolon, text);
+                    };
+                    if !self.in_function && self.known(&name) == Known::Static {
+                        let beneath = match (self.session.global)(&name) {
+                            true => Known::Global,
+                            false => Known::Nothing,
+                        };
+                        self.declared.insert(name.clone(), beneath);
+                        self.ended.push(name);
                     }
                 }
                 Tok::NewLine | Tok::Semicolon | Tok::Eof => {

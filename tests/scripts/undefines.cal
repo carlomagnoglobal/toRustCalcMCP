@@ -1,0 +1,66 @@
+define g(x)=x*2; define h(x)=x*3
+undefine g(x) f
+g(2)
+define g(x)=x*2
+undefine g h zz(
+g(2)
+h(2)
+define g(x)=x*2; define h(x)=x*3
+1 2; undefine g
+g(2)
+undefine g; 1 2
+g(2)
+define g(x)=x*2
+undefine g, h; 1 2
+g(2);h(2)
+define g(x)=x*2; define h(x)=x*3
+undefine 3 g
+g(2)
+undefine nosuch 5
+undefine sin 5
+define kk() { undefine g; 1 2; }
+g(2)
+define g(x)=x*2
+eval("undefine g; 1 2")
+g(2)
+define g(x)=x*2
+if (0) undefine g
+g(2)
+define g(x)=x*2
+undefine * 5
+g(2);h(2)
+define g(x)=x*2
+{undefine g; 1 2}
+g(2)
+static s1 = 5; define us() = s1; undefine static 5
+undefine static sq; 5
+sq
+static sq=9; undefine static sq
+sq
+undefine static zz
+global sg=3; undefine static sg; sg
+define g(x)=x; undefine g; g(1)
+define g(x)=x
+undefine g, g
+define g(x)=x
+g(3); undefine g
+g(3)
+define g(x)=x
+define kk() { undefine g; return 5; }
+g(1)
+kk()
+define g(x)=x
+kk();g(4)
+undefine *
+g(4)
+define g(x)=x
+eval("undefine g")
+g(1)
+define g(x)=x; undefine *; g(2)
+define kk() { undefine static sg; return sg; }; kk()
+static s7=4; sq; undefine static s7; 1 2
+s7
+static s8=4; print s8; undefine static s8, sq; s8
+define ff(a) = a+sg; undefine sin, ff, nosuch; ff(2)
+if (1) { undefine ff; }
+quit

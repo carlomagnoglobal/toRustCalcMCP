@@ -36,36 +36,6 @@ pub const TOPICS: &[&str] = &[
     "credit",
 ];
 
-/// The topics that a `help` command names; `None` if `text` is no such command.
-pub fn asked(text: &str) -> Option<Vec<String>> {
-    let rest = text.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
-    let rest = rest.strip_prefix("help")?;
-    if rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
-        return None;
-    }
-    let mut topics = Vec::new();
-    let mut rest = rest.trim_start_matches([' ', '\t']);
-    while !rest.is_empty() && !rest.starts_with(['\n', ';']) {
-        let first = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
-        let (name, after) = match first {
-            Some(quote) => {
-                let inner = &rest[1..];
-                inner.split_once(quote).unwrap_or((inner, ""))
-            }
-            None => {
-                let ends = |c: char| c.is_whitespace() || c == ';';
-                rest.split_at(rest.find(ends).unwrap_or(rest.len()))
-            }
-        };
-        topics.push(name.to_string());
-        rest = after.trim_start_matches([' ', '\t']);
-    }
-    if topics.is_empty() {
-        topics.push("help".to_string());
-    }
-    Some(topics)
-}
-
 /// The help on `name`: calc's, or else this port's.
 pub fn find(name: &str) -> Result<String, String> {
     let wanted = if name.is_empty() { "help" } else { name };
