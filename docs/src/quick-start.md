@@ -21,7 +21,7 @@ cargo build --release
 > 2 + 3
 5
 > sqrt(2)
-~1.41421356237309504881
+1.4142135623730950488
 > quit
 ```
 
@@ -31,9 +31,9 @@ cargo build --release
 ./target/release/toRustCalcMCP -m frac '1/3 + 1/6'
 # Output: 1/2
 
-# Integer truncation
+# Rounded to an integer; ~ says so
 ./target/release/toRustCalcMCP -m int '10 / 3'
-# Output: 3
+# Output: ~3
 ```
 
 ### Pipe mode
@@ -46,16 +46,16 @@ echo '2+3' | ./target/release/toRustCalcMCP -p
 
 ```bash
 # Exact arithmetic
-./target/release/toRustCalcMCP '1/3 * 3'     # 1 (exactly)
+./target/release/toRustCalcMCP '1/3 * 3'     # 1
 
 # Big numbers
-./target/release/toRustCalcMCP '2^256'       # exact 78-digit number
+./target/release/toRustCalcMCP '2^256'
 
 # Math functions
-./target/release/toRustCalcMCP 'sin(pi()/6)' # ~0.5
+./target/release/toRustCalcMCP 'sin(pi()/6)' # 0.5
 
 # Lists
-./target/release/toRustCalcMCP 'sort(list(3,1,2))' # [1, 2, 3]
+./target/release/toRustCalcMCP 'sort(list(3,1,2))'
 
 # Functions
 ./target/release/toRustCalcMCP 'gcd(462, 1071)'    # 21
@@ -73,5 +73,5 @@ echo '2+3' | ./target/release/toRustCalcMCP -p
 ## More Information
 
 - [Full User Guide](topics/usage.md)
-- [All 351 Functions](functions.md)
+- [All Functions](functions.md)
 - [Help Topics](topics/intro.md)

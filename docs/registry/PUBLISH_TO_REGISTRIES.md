@@ -106,7 +106,7 @@ https://github.com/carlomagnoglobal/toRustCalcMCP
 
 **Field: Description***
 ```
-Exact-rational arbitrary-precision calculator with 351 mathematical functions.
+Exact-rational arbitrary-precision calculator with about 500 functions.
 Implements transcendental functions, special functions (Bessel, Gamma, Zeta),
 complex numbers, list/string operations, file I/O, matrix operations, and full
 system integration. Rust port of the classic calc language.
@@ -186,7 +186,7 @@ carlomagnoglobal/torustcalcmcp
 
 **Field: Description**
 ```
-Exact-rational arbitrary-precision calculator with 351 mathematical functions.
+Exact-rational arbitrary-precision calculator with about 500 functions.
 Implements transcendental functions, special functions, complex numbers,
 list/string/matrix operations, file I/O, and system integration.
 Rust port of the classic calc language.

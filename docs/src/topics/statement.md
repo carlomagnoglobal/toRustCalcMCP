@@ -1,88 +1,35 @@
-STATEMENTS
+# Statements
 
-rcalc supports several statement types.
+```text
+Statements end at a semicolon or, outside all brackets, at the end of the line.
+Keep the body of an if or a loop, or its opening brace, on the same line.
 
-ASSIGNMENT
+  { ... }                          a group
+  if (test) ... else ...
+  while (test) ...
+  do ... while (test)
+  for (first; test; step) ...
+  switch (value) { case v: ... default: ... }
+  break, continue, return [value]
+  goto name                        name: marks the place
+  print a, b                       a comma puts a space, a colon nothing
+  local, global, static            declare variables
+  mat, obj                         declare matrices and objects
+  define, undefine                 functions
+  quit, exit, abort                leave
+  read, write, cd, help, show      see help command
 
-Assign a value to a variable:
+Examples:
 
-  x = 5
-  y = x + 10
+  > for (i = 0; i < 5; i++) print i^2,; print "."
+  0 1 4 9 16 .
+  > i = 3; while (i) { print i:; i--; } print "!"
+  321!
+  > switch (2 + 1) { case 3: print "three"; break; default: print "other"; }
+  three
 
-Variables persist across statements.
+print ends the line unless its list ends with a comma or a colon.
 
-PRINT
-
-Print a value to output:
-
-  print x
-  print "Hello"
-  println "Done"
-
-(println adds a newline)
-
-CONDITIONAL: IF/ELSE
-
-  if (x > 10) {
-      print "x is large"
-  } else {
-      print "x is small"
-  }
-
-The else branch is optional.
-
-LOOP: WHILE
-
-Repeat while a condition is true:
-
-  i = 0
-  while (i < 5) {
-      print i
-      i = i + 1
-  }
-
-LOOP: FOR
-
-Loop from start to end (inclusive):
-
-  for (i = 1; 10) {
-      print i
-  }
-
-This prints 1 through 10.
-
-RETURN
-
-Exit a function with a value:
-
-  define f(x) {
-      if (x < 0) return 0
-      return x * 2
-  }
-
-QUIT/EXIT
-
-Exit the REPL:
-
-  quit
-  exit
-
-(Only in interactive mode; in scripts, quits the script.)
-
-BLOCK STATEMENTS
-
-Group multiple statements with braces:
-
-  {
-      x = 5
-      y = 10
-      print x + y
-  }
-
-SEMICOLON AS SEPARATOR
-
-Statements are separated by semicolons or newlines:
-
-  x = 5; y = 10; print x + y
-
-Multiple statements on one line are allowed.
+Comments are /* ... */, and ## up to the end of the line. A single # is an
+operator; see help operator.
+```

@@ -122,7 +122,7 @@ docker run -i --rm ghcr.io/carlomagnoglobal/toRustCalcMCP:latest
 - **MCP Server Name:** `toRustCalcMCP`
 - **URL:** `https://github.com/carlomagnoglobal/toRustCalcMCP`
 - **Description:** 
-  > Rust port of calc - exact-rational calculator with 351 mathematical functions. 
+  > Rust port of calc - exact-rational calculator with about 500 functions. 
   > Implements arbitrary-precision arithmetic, transcendental functions, complex numbers, 
   > list/string operations, file I/O, and more. Supports three deployment options: 
   > pre-built binaries, source build, or Docker containers.

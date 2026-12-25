@@ -1,50 +1,27 @@
-MATRICES
+# Matrices
 
-Matrices are represented as lists of lists (rows).
+```text
+  > mat A[2,2] = {1, 2, 3, 4}
+  > print det(A), A[1,0], A[[3]]
+  -2 3 4
+  > A * A
+  mat [2,2] (4 elements, 4 nonzero):
+    [0,0] = 7
+    [0,1] = 10
+    [1,0] = 15
+    [1,1] = 22
+  > A^-1 * A == (mat[2,2] = {1, 0, 0, 1})
+  1
 
-CREATING MATRICES
+There are up to four dimensions, and an index range may start anywhere:
 
-  matfill(rows, cols, val) Create matrix filled with val
-  [[1, 2], [3, 4]]         Literal 2x2 matrix
+  > mat v[-1:1] = {5, 6, 7}; print v[-1], matmin(v, 1), matmax(v, 1), size(v)
+  5 -1 1 3
 
-Example:
+  matdim(m)  matmin(m, d)  matmax(m, d)    dimensions and index bounds
+  matsum(m)  mattrace(m)  mattrans(m)  inverse(m)
+  matfill(m, value [, diagonal])           fill a variable in place
+  dp(v, w)  cp(v, w)                       dot and cross products
 
-  m = matfill(2, 3, 0)    = [[0, 0, 0], [0, 0, 0]]
-
-QUERYING MATRICES
-
-  matdim(m)               Dimensions [rows, cols]
-  matmin(m)               Minimum element
-  matmax(m)               Maximum element
-  matsum(m)               Sum of all elements
-
-Example:
-
-  matdim([[1, 2], [3, 4]]) = [2, 2]
-
-OPERATIONS
-
-  det(m)                  Determinant (2x2, 3x3)
-  inverse(m)              Matrix inverse
-  mattrans(m)             Transpose (swap rows/cols)
-  mattrace(m)             Trace (sum of diagonal)
-  matmul(m1, m2)          Matrix multiplication
-
-Example:
-
-  det([[1, 2], [3, 4]])           = -2
-  mattrans([[1, 2], [3, 4]])      = [[1, 3], [2, 4]]
-  mattrace([[1, 0], [0, 2]])      = 3
-
-VECTORS
-
-Vectors are 1-row or 1-column lists:
-
-  v = [1, 2, 3]
-  dot(v, [4, 5, 6])               = 1*4 + 2*5 + 3*6 = 32
-  norm(v)                          = sqrt(1^2 + 2^2 + 3^2) = sqrt(14)
-
-Example:
-
-  dot([1, 2, 3], [4, 5, 6])        = 32
-  norm([3, 4])                     = 5
+A matrix may hold any values, matrices included: m[2][3].
+```

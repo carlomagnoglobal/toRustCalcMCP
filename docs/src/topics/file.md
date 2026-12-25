@@ -1,65 +1,19 @@
-FILE I/O
+# Files
 
-Read and write files.
+```text
+  > f = fopen("/dev/null", "w"); print isfile(f), fputs(f, "text"), fclose(f)
+  1  
 
-OPENING & CLOSING
+  fopen(name, mode)       r w a, with + for both ways and b
+  fclose(f ...)           close; without a file, all of them
+  fgetline(f)             a line without its end; fgets keeps it
+  fgetc fgetstr fgetfield fgetfile fscan fscanf
+  fputs fputc fputstr fprintf fflush
+  fseek(f, n [, whence])  ftell rewind fsize feof ferror ftruncate
+  freopen(f, mode [, name])
+  files(n)                the open files; 0 to 2 are the standard ones
 
-  fd = fopen("file.txt", "r")  Open file (modes: "r"=read, "w"=write, "a"=append)
-  fclose(fd)                    Close file
-
-Example:
-
-  fd = fopen("data.txt", "r")
-  fgets(fd)                     # Read a line
-  fclose(fd)
-
-READING
-
-  fgets(fd)                     Read one line (newline excluded)
-  fgetc(fd)                     Read one character
-  fread(fd, size)               Read up to size bytes
-  fscan(fd, fmt)                Read formatted data (returns list)
-  fscanf(fd, fmt, ...)          Read formatted with args
-
-WRITING
-
-  fputs(fd, str)                Write string
-  fputc(fd, char)               Write character
-  fwrite(fd, data)              Write data
-  fprintf(fd, fmt, ...)         Formatted write
-
-Example:
-
-  fd = fopen("out.txt", "w")
-  fprintf(fd, "Value: %d\n", 42)
-  fclose(fd)
-
-SEEKING & POSITION
-
-  seek(fd, offset)              Move file pointer to offset
-  tell(fd)                      Current position
-  rewind(fd)                    Seek to start
-  eof(fd)                       1 if at end of file
-
-Example:
-
-  seek(fd, 100)                 Move to byte 100
-  tell(fd)                      = 100
-  rewind(fd)                    Back to start
-
-UTILITIES
-
-  fflush(fd)                    Flush buffered data
-  fileno(fd)                    File descriptor number
-  fsize(filename)               File size in bytes
-  exists(filename)              1 if file exists
-  isdir(path)                   1 if directory
-  remove(filename)              Delete file
-  rename(old, new)              Rename file
-  mkdir(path)                   Create directory
-
-Example:
-
-  exists("data.txt")            = 1 or 0
-  fsize("data.txt")             = number of bytes
-  remove("temp.txt")            Delete temp file
+A failure gives an error value; test it with iserror. This port adds exists,
+isdir, mkdir, rename, remove(name), rm and cp for file names. -m on the command
+line can forbid all of this.
+```

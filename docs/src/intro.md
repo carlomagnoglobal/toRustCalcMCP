@@ -1,6 +1,6 @@
 # Introduction to rcalc
 
-**rcalc** is a Rust port of the arbitrary-precision calculator `calc` (by Landon Curt Noll). It performs exact arithmetic on integers and rational numbers, with support for complex numbers, transcendental functions, user-defined functions, lists, strings, matrices, and more.
+**rcalc** is a Rust port of the arbitrary-precision calculator `calc` (first written by David I. Bell and maintained by Landon Curt Noll). It performs exact arithmetic on integers and rational numbers, with support for complex numbers, transcendental functions, user-defined functions, lists, strings, matrices, and more.
 
 ## Why rcalc?
 
@@ -27,7 +27,7 @@ No approximations. No rounding errors.
 - Big numbers: `2^1000` computed to the last digit
 - Complex numbers: `sqrt(-1) = i`
 
-### 🔧 351 Builtin Functions
+### 🔧 About 500 Builtin Functions
 - **Math:** sin, cos, exp, ln, sqrt, gcd, lcm, factorial, prime operations, special functions
 - **Strings:** substring, replace, split, trim, case conversion (17 functions)
 - **Lists:** sort, reverse, flatten, zip, range, statistical (14 functions)
@@ -75,20 +75,20 @@ gcd(462, 1071) = 21
 ### Work with Big Numbers
 ```
 2^256 = 115792089237316195423570985008687907853269984665640564039457584007913129639936
-factorial(50) = exact 64-digit result
+fact(50) = exact 64-digit result
 ```
 
 ### Use Advanced Math
 ```
 sin(π/6) ≈ 0.5
 sqrt(-4) = 2i
-polyval([1,2,3], 5) = polynomial evaluation
+polyval(list(1,2,3), 5) = polynomial evaluation
 ```
 
 ### Manipulate Data
 ```
-sort([3,1,2]) = [1,2,3]
-mean([1,2,3,4,5]) = 3
+sort(list(3,1,2)) = [1,2,3]
+mean(list(1,2,3,4,5)) = 3
 split("a,b,c", ",") = ["a","b","c"]
 ```
 
@@ -114,4 +114,4 @@ double(x) + 5
 
 → [Full Usage Guide](topics/usage.md)
 
-→ [Browse All 351 Functions](functions.md)
+→ [Browse All Functions](functions.md)

@@ -25,7 +25,7 @@ https://github.com/carlomagnoglobal/toRustCalcMCP
 
 ### Description*
 ```
-Exact-rational arbitrary-precision calculator with 351 mathematical functions.
+Exact-rational arbitrary-precision calculator with about 500 functions.
 Implements transcendental functions, special functions (Bessel, Gamma, Zeta),
 complex numbers, list/string operations, file I/O, matrix operations, and full
 system integration. Rust port of the classic calc language.
@@ -173,7 +173,7 @@ However, all three options are fully supported and automated.
 - **README:** https://github.com/carlomagnoglobal/toRustCalcMCP#readme
 
 ### Features to Highlight
-- 351 mathematical functions (100% calc compatibility)
+- All 350 builtins of calc and about 150 more
 - Exact rational arithmetic (no floating point errors)
 - Arbitrary precision computation (millions of digits)
 - Transcendental functions (sin, cos, tan, log, exp, etc.)

@@ -1,6 +1,6 @@
 # Complete Function Reference
 
-rcalc includes **483 builtin functions** (487 catalog entries, since a few names like `min`/`max`/`round`/`count` have multiple documented signatures) covering:
+rcalc includes all 350 builtins of calc and about 150 of its own, covering:
 
 - **Arithmetic & Math** — 60+ functions
 - **Strings** — 17 functions  
@@ -52,27 +52,27 @@ rcalc
 
 ### Math
 ```bash
-rcalc 'sin(pi()/6)'        # sin(π/6) ≈ 0.5
+rcalc 'sin(pi()/6)'        # 0.5
 rcalc 'gcd(462, 1071)'     # 21
-rcalc 'factorial(10)'      # 3628800
-rcalc 'sqrt(2)'            # ~1.414...
+rcalc 'fact(10)'      # error: undefined function: fact()
+rcalc 'sqrt(2)'            # 1.4142135623730950488
 rcalc 'isprime(1000003)'   # 1
 ```
 
 ### Strings
 ```bash
 rcalc 'strlen("hello")'            # 5
-rcalc 'substr("hello", 1, 3)'      # "ell"
+rcalc 'substr("hello", 1, 3)'      # "hel"
 rcalc 'toupper("hello")'           # "HELLO"
-rcalc 'split("a,b,c", ",")'        # ["a","b","c"]
+rcalc 'split("a,b,c", ",")'
 ```
 
 ### Lists
 ```bash
-rcalc 'sort(list(3,1,2))'          # [1,2,3]
+rcalc 'sort(list(3,1,2))'
 rcalc 'sum(list(1,2,3,4,5))'       # 15
 rcalc 'mean(list(1,2,3,4,5))'      # 3
-rcalc 'zip(list(1,2), list("a","b"))' # [[1,"a"],[2,"b"]]
+rcalc 'zip(list(1,2), list("a","b"))'
 ```
 
 ### Type Checking

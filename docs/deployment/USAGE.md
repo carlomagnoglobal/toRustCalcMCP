@@ -28,7 +28,7 @@ The compiled binaries will be at:
 # > 2 + 3
 # 5
 # > sqrt(2)
-# ~1.41421356237309504881
+# 1.4142135623730950488
 # > quit
 ```
 
@@ -59,19 +59,19 @@ The server listens on stdin/stdout for JSON-RPC 2.0 requests.
 ./target/release/toRustCalcMCP [OPTIONS] [EXPRESSION]
 
 OPTIONS:
-  -m, --mode <MODE>     Output mode: real, frac, or int (default: real)
+  -m, --mode <MODE>     Output mode: real, frac, int, hex, oct, bin, sci or eng; or 0 to 7, what is allowed
   -p, --pipe            Pipe mode: read expressions from stdin, one per line
-  -q, --quiet           Suppress output (for scripts)
+  -q, --quiet           Skip the startup files
   -f, --file <FILE>     Load and execute a .cal script file
   -v, --version         Show version
   -h, --help            Show help
 
 EXAMPLES:
-  rcalc '2^100'                    # Single expression
-  rcalc -m frac '1/3 + 1/6'        # Fractional output
+  rcalc '2^100'                    # 1267650600228229401496703205376
+  rcalc -m frac '1/3 + 1/6'        # 1/2
   echo '2+3' | rcalc -p            # Pipe mode
   rcalc -f script.cal              # Execute script
-  rcalc -f script.cal -q           # Run script quietly
+  rcalc -q -f script.cal           # Skip the startup files
 ```
 
 ---
@@ -87,7 +87,7 @@ $ ./target/release/toRustCalcMCP
 > 2 + 3
 5
 > sin(pi()/6)
-~0.5
+0.5
 > [Press UP arrow to recall previous commands]
 > [Press DOWN arrow to move forward in history]
 > [Ctrl+R to search command history]
@@ -108,12 +108,12 @@ $ ./target/release/toRustCalcMCP
 
 ### Help Command
 
-Type `help` to display all 351 available functions with their signatures and descriptions:
+Type `help` to display all available functions with their signatures and descriptions:
 
 ```bash
 > help
 
-📚 Available Functions (351 total)
+📚 Available Functions 
 
 Function             Signature                                Description
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -147,20 +147,17 @@ $
 ```bash
 # Variables persist across commands
 > x = 10
-10
 > y = 20
-20
 > x + y
 30
 
 # Multiple statements on one line (separated by semicolons)
 > x = 5; y = 10; x + y
-5
-10
 15
 
 # Complex expressions
-> list(1,2,3,4,5) | sort | reverse | mean(...)
+> mean(reverse(sort(list(4,1,2))))
+~2.33333333333333333333
 ```
 
 ---
@@ -187,7 +184,7 @@ $ ./target/release/toRustCalcMCP -m frac '1/3 + 1/6'
 1/2
 
 $ ./target/release/toRustCalcMCP -m frac '22/7 - pi()'
-~0.00126448
+442571243572366539/350000000000000000000
 ```
 
 ### Big Numbers
@@ -204,13 +201,13 @@ $ ./target/release/toRustCalcMCP 'fact(20)'
 
 ```bash
 $ ./target/release/toRustCalcMCP 'pi()'
-~3.14159265358979323846
+3.14159265358979323846
 
 $ ./target/release/toRustCalcMCP 'sin(pi()/6)'
-~0.5
+0.5
 
 $ ./target/release/toRustCalcMCP 'ln(e())'
-~0.99999999999999999999
+1
 ```
 
 ### Complex Numbers
@@ -227,13 +224,23 @@ $ ./target/release/toRustCalcMCP 'sqrt(-4)'
 
 ```bash
 $ ./target/release/toRustCalcMCP 'list(1,2,3,4,5)'
-[1, 2, 3, 4, 5]
+list (5 elements, 5 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+	[[3]] = 4
+	[[4]] = 5
 
 $ ./target/release/toRustCalcMCP 'sum(list(1,2,3,4,5))'
 15
 
 $ ./target/release/toRustCalcMCP 'sort(list(5,3,1,4,2))'
-[1, 2, 3, 4, 5]
+list (5 elements, 5 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+	[[3]] = 4
+	[[4]] = 5
 
 $ ./target/release/toRustCalcMCP 'mean(list(2,4,6,8,10))'
 6
@@ -246,27 +253,27 @@ $ ./target/release/toRustCalcMCP 'strlen("hello")'
 5
 
 $ ./target/release/toRustCalcMCP 'substr("hello", 1, 3)'
-ell
+"hel"
 
 $ ./target/release/toRustCalcMCP 'toupper("hello")'
-HELLO
+"HELLO"
 ```
 
 ### Base Conversion
 
 ```bash
 $ ./target/release/toRustCalcMCP 'hex(255)'
-ff
+"ff"
 
 $ ./target/release/toRustCalcMCP 'bin(15)'
-1111
+"1111"
 
 $ ./target/release/toRustCalcMCP 'oct(64)'
-100
+"100"
 
 $ ./target/release/toRustCalcMCP 'base(16); 255'
-10
-ff
+0xa
+0xff
 ```
 
 ### Bit Operations
@@ -289,7 +296,7 @@ $ ./target/release/toRustCalcMCP 'trunc(3.7)'
 3
 
 $ ./target/release/toRustCalcMCP 'exp2(10)'
-~1023.99999999999999995795
+1024.00000000000000002834
 
 $ ./target/release/toRustCalcMCP 'mean(list(1,2,3,4,5))'
 3
@@ -311,15 +318,13 @@ $ ./target/release/toRustCalcMCP 'pid()'
 12345
 
 $ ./target/release/toRustCalcMCP 'pwd()'
-/Users/elisjmendez/Documents/toRustCalcMCP
+/home/user/toRustCalcMCP
 ```
 
 ### Variables and Assignment
 
 ```bash
 $ ./target/release/toRustCalcMCP 'x = 10; y = 20; x + y'
-10
-20
 30
 ```
 
@@ -329,12 +334,12 @@ $ ./target/release/toRustCalcMCP 'x = 10; y = 20; x + y'
 $ echo -e "2+3\n4*5\nsqrt(2)" | ./target/release/toRustCalcMCP -p
 5
 20
-~1.41421356237309504881
+1.4142135623730950488
 ```
 
 ---
 
-## Builtin Functions (351 total)
+## Builtin Functions 
 
 ### Categories
 
@@ -413,7 +418,7 @@ Get full list with:
 
 - **Integer operations:** `+`, `-`, `*`, `//` (integer divide), `%` (modulus)
 - **Rational operations:** `1/3 + 1/6 = 1/2` (exact)
-- **Powers of integers:** `2^100` (all 78 digits exact)
+- **Powers of integers:** `2^100` (all 31 digits exact)
 
 ### Approximate (Within Epsilon)
 
@@ -425,13 +430,13 @@ Get full list with:
 
 ```bash
 $ ./target/release/toRustCalcMCP '1/3 * 3'
-1                         # Exact
+1
 
 $ ./target/release/toRustCalcMCP 'sqrt(2)'
-~1.41421356237309504881   # Approximate (~1e-20 precision)
+1.4142135623730950488
 
 $ ./target/release/toRustCalcMCP 'pi()'
-~3.14159265358979323846   # Approximate constant
+3.14159265358979323846
 ```
 
 ---
@@ -473,7 +478,7 @@ rcalc '2^100'
 | Statistical | ✅ | `mean`, `median`, `variance`, `stdev` |
 | System access | ✅ | 12 system info functions |
 | MCP server | ✅ | 4 JSON-RPC tools |
-| **Total builtins** | **351/350** | **100%+ coverage** |
+| **Total builtins** | **350/350** | plus about 150 of its own |
 
 ---
 

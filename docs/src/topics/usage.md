@@ -1,92 +1,38 @@
-COMMAND LINE USAGE
+# Command line
 
-SYNOPSIS
+```text
+  rcalc [options] [--] [commands ...]
+  toRustCalcMCP --mcp
 
-  rcalc [options] [expression...]
-  rcalc --mcp
+With commands, rcalc runs them and stops. Without, it reads standard input: at
+a terminal it prompts and keeps a history.
 
-OPTIONS
+  -c          go on after an error
+  -C          allow custom()
+  -d          no messages about resource files and libraries
+  -D c:r:u    set the calc, resource and user debug levels
+  -e          ignore CALCRC, CALCPATH and other settings in the environment
+  -f file     run a file; it must be the last option, and what follows is
+              left for argv() when -s is given
+  -h          a short summary
+  -i          read standard input after the commands
+  -m 0..7     what is allowed: 4 reading, 2 writing, 1 running programs
+  -m MODE     show numbers as real, frac, int, hex, oct, bin, sci or eng
+  -O          start with calc's old settings
+  -p          read commands from standard input, without a prompt
+  -q          skip the startup files
+  -s          the arguments are for argv(), not commands
+  -u          accepted; output is never held back
+  -v          the version
 
-  -p, --pipe              Pipe mode: read expressions from stdin, one per line
-  -q, --quiet             Suppress output (useful for scripts)
-  -f, --file FILE         Load and execute a .cal script file
-  -m, --mode MODE         Output mode: real, frac, or int (default: real)
-                          - real: decimal with ~ for inexact
-                          - frac: exact rationals (e.g., 1/2)
-                          - int: integer truncation
-  -v, --version           Show version and exit
-  -h, --help              Show this help and exit
-  --mcp                   Start MCP server (JSON-RPC 2.0 over stdio)
+Examples:
 
-INVOCATION MODES
+  rcalc '2^256'
+  rcalc -m frac '1/3 + 1/6'
+  echo '3 * 4' | rcalc -p
+  rcalc -q -f script.cal
 
-Interactive REPL:
-  rcalc
-  > 2 + 3
-  5
-  > quit
+An error ends the run, with exit status 1, unless -c is given.
 
-Single Expression:
-  rcalc '2 + 3'
-  5
-
-Pipe Mode:
-  echo '2+3' | rcalc -p
-  5
-
-Script File:
-  rcalc -f script.cal
-
-EXAMPLES
-
-  rcalc '2^256'                    # Big number
-  rcalc -m frac '1/3 + 1/6'        # Fractional output: 1/2
-  echo -e '2+3\n4*5' | rcalc -p   # Pipe multiple expressions
-  rcalc -f math.cal -q             # Run script silently
-
-ENVIRONMENT VARIABLES
-
-  CALCRC                  Path to startup script (auto-loaded in interactive mode)
-  HOME                    Used for history file (~/.rcalc_history)
-
-INTERACTIVE MODE
-
-When run without arguments, rcalc enters an interactive REPL with:
-
-  > prompt for input
-  Arrow Up/Down           Recall previous commands from history
-  Ctrl+R                  Reverse history search
-  Ctrl+A/E                Jump to line start/end
-  Tab                     Auto-complete (partial support)
-  help                    Show all topics and functions
-  help <topic>            Show topic documentation
-  help <name>             Search for function (e.g., help sin)
-  quit, exit              Exit the REPL
-  Ctrl+D                  EOF exit
-
-SCRIPT FILES
-
-Scripts are plain text with one statement per line. Comments start with #:
-
-  # This is a comment
-  x = 10
-  y = 20
-  x + y
-  define f(n) = n * n
-  f(5)
-
-Use -f to load: rcalc -f script.cal
-
-MCP SERVER
-
-Start rcalc as a JSON-RPC 2.0 MCP server for integration with AI tools:
-
-  rcalc --mcp
-
-The server provides 4 tools:
-  - calc_eval: evaluate expressions
-  - calc_config: get/set session config
-  - calc_functions: list builtin functions
-  - calc_session: reset or inspect session state
-
-See: help mcp
+See also: help environment, help command, help mcp.
+```
