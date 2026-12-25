@@ -455,10 +455,11 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
         .iter()
         .rev()
         .find(|t| !matches!(t, Tok::PlusPlus | Tok::MinusMinus));
-    // `for (..) ++x`, `do ++x` and `else ++x` start a statement.
+    // `for (..) ++x`, `do ++x` and `else ++x` start a statement, and
+    // `return ++x` an expression.
     let starts = match toks.last() {
         Some(Tok::RParen) => closes_header(toks),
-        Some(Tok::Ident(word)) => word == "do" || word == "else",
+        Some(Tok::Ident(word)) => matches!(word.as_str(), "do" | "else" | "return" | "case"),
         _ => false,
     };
     match toks.last().filter(|_| !starts) {
