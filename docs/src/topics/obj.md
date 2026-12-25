@@ -12,7 +12,7 @@ operators do.
   > obj point p = {1, 2}; obj point q = {3, 4}
   > p + q
   (4,6)
-  > (p + q).y
+  > s = p + q; print s.y
   6
 
 Among the functions looked for are: _add _sub _neg _mul _div _mod _quo _pow _inv

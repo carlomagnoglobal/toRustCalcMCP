@@ -117,8 +117,27 @@ fn kind_of(value: &Value) -> String {
     }
 }
 
+/// What `show` alone says.
+pub const HINT: &str = "\
+SHOW command to be followed by at least four letters of one of:
+\tblocks, builtin, config, constants, custom, errors, files, functions,
+\tglobaltypes, objfunctions, objtypes, opcodes, sizes, realglobals,
+\tstatics, numbers, redcdata, strings, literals
+";
+
+/// Whether this names something to show.
+pub fn knows(what: &str) -> bool {
+    let Some(start) = what.get(..4) else {
+        return false;
+    };
+    KINDS.iter().any(|kind| kind.starts_with(start))
+}
+
 /// The text of `show WHAT`.
 pub fn show(it: &Interp, what: &str) -> Result<String, String> {
+    if what.is_empty() {
+        return Ok(HINT.to_string());
+    }
     let kind = KINDS
         .iter()
         .find(|kind| what.len() >= 4 && kind.starts_with(&what[..what.len().min(4)]))

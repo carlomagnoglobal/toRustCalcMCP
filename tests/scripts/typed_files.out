@@ -1,0 +1,14 @@
+"line one"
+"x"
+"yz abc
+"
+"aa"
+"bb"
+"q
+feof(f)
+fgetline(f);ftell(f)
+last
+ungetc(f,"7")
+isfile(f)
+fsize(f)
+"

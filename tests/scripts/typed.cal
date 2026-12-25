@@ -1,0 +1,22 @@
+x=0;y=0;z=0
+n=scan(x,y)
+12 1+2 99 100
+n;x;y;z
+scan(z) ; print "rest"
+"hi"
+z
+define g() { local q; scan(q); return q; }
+g()
+2^10 7
+g(); print "same"
+5
+scanf("%s %f\n", x, y)
+hello 2.5 tail
+x;y
+prompt("say: ")
+typed 
+scan(x)
+1 2+
+scan(x,y)
+1 2+
+x;y

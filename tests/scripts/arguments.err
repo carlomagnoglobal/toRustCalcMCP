@@ -1,0 +1,710 @@
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function cfappr
+
+Non-real argument for builtin function cfsim
+
+Denominator of non-number
+
+Non-real argument for fact()
+
+Non-real argument for builtin function factor
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fib
+
+Non-string second argument for forall
+
+Non-string second argument for forall
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function gcd
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hypot
+
+Non-real argument for builtin function hypot
+
+Taking imaginary part of non-number
+
+Non-real argument for builtin function iroot
+
+Non-real argument for builtin function iroot
+
+Non-string argument for isdefined
+
+Non-real argument for builtin function ismult
+
+Non-real argument for builtin function ismult
+
+Non-string argument for isobjtype
+
+Non-real argument for builtin function isprime
+
+Non-real argument for builtin function isqrt
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function issq
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function lcm
+
+Non-real argument for builtin function lcmfact
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function ltol
+
+Bad argument for makelist
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function nextcand
+
+Non-real argument for builtin function nextprime
+
+Numerator of non-number
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function pfact
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function popcnt
+
+Non-real argument for builtin function prevcand
+
+Non-real argument for builtin function prevprime
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcsq
+
+Non-real argument for builtin function rcsq
+
+Taking real part of non-number
+
+Bad argument type for reverse
+
+Non-list first argument for select
+
+Non-list first argument for select
+
+Bad argument type for sort
+
+Non-string argument for index
+
+Non-string argument for index
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function cfappr
+
+Non-real argument for builtin function cfsim
+
+Denominator of non-number
+
+Non-real argument for fact()
+
+Non-real argument for builtin function factor
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fib
+
+Non-string second argument for forall
+
+Non-string second argument for forall
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function gcd
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hypot
+
+Non-real argument for builtin function hypot
+
+Taking imaginary part of non-number
+
+Non-real argument for builtin function iroot
+
+Non-real argument for builtin function iroot
+
+Non-string argument for isdefined
+
+Non-real argument for builtin function ismult
+
+Non-real argument for builtin function ismult
+
+Non-string argument for isobjtype
+
+Non-real argument for builtin function isprime
+
+Non-real argument for builtin function isqrt
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function issq
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function lcm
+
+Non-real argument for builtin function lcmfact
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function ltol
+
+Bad argument for makelist
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function nextcand
+
+Non-real argument for builtin function nextprime
+
+Numerator of non-number
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function pfact
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function popcnt
+
+Non-real argument for builtin function prevcand
+
+Non-real argument for builtin function prevprime
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcsq
+
+Non-real argument for builtin function rcsq
+
+Taking real part of non-number
+
+Bad argument type for reverse
+
+Non-list first argument for select
+
+Non-list first argument for select
+
+Bad argument type for sort
+
+Non-string argument for index
+
+Non-string argument for index
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function cfappr
+
+Non-real argument for builtin function cfsim
+
+Denominator of non-number
+
+Non-real argument for fact()
+
+Non-real argument for builtin function factor
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fib
+
+Non-string second argument for forall
+
+Undefined function for forall
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function gcd
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hypot
+
+Non-real argument for builtin function hypot
+
+Taking imaginary part of non-number
+
+Non-real argument for builtin function iroot
+
+Non-real argument for builtin function iroot
+
+Non-real argument for builtin function ismult
+
+Non-real argument for builtin function ismult
+
+Non-real argument for builtin function isprime
+
+Non-real argument for builtin function isqrt
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function issq
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function lcm
+
+Non-real argument for builtin function lcmfact
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function ltol
+
+Bad argument for makelist
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function nextcand
+
+Non-real argument for builtin function nextprime
+
+Numerator of non-number
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function pfact
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function popcnt
+
+Non-real argument for builtin function prevcand
+
+Non-real argument for builtin function prevprime
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcsq
+
+Non-real argument for builtin function rcsq
+
+Taking real part of non-number
+
+Non-list first argument for select
+
+Non-list first argument for select
+
+Bad argument type for sort
+
+Non-string argument for index
+
+Non-string argument for index
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function atan2
+
+Non-real argument for builtin function cfappr
+
+Non-real argument for builtin function cfsim
+
+Denominator of non-number
+
+Non-real argument for fact()
+
+Non-real argument for builtin function factor
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fcnt
+
+Non-real argument for builtin function fib
+
+Non-string second argument for forall
+
+Non-string second argument for forall
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function frem
+
+Non-real argument for builtin function gcd
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function gcdrem
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hnrmod
+
+Non-real argument for builtin function hypot
+
+Non-real argument for builtin function hypot
+
+Taking imaginary part of non-number
+
+Non-real argument for builtin function iroot
+
+Non-real argument for builtin function iroot
+
+Non-string argument for isdefined
+
+Non-real argument for builtin function ismult
+
+Non-real argument for builtin function ismult
+
+Non-string argument for isobjtype
+
+Non-real argument for builtin function isprime
+
+Non-real argument for builtin function isqrt
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function isrel
+
+Non-real argument for builtin function issq
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function jacobi
+
+Non-real argument for builtin function lcm
+
+Non-real argument for builtin function lcmfact
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function lfactor
+
+Non-real argument for builtin function ltol
+
+Bad argument for makelist
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function meq
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function minv
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function mne
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function near
+
+Non-real argument for builtin function nextcand
+
+Non-real argument for builtin function nextprime
+
+Numerator of non-number
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function perm
+
+Non-real argument for builtin function pfact
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function pmod
+
+Non-real argument for builtin function popcnt
+
+Non-real argument for builtin function prevcand
+
+Non-real argument for builtin function prevprime
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcin
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcmul
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcout
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcpow
+
+Non-real argument for builtin function rcsq
+
+Non-real argument for builtin function rcsq
+
+Taking real part of non-number
+
+Non-string second argument for select
+
+Non-list first argument for select
+
+Non-string argument for index
+
+Non-string argument for index
+
+Non-integral factorial
+
+non-integral arg 1 for builtin pfactor
+
+Non-integral argument for fcnt
+
+Non-integral argument for fcnt
+
+Non-integral Fibonacci number
+
+Non-string second argument for forall
+
+Non-string second argument for forall
+
+Non-integers for factor removal
+
+Non-integers for factor removal
+
+Non-integers for gcdrem
+
+Non-integers for gcdrem
+
+1st arg of hnrmod (v) must be an integer
+
+2nd arg of hnrmod (h) must be an integer > 0
+
+Taking number to bad root value
+
+Non-string argument for isdefined
+
+Non-string argument for isobjtype
+
+non-integral arg for builtin function isprime
+
+Non-integer for isrel
+
+Non-integer for isrel
+
+Non-integral arguments for jacobi
+
+Non-integral arguments for jacobi
+
+Non-integral lcmfact
+
+Non-integers for lowfactor
+
+Non-integers for lowfactor
+
+Leg too large for ltol
+
+Bad argument for makelist
+
+Non-integers for minv
+
+Non-integers for minv
+
+nextcand search arg (1st) must be an integer
+
+non-integral arg 1 for builtin function nextprime
+
+Non-integral second arg for permutation
+
+Non-integral factorial
+
+Non-integers for pmod
+
+Non-integers for pmod
+
+prevcand search arg (1st) must be an integer
+
+non-integral arg 1 for builtin function prevprime
+
+Non-integer for qredcin
+
+REDC modulus must be positive odd integer
+
+Non-integer argument for rcmul
+
+Non-integer argument for rcmul
+
+Non-integer argument for rcout
+
+REDC modulus must be positive odd integer
+
+Non-integer argument for rcpow
+
+Non-integer argument for rcpow
+
+Non-integer argument for rcsq
+
+REDC modulus must be positive odd integer
+
+Bad argument type for reverse
+
+Non-list first argument for select
+
+Non-list first argument for select
+
+Bad argument type for sort
+
+Non-string argument for index
+
+Non-string argument for index
+

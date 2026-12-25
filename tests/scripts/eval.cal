@@ -1,0 +1,15 @@
+eval(3)
+eval("2+")
+eval("1;2")
+eval(null())
+eval(error(3))
+eval(list())
+x="5*5";eval(x)
+eval("1 + / 2")
+x=eval("1 2");x
+mat m[2]
+config("redecl_warn",0);
+eval("1,2")
+global x,x;
+static k;global k;global x;
+quit

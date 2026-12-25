@@ -1,0 +1,4 @@
+static lv;
+lv = 9;
+define gg() { return lv; }
+print "inner", lv;

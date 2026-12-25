@@ -1,0 +1,34 @@
+REDC requires positive odd modulus
+
+REDC modulus must be positive odd integer
+
+Negative exponent argument for rcpow
+
+Even root of negative number
+
+Taking number to bad root value
+
+lowfactor count is too large
+
+Index out of bounds for list deletion
+
+Index out of bounds for list insertion
+
+Index out of bounds for list insertion
+
+Index out of bounds for list
+
+Index out of bounds for block
+
+Index out of bounds for block
+
+Index out of bounds for block
+
+Index out of bounds for block
+
+"q" is undefined
+
+"q" is undefined
+
+Negative power of zero
+

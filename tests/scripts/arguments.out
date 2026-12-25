@@ -1,0 +1,1339 @@
+System error E_13
+Error E_ACOS_2
+Error E_ACOSH_2
+Error E_ACOT_2
+Error E_ACOTH_2
+Error E_ACOVERCOS_2
+Error E_ACOVERSIN_2
+Error E_ACRD_2
+Error E_ACSC_2
+Error E_ACSCH_2
+Error E_AEXCSC_2
+Error E_AEXSEC_2
+Error E_AHACOVERCOS_2
+Error E_AHACOVERSIN_2
+Error E_AHAVERCOS_2
+Error E_AHAVERSIN_2
+Error E_APPEND
+System error E_13
+Error E_ARG_2
+Error E_ASEC_2
+Error E_ASECH_2
+Error E_ASIN_2
+Error E_ASINH_2
+Error E_ATAN_2
+Error E_ATANH_2
+Error E_AVERCOS_2
+Error E_AVERSIN_2
+System error E_13
+Error E_BERN
+Error E_BIT_1
+Error E_BIT_1
+Error E_BLK_1
+Error E_BLKFREE_4
+Error E_BLOCKS_1
+System error E_13
+Error E_CAS_2
+Error E_CTLN
+System error E_13
+Error E_CHAR
+Error E_CIS_2
+System error E_13
+Error E_COMB_1
+System error E_13
+Error E_COS_2
+Error E_COSH_2
+Error E_COT_2
+Error E_COTH_2
+Error E_COVERCOS_2
+Error E_COVERSIN_2
+Error E_CRD_2
+Error E_CSC_2
+Error E_CSCH_2
+Error E_D2DM_1
+Error E_D2DM_1
+Error E_D2DMS_1
+Error E_D2DMS_1
+Error E_D2G_1
+Error E_D2R_2
+Error E_DET_1
+Error E_DGT_1
+Error E_DGT_2
+Error E_DGTS_1
+Error E_DM2D_1
+Error E_DM2D_1
+Error E_DMS2D_1
+Error E_DMS2D_1
+Error E_DP_1
+Error E_DP_1
+Error E_EULER
+Error E_EXCSC_2
+Error E_EXP_2
+Error E_EXSEC_2
+Error E_FEOF_1
+Error E_FERROR_1
+Error E_FFLUSH
+Error E_FGETC_1
+Error E_FGETFIELD_1
+Error E_FGETLINE_1
+Error E_FGETS_1
+Error E_FGETSTR_1
+System error E_13
+Error E_FPUTC_1
+Error E_FPUTC_1
+Error E_FPUTS_1
+Error E_FPUTS_1
+Error E_FPUTSTR_1
+Error E_FPUTSTR_1
+System error E_13
+Error E_FSCAN_1
+Error E_FSCAN_1
+Error E_FSCANF_1
+Error E_FSCANF_1
+Error E_FSEEK_1
+Error E_FSEEK_1
+Error E_FTELL_1
+Error E_G2D_1
+Error E_G2GM_1
+Error E_G2GM_1
+Error E_G2GMS_1
+Error E_G2GMS_1
+Error E_G2R_2
+Error E_GD_2
+Error E_GM2G_1
+Error E_GM2G_1
+Error E_GMS2G_1
+Error E_GMS2G_1
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_H2HMS_1
+Error E_H2HMS_1
+Error E_HACOVERCOS_2
+Error E_HACOVERSIN_2
+Error E_HAVERCOS_2
+Error E_HAVERSIN_2
+Error E_HEAD_1
+Error E_HEAD_2
+Error E_HIGHBIT_1
+Error E_H2HM_1
+Error E_H2HM_1
+System error E_13
+Error E_HMS2H_1
+Error E_HMS2H_1
+Error E_ILOG
+Error E_ILOGB
+Error E_IBASE10_LOG
+Error E_IBASE2_LOG
+Error E_ILOG
+Error E_ILOGB
+Error E_INDICES_1
+Error E_INDICES_2
+System error E_13
+System error E_13
+Error E_ISALNUM
+Error E_ISALPHA
+0
+0
+Error E_ISCNTRL
+0
+Error E_ISDIGIT
+0
+0
+Error E_ISGRAPH
+0
+0
+0
+0
+Error E_ISLOWER
+0
+0
+0
+0
+0
+0
+Error E_ISPRINT
+0
+Error E_ISPUNCT
+0
+0
+0
+0
+Error E_ISSPACE
+0
+0
+0
+Error E_ISUPPER
+Error E_ISXDIGIT
+
+list (1 element, 1 nonzero):
+	[[0]] = System error E_13
+
+Error E_LN_2
+Error E_LOG_2
+Error E_LOG2_2
+Error E_LOGN_2
+Error E_LOGN_5
+Error E_LOWBIT_1
+Error E_MATDIM
+Error E_MATFILL_2
+Error E_MATFILL_1
+Error E_MATMAX_1
+Error E_MATMAX_1
+Error E_MATMIN_1
+Error E_MATMIN_1
+Error E_MATSUM
+Error E_MATTRACE_1
+Error E_MATTRANS_1
+System error E_13
+System error E_13
+System error E_13
+System error E_13
+System error E_13
+System error E_13
+Error E_MODIFY_2
+Error E_MODIFY_1
+Error E_ORD
+Error E_PLCS_1
+Error E_POLAR_1
+Error E_POLAR_1
+System error E_13
+Error E_POP
+System error E_13
+Error E_POWER_2
+Error E_PRINTF_1
+System error E_13
+System error E_13
+Error E_QUOMOD_1
+Error E_QUOMOD_1
+Error E_R2D_2
+Error E_R2G_2
+Error E_REWIND_1
+System error E_13
+Error E_ROOT_2
+System error E_13
+System error E_13
+Error E_SCALE_2
+Error E_SEARCH_1
+Error E_SEC_2
+Error E_SECH_2
+Error E_SEG_1
+Error E_SEG_2
+Error E_SETBIT_3
+Error E_SETBIT_1
+System error E_13
+Error E_SIN_2
+Error E_SINH_2
+0
+System error E_13
+System error E_13
+Error E_STRCASECMP
+Error E_STRCASECMP
+Error E_STRCAT
+Error E_STRCMP
+Error E_STRCMP
+"Permission denied"
+Error E_STRLEN
+Error E_STRNCASECMP
+Error E_STRNCASECMP
+Error E_STRNCMP
+Error E_STRNCMP
+Error E_STRPRINTF_1
+Error E_STRSCANF_1
+Error E_STRSCANF_1
+Error E_STRTOLOWER
+Error E_STRTOUPPER
+Error E_SUBSTR_1
+Error E_SUBSTR_1
+System error E_13
+Error E_SWAP_3
+Error E_SWAP_3
+Error E_TAIL_1
+Error E_TAIL_1
+Error E_TAN_2
+Error E_TANH_2
+Error E_UNGETC_1
+Error E_UNGETC_1
+Error E_VERCOS_2
+Error E_VERSIN_2
+Error E_XOR_2
+Error E_ACOS_2
+Error E_ACOSH_2
+Error E_ACOT_2
+Error E_ACOTH_2
+Error E_ACOVERCOS_2
+Error E_ACOVERSIN_2
+Error E_ACRD_2
+Error E_ACSC_2
+Error E_ACSCH_2
+Error E_AEXCSC_2
+Error E_AEXSEC_2
+Error E_AHACOVERCOS_2
+Error E_AHACOVERSIN_2
+Error E_AHAVERCOS_2
+Error E_AHAVERSIN_2
+Error E_APPEND
+Error E_ARG_2
+Error E_ASEC_2
+Error E_ASECH_2
+Error E_ASIN_2
+Error E_ASINH_2
+Error E_ATAN_2
+Error E_ATANH_2
+Error E_AVERCOS_2
+Error E_AVERSIN_2
+Error E_BERN
+Error E_BIT_1
+Error E_BIT_1
+chunksize = 256, maxsize = 256, datalen = 0
+	
+Error E_BLKFREE_4
+Error E_BLOCKS_1
+Error E_CAS_2
+Error E_CTLN
+Error E_CHAR
+Error E_CIS_2
+Error E_COMB_1
+Error E_COS_2
+Error E_COSH_2
+Error E_COT_2
+Error E_COTH_2
+Error E_COVERCOS_2
+Error E_COVERSIN_2
+Error E_CRD_2
+Error E_CSC_2
+Error E_CSCH_2
+Error E_D2DM_1
+Error E_D2DM_1
+Error E_D2DMS_1
+Error E_D2DMS_1
+Error E_D2G_1
+Error E_D2R_2
+Error E_DET_1
+Error E_DGT_1
+Error E_DGT_2
+Error E_DGTS_1
+Error E_DM2D_1
+Error E_DM2D_1
+Error E_DMS2D_1
+Error E_DMS2D_1
+Error E_DP_1
+Error E_DP_1
+Error E_EULER
+Error E_EXCSC_2
+Error E_EXP_2
+Error E_EXSEC_2
+Error E_FEOF_1
+Error E_FERROR_1
+Error E_FFLUSH
+Error E_FGETC_1
+Error E_FGETFIELD_1
+Error E_FGETLINE_1
+Error E_FGETS_1
+Error E_FGETSTR_1
+Error E_FPUTC_1
+Error E_FPUTC_1
+Error E_FPUTS_1
+Error E_FPUTS_1
+Error E_FPUTSTR_1
+Error E_FPUTSTR_1
+Error E_FRAC
+Error E_FSCAN_1
+Error E_FSCAN_1
+Error E_FSCANF_1
+Error E_FSCANF_1
+Error E_FSEEK_1
+Error E_FSEEK_1
+Error E_FTELL_1
+Error E_G2D_1
+Error E_G2GM_1
+Error E_G2GM_1
+Error E_G2GMS_1
+Error E_G2GMS_1
+Error E_G2R_2
+Error E_GD_2
+Error E_GM2G_1
+Error E_GM2G_1
+Error E_GMS2G_1
+Error E_GMS2G_1
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_H2HMS_1
+Error E_H2HMS_1
+Error E_HACOVERCOS_2
+Error E_HACOVERSIN_2
+Error E_HAVERCOS_2
+Error E_HAVERSIN_2
+Error E_HEAD_1
+Error E_HEAD_2
+Error E_HIGHBIT_1
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_HMS2H_1
+Error E_HMS2H_1
+Error E_ILOG
+Error E_ILOGB
+Error E_IBASE10_LOG
+Error E_IBASE2_LOG
+Error E_ILOG
+Error E_ILOGB
+Error E_INDICES_1
+Error E_INDICES_2
+Error E_ISALNUM
+Error E_ISALPHA
+0
+0
+Error E_ISCNTRL
+0
+Error E_ISDIGIT
+0
+0
+Error E_ISGRAPH
+0
+0
+0
+0
+Error E_ISLOWER
+0
+1
+0
+0
+0
+0
+Error E_ISPRINT
+0
+Error E_ISPUNCT
+0
+0
+0
+1
+Error E_ISSPACE
+0
+0
+0
+Error E_ISUPPER
+Error E_ISXDIGIT
+
+list (1 element, 1 nonzero):
+	[[0]] = NULL
+
+Error E_LN_2
+Error E_LOG_2
+Error E_LOG2_2
+Error E_LOGN_2
+Error E_LOGN_5
+Error E_LOWBIT_1
+Error E_MATDIM
+Error E_MATFILL_1
+Error E_MATFILL_1
+Error E_MATMAX_1
+Error E_MATMAX_1
+Error E_MATMIN_1
+Error E_MATMIN_1
+Error E_MATSUM
+Error E_MATTRACE_1
+Error E_MATTRANS_1
+Error E_MODIFY_1
+Error E_MODIFY_1
+Error E_ORD
+Error E_PLCS_1
+Error E_POLAR_1
+Error E_POLAR_1
+Error E_POP
+Error E_POWER_2
+Error E_PRINTF_1
+Error E_QUOMOD_1
+Error E_QUOMOD_1
+Error E_R2D_2
+Error E_R2G_2
+Error E_REWIND_1
+Error E_ROOT_2
+Error E_SCALE_2
+Error E_SEARCH_1
+Error E_SEC_2
+Error E_SECH_2
+Error E_SEG_1
+Error E_SEG_2
+Error E_SETBIT_3
+Error E_SETBIT_1
+Error E_SIN_2
+Error E_SINH_2
+0
+Error E_STRCASECMP
+Error E_STRCASECMP
+Error E_STRCAT
+Error E_STRCMP
+Error E_STRCMP
+"No error"
+Error E_STRLEN
+Error E_STRNCASECMP
+Error E_STRNCASECMP
+Error E_STRNCMP
+Error E_STRNCMP
+Error E_STRPRINTF_1
+Error E_STRSCANF_1
+Error E_STRSCANF_1
+Error E_STRTOLOWER
+Error E_STRTOUPPER
+Error E_SUBSTR_1
+Error E_SUBSTR_1
+Error E_SWAP_3
+Error E_SWAP_3
+Error E_TAIL_1
+Error E_TAIL_1
+Error E_TAN_2
+Error E_TANH_2
+Error E_UNGETC_1
+Error E_UNGETC_1
+Error E_VERCOS_2
+Error E_VERSIN_2
+Error E_XOR_2
+Error E_ABS_1
+Error E_ACOS_2
+Error E_ACOSH_2
+Error E_ACOT_2
+Error E_ACOTH_2
+Error E_ACOVERCOS_2
+Error E_ACOVERSIN_2
+Error E_ACRD_2
+Error E_ACSC_2
+Error E_ACSCH_2
+Error E_AEXCSC_2
+Error E_AEXSEC_2
+Error E_AHACOVERCOS_2
+Error E_AHACOVERSIN_2
+Error E_AHAVERCOS_2
+Error E_AHAVERSIN_2
+Error E_APPEND
+Error E_APPR_1
+Error E_ARG_2
+Error E_ASEC_2
+Error E_ASECH_2
+Error E_ASIN_2
+Error E_ASINH_2
+Error E_ATAN_2
+Error E_ATANH_2
+Error E_AVERCOS_2
+Error E_AVERSIN_2
+"s"
+Error E_BERN
+0
+Error E_BIT_1
+block 0: s
+	chunksize = 256, maxsize = 256, datalen = 0
+	
+Error E_BLOCKS_1
+Error E_BROUND_1
+Error E_CAS_2
+Error E_CTLN
+Error E_APPR_1
+"s"
+Error E_CIS_2
+Error E_DECV
+Error E_COMB_1
+Error E_CONJ
+Error E_COS_2
+Error E_COSH_2
+Error E_COT_2
+Error E_COTH_2
+Error E_COVERCOS_2
+Error E_COVERSIN_2
+Error E_CRD_2
+Error E_CSC_2
+Error E_CSCH_2
+Error E_D2DM_1
+Error E_D2DM_1
+Error E_D2DMS_1
+Error E_D2DMS_1
+Error E_D2G_1
+Error E_D2R_2
+Error E_DET_1
+Error E_DGT_1
+Error E_DGT_2
+Error E_DGTS_1
+Error E_DM2D_1
+Error E_DM2D_1
+Error E_DMS2D_1
+Error E_DMS2D_1
+Error E_DP_1
+Error E_DP_1
+Error E_EULER
+Error E_EXCSC_2
+Error E_EXP_2
+Error E_EXSEC_2
+Error E_FEOF_1
+Error E_FERROR_1
+Error E_FFLUSH
+Error E_FGETC_1
+Error E_FGETFIELD_1
+Error E_FGETLINE_1
+Error E_FGETS_1
+Error E_FGETSTR_1
+Error E_APPR_1
+Error E_FPUTC_1
+Error E_FPUTC_1
+Error E_FPUTS_1
+Error E_FPUTS_1
+Error E_FPUTSTR_1
+Error E_FPUTSTR_1
+Error E_FRAC
+Error E_FSCAN_1
+Error E_FSCAN_1
+Error E_FSCANF_1
+Error E_FSCANF_1
+Error E_FSEEK_1
+Error E_FSEEK_1
+Error E_FTELL_1
+Error E_G2D_1
+Error E_G2GM_1
+Error E_G2GM_1
+Error E_G2GMS_1
+Error E_G2GMS_1
+Error E_G2R_2
+Error E_GD_2
+Error E_GM2G_1
+Error E_GM2G_1
+Error E_GMS2G_1
+Error E_GMS2G_1
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_H2HMS_1
+Error E_H2HMS_1
+Error E_HACOVERCOS_2
+Error E_HACOVERSIN_2
+Error E_HAVERCOS_2
+Error E_HAVERSIN_2
+"s"
+Error E_HEAD_2
+6
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_INV
+Error E_HMS2H_1
+Error E_HMS2H_1
+Error E_ILOG
+Error E_ILOGB
+Error E_IBASE10_LOG
+Error E_IBASE2_LOG
+Error E_ILOG
+Error E_ILOGB
+Error E_INDICES_1
+Error E_INDICES_2
+Error E_INT
+Error E_INV
+1
+1
+0
+0
+0
+0
+0
+0
+0
+0
+1
+0
+0
+0
+0
+1
+0
+0
+0
+0
+0
+0
+0
+1
+0
+0
+0
+0
+0
+1
+0
+1
+0
+0
+0
+0
+
+list (1 element, 1 nonzero):
+	[[0]] = "s"
+
+Error E_LN_2
+Error E_LOG_2
+Error E_LOG2_2
+Error E_LOGN_2
+Error E_LOGN_5
+0
+Error E_MATDIM
+Error E_MATFILL_1
+Error E_MATFILL_1
+Error E_MATMAX_1
+Error E_MATMAX_1
+Error E_MATMIN_1
+Error E_MATMIN_1
+Error E_MATSUM
+Error E_MATTRACE_1
+Error E_MATTRANS_1
+"s"
+"s"
+Error E_MOD_1
+Error E_MOD_2
+Error E_MOD_1
+Error E_MOD_2
+Error E_MODIFY_1
+Error E_MODIFY_1
+115
+Error E_PLCS_1
+Error E_POLAR_1
+Error E_POLAR_1
+"s"
+Error E_POP
+Error E_POWER_1
+Error E_POWER_2
+sError E_QUO_1
+Error E_QUO_2
+Error E_QUOMOD_1
+Error E_QUOMOD_1
+Error E_R2D_2
+Error E_R2G_2
+"s"
+Error E_REWIND_1
+Error E_ROOT_1
+Error E_ROOT_2
+Error E_ROUND_1
+Error E_SCALE_1
+Error E_SCALE_2
+Error E_SEARCH_2
+Error E_SEARCH_1
+Error E_SEC_2
+Error E_SECH_2
+""
+Error E_SEG_2
+Error E_SETBIT_1
+Error E_SGN
+Error E_SIN_2
+Error E_SINH_2
+1
+Error E_SQRT_1
+Error E_SQUARE
+Error E_STRCASECMP
+Error E_STRCASECMP
+"s"
+Error E_STRCMP
+Error E_STRCMP
+Error E_STRERROR_3
+1
+Error E_STRNCASECMP
+Error E_STRNCASECMP
+Error E_STRNCMP
+Error E_STRNCMP
+"s"
+Error E_STRSCANF_2
+Error E_STRSCANF_1
+"s"
+"S"
+""
+Error E_SUBSTR_1
+"s"
+Error E_SWAP_3
+Error E_SWAP_3
+"s"
+Error E_TAIL_1
+Error E_TAN_2
+Error E_TANH_2
+Error E_UNGETC_1
+Error E_UNGETC_1
+Error E_VERCOS_2
+Error E_VERSIN_2
+"s"
+Error E_ABS_1
+Error E_ACOS_2
+Error E_ACOSH_2
+Error E_ACOT_2
+Error E_ACOTH_2
+Error E_ACOVERCOS_2
+Error E_ACOVERSIN_2
+Error E_ACRD_2
+Error E_ACSC_2
+Error E_ACSCH_2
+Error E_AEXCSC_2
+Error E_AEXSEC_2
+Error E_AHACOVERCOS_2
+Error E_AHACOVERSIN_2
+Error E_AHAVERCOS_2
+Error E_AHAVERSIN_2
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+Error E_ARG_2
+Error E_ASEC_2
+Error E_ASECH_2
+Error E_ASIN_2
+Error E_ASINH_2
+Error E_ATAN_2
+Error E_ATANH_2
+Error E_AVERCOS_2
+Error E_AVERSIN_2
+1.5
+Error E_BERN
+Error E_BIT_1
+Error E_BIT_1
+Error E_BLK_1
+Error E_BLKFREE_4
+Error E_BLOCKS_1
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+Error E_CAS_2
+Error E_CTLN
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+Error E_CHAR
+Error E_CIS_2
+Error E_DECV
+Error E_COMB_1
+Error E_CONJ
+Error E_COS_2
+Error E_COSH_2
+Error E_COT_2
+Error E_COTH_2
+Error E_COVERCOS_2
+Error E_COVERSIN_2
+Error E_CRD_2
+Error E_CSC_2
+Error E_CSCH_2
+Error E_D2DM_1
+Error E_D2DM_1
+Error E_D2DMS_1
+Error E_D2DMS_1
+Error E_D2G_1
+Error E_D2R_2
+Error E_DET_1
+Error E_DGT_1
+Error E_DGT_2
+Error E_DGTS_1
+Error E_DM2D_1
+Error E_DM2D_1
+Error E_DMS2D_1
+Error E_DMS2D_1
+Error E_DP_1
+Error E_DP_1
+Error E_EULER
+Error E_EXCSC_2
+Error E_EXP_2
+Error E_EXSEC_2
+Error E_FEOF_1
+Error E_FERROR_1
+Error E_FFLUSH
+Error E_FGETC_1
+Error E_FGETFIELD_1
+Error E_FGETLINE_1
+Error E_FGETS_1
+Error E_FGETSTR_1
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+Error E_FPUTC_1
+Error E_FPUTC_1
+Error E_FPUTS_1
+Error E_FPUTS_1
+Error E_FPUTSTR_1
+Error E_FPUTSTR_1
+Error E_FRAC
+Error E_FSCAN_1
+Error E_FSCAN_1
+Error E_FSCANF_1
+Error E_FSCANF_1
+Error E_FSEEK_1
+Error E_FSEEK_1
+Error E_FTELL_1
+Error E_G2D_1
+Error E_G2GM_1
+Error E_G2GM_1
+Error E_G2GMS_1
+Error E_G2GMS_1
+Error E_G2R_2
+Error E_GD_2
+Error E_GM2G_1
+Error E_GM2G_1
+Error E_GMS2G_1
+Error E_GMS2G_1
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_H2HMS_1
+Error E_H2HMS_1
+Error E_HACOVERCOS_2
+Error E_HACOVERSIN_2
+Error E_HAVERCOS_2
+Error E_HAVERSIN_2
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+Error E_HEAD_2
+Error E_HIGHBIT_1
+Error E_H2HM_1
+Error E_H2HM_1
+~1.33333333333333333333
+Error E_HMS2H_1
+Error E_HMS2H_1
+Error E_ILOG
+Error E_ILOGB
+Error E_IBASE10_LOG
+Error E_IBASE2_LOG
+Error E_ILOG
+Error E_ILOGB
+Error E_INDICES_1
+Error E_INDICES_2
+Error E_INT
+Error E_INV
+Error E_ISALNUM
+Error E_ISALPHA
+0
+0
+Error E_ISCNTRL
+0
+Error E_ISDIGIT
+0
+0
+Error E_ISGRAPH
+0
+0
+0
+1
+Error E_ISLOWER
+0
+0
+0
+0
+0
+0
+Error E_ISPRINT
+0
+Error E_ISPUNCT
+0
+0
+0
+0
+Error E_ISSPACE
+0
+0
+0
+Error E_ISUPPER
+Error E_ISXDIGIT
+
+list (1 element, 1 nonzero):
+	[[0]] = list (2 elements, 2 nonzero)
+
+Error E_LN_2
+Error E_LOG_2
+Error E_LOG2_2
+Error E_LOGN_2
+Error E_LOGN_5
+Error E_LOWBIT_1
+Error E_MATDIM
+Error E_MATFILL_2
+Error E_MATFILL_1
+Error E_MATMAX_1
+Error E_MATMAX_1
+Error E_MATMIN_1
+Error E_MATMIN_1
+Error E_MATSUM
+Error E_MATTRACE_1
+Error E_MATTRANS_1
+2
+1
+
+list (2 elements, 1 nonzero):
+	[[0]] = 1
+	[[1]] = 0
+
+Error E_MOD_2
+
+list (2 elements, 1 nonzero):
+	[[0]] = 1
+	[[1]] = 0
+
+Error E_MOD_2
+Error E_MODIFY_2
+Error E_MODIFY_1
+Error E_ORD
+Error E_PLCS_1
+Error E_POLAR_1
+Error E_POLAR_1
+1
+1
+Error E_POWER_1
+Error E_POWER_2
+Error E_PRINTF_1
+
+list (1 element, 1 nonzero):
+	[[0]] = 1
+
+Error E_QUO_2
+Error E_QUOMOD_1
+Error E_QUOMOD_1
+Error E_R2D_2
+Error E_R2G_2
+
+list (1 element, 1 nonzero):
+	[[0]] = 2
+
+Error E_REWIND_1
+Error E_ROOT_1
+Error E_ROOT_2
+
+list (1 element, 1 nonzero):
+	[[0]] = 2
+
+Error E_SCALE_1
+Error E_SCALE_2
+0
+Error E_SEARCH_1
+Error E_SEC_2
+Error E_SECH_2
+list (0 elements, 0 nonzero)
+Error E_SEG_2
+Error E_SETBIT_3
+Error E_SETBIT_1
+Error E_SGN
+Error E_SIN_2
+Error E_SINH_2
+1
+
+list (1 element, 1 nonzero):
+	[[0]] = 2
+
+Error E_SQRT_1
+4
+Error E_STRCASECMP
+Error E_STRCASECMP
+Error E_STRCAT
+Error E_STRCMP
+Error E_STRCMP
+Error E_STRERROR_1
+Error E_STRLEN
+Error E_STRNCASECMP
+Error E_STRNCASECMP
+Error E_STRNCMP
+Error E_STRNCMP
+Error E_STRPRINTF_1
+Error E_STRSCANF_1
+Error E_STRSCANF_1
+Error E_STRTOLOWER
+Error E_STRTOUPPER
+Error E_SUBSTR_1
+Error E_SUBSTR_1
+2
+Error E_SWAP_3
+Error E_SWAP_3
+
+list (1 element, 1 nonzero):
+	[[0]] = 2
+
+Error E_TAIL_1
+Error E_TAN_2
+Error E_TANH_2
+Error E_UNGETC_1
+Error E_UNGETC_1
+Error E_VERCOS_2
+Error E_VERSIN_2
+Error E_XOR_2
+2.5
+1.56679923697241107864i
+1.56679923697241107866
+0.3805063771123648863
+0.42364893019360180686
+1.57079632679489661923-0.96242365011920689499i
+-1.57079632679489661923+0.96242365011920689498i
+3.14159265358979323846-1.38629436111989061884i
+0.41151684606748801939
+0.39003531977071527608
+0.28975170143604747094
+1.28104462535884914829
+-1.57079632679489661923+2.06343706889556054673i
+-1.57079632679489661923+2.06343706889556054673i
+3.14159265358979323846-2.06343706889556054673i
+3.14159265358979323846-2.06343706889556054673i
+Error E_APPEND
+2.5
+0
+1.15927948072740859985
+1.15927948072740859985i
+1.57079632679489661923-1.56679923697241107866i
+1.64723114637109571062
+1.19028994968253173293
+0.89605538457134395617
+0.67474094222355266306
+~0.42364893019360180686+1.57079632679489661923i
+0.96242365011920689498i
+3.14159265358979323846-0.96242365011920689499i
+2.5
+Error E_BERN
+0
+Error E_BIT_1
+Error E_BLK_1
+Error E_BLKFREE_2
+Error E_BLOCKS_1
+2
+-0.20267147144297722078
+Error E_CTLN
+3
+2.5
+2
+Error E_CHAR
+-0.80114361554693371483+0.59847214410395649405i
+1
+-1
+1.875
+Error E_COMB_1
+2.5
+-0.80114361554693371483
+6.13228947966368611662
+-1.33864812830415136021
+1.01356730981260846219
+1.59847214410395649405
+0.40152785589604350595
+1.8979692387111724287
+1.67092154555867992795
+0.16528366985509556458
+Error E_D2DM_1
+Error E_D2DM_1
+Error E_D2DMS_1
+Error E_D2DMS_1
+~2.77777777777777777778
+~0.04363323129985823942
+2
+Error E_DET_1
+0
+Error E_DGT_2
+1
+~2.53333333333333333333
+~2.04166666666666666667
+~2.53388888888888888889
+~2.04222222222222222222
+Error E_DP_1
+Error E_DP_1
+Error E_EULER
+0.67092154555867992795
+12.18249396070347343807
+-2.24821565146881783091
+Error E_FEOF_1
+Error E_FERROR_1
+Error E_FFLUSH
+Error E_FGETC_1
+Error E_FGETFIELD_1
+Error E_FGETLINE_1
+Error E_FGETS_1
+Error E_FGETSTR_1
+2
+Error E_FPUTC_1
+Error E_FPUTC_1
+Error E_FPUTS_1
+Error E_FPUTS_1
+Error E_FPUTSTR_1
+Error E_FPUTSTR_1
+0.5
+Error E_FSCAN_1
+Error E_FSCAN_1
+Error E_FSCANF_1
+Error E_FSCANF_1
+Error E_FSEEK_1
+Error E_FSEEK_1
+Error E_FTELL_1
+2.25
+Error E_G2GM_1
+Error E_G2GM_1
+Error E_G2GMS_1
+Error E_G2GMS_1
+~0.03926990816987241548
+2.5
+1.40699356893615375338
+~2.53333333333333333333
+~2.04166666666666666667
+~2.53388888888888888889
+~2.04222222222222222222
+Error E_H2HM_1
+Error E_H2HM_1
+Error E_H2HMS_1
+Error E_H2HMS_1
+~0.79923607205197824702
+~0.20076392794802175298
+~0.09942819222653314258
+~0.90057180777346685742
+Error E_HEAD_1
+Error E_HEAD_2
+Error E_HIGHBIT_2
+~2.53333333333333333333
+~2.04166666666666666667
+2.5
+~2.53388888888888888889
+~2.04222222222222222222
+3.20156211871642434324
+3.20156211871642434324
+1
+Error E_ILOGB
+0
+1
+1
+Error E_ILOGB
+0
+Error E_INDICES_1
+Error E_INDICES_1
+2
+0.4
+1
+Error E_ISALNUM
+Error E_ISALPHA
+0
+0
+Error E_ISCNTRL
+0
+Error E_ISDIGIT
+0
+0
+Error E_ISGRAPH
+0
+0
+0
+0
+Error E_ISLOWER
+0
+0
+0
+0
+1
+0
+0
+0
+Error E_ISPRINT
+0
+Error E_ISPUNCT
+1
+0
+0
+1
+1
+Error E_ISSPACE
+0
+0
+1
+1
+Error E_ISUPPER
+Error E_ISXDIGIT
+2.5
+
+list (1 element, 1 nonzero):
+	[[0]] = 2.5
+
+0.91629073187415506518
+~0.39794000867203760957
+~1.32192809488736234786
+~1.32192809488736234786
+~0.75647079736603002944
+Error E_LOWBIT_2
+Error E_MATDIM
+Error E_MATFILL_1
+Error E_MATFILL_1
+Error E_MATMAX_1
+Error E_MATMAX_1
+Error E_MATMIN_1
+Error E_MATMIN_1
+Error E_MATSUM
+Error E_MATTRACE_1
+Error E_MATTRANS_1
+2.5
+0
+0
+2.5
+0.5
+-0.5
+1
+1
+0.5
+2
+Error E_MODIFY_1
+Error E_MODIFY_1
+1
+1
+5
+Error E_ORD
+3.75
+1
+-1.04036709136785596749+2.27324356706420423849i
+-1.60228723109386742967+1.1969442882079129881i
+2.5
+Error E_POP
+3
+6.25
+5.65685424949238019521
+Error E_PRINTF_1
+1
+0
+Error E_QUOMOD_1
+Error E_QUOMOD_1
+~143.23944878270580219212
+~159.15494309189533576902
+2.5
+Error E_REWIND_1
+1.581138830084189666
+Error E_ROOT_2
+2
+10
+Error E_SCALE_2
+Error E_SEARCH_1
+Error E_SEARCH_1
+-1.24821565146881783091
+0.16307123192997782604
+Error E_SEG_1
+Error E_SEG_2
+Error E_SETBIT_3
+Error E_SETBIT_1
+1
+0.59847214410395649405
+6.05020448103978732145
+1
+1.581138830084189666
+6.25
+Error E_STRCASECMP
+Error E_STRCASECMP
+Error E_STRCAT
+Error E_STRCMP
+Error E_STRCMP
+Error E_STRERROR_5
+Error E_STRLEN
+Error E_STRNCASECMP
+Error E_STRNCASECMP
+Error E_STRNCMP
+Error E_STRNCMP
+Error E_STRPRINTF_1
+Error E_STRSCANF_1
+Error E_STRSCANF_1
+Error E_STRTOLOWER
+Error E_STRTOUPPER
+Error E_SUBSTR_1
+Error E_SUBSTR_1
+2.5
+Error E_SWAP_3
+Error E_SWAP_3
+Error E_TAIL_1
+Error E_TAIL_1
+-0.74702229723866027936
+0.98661429815143028888
+Error E_UNGETC_1
+Error E_UNGETC_1
+0.19885638445306628517
+1.80114361554693371483
+2.5

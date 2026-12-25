@@ -5,5 +5,8 @@
 //! the GNU Lesser General Public License, as calc is: see `COPYING-LGPL`. The
 //! rest of this port is under the MIT License.
 
+pub mod arguments;
 pub mod complex;
+pub mod sort;
+pub mod syntax;
 pub mod trans;

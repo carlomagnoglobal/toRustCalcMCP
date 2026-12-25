@@ -5423,15 +5423,18 @@ fn test_line_end_gives_an_empty_body() {
 }
 
 /// Run `rcalc` with these arguments and input; its output and exit status.
-fn rcalc(args: &[&str], input: &str) -> (String, i32) {
+/// What `rcalc` run in `folder` writes on its two outputs, and its status.
+fn rcalc_in(folder: &str, args: &[&str], input: &str) -> (String, String, i32) {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut child = Command::new(env!("CARGO_BIN_EXE_rcalc"))
         .args(args)
+        .current_dir(folder)
+        .env_remove("CALCPATH")
         .env_remove("CALCRC")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start rcalc");
     let mut stdin = child.stdin.take().expect("its input");
@@ -5439,8 +5442,14 @@ fn rcalc(args: &[&str], input: &str) -> (String, i32) {
     let _ = stdin.write_all(input.as_bytes());
     drop(stdin);
     let out = child.wait_with_output().expect("its output");
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    (text, out.status.code().unwrap_or(-1))
+    let text = |octets: &[u8]| String::from_utf8_lossy(octets).into_owned();
+    let status = out.status.code().unwrap_or(-1);
+    (text(&out.stdout), text(&out.stderr), status)
+}
+
+fn rcalc(args: &[&str], input: &str) -> (String, i32) {
+    let (output, _, status) = rcalc_in(".", args, input);
+    (output, status)
 }
 
 #[test]
@@ -5796,11 +5805,15 @@ fn test_scripts_print_what_calc_prints() {
         }
         let script = std::fs::read_to_string(&path).expect("its text");
         let wanted = std::fs::read_to_string(path.with_extension("out")).expect("its output");
-        let (output, _) = rcalc(&["-q", "-p", "-c"], &script);
+        let (output, errors, _) = rcalc_in(".", &["-q", "-p", "-c"], &script);
         assert_eq!(output, wanted, "{}", path.display());
+        // Not all have what calc writes to standard error.
+        if let Ok(wanted) = std::fs::read_to_string(path.with_extension("err")) {
+            assert_eq!(errors, wanted, "{}", path.display());
+        }
         count += 1;
     }
-    assert!(count >= 12);
+    assert!(count >= 20);
 }
 
 #[test]
@@ -5869,4 +5882,30 @@ fn test_fputc_and_system_follow_calc() {
     if cfg!(unix) {
         assert_eq!(rcalc(&["-q", "-p", "system(\"exit 3\")"], "").0, "768\n");
     }
+}
+
+/// Files read by others, with mistakes in one: what calc 2.15.1.0 says.
+#[test]
+fn test_files_as_calc_reads_them() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scripts/files");
+    let text = |name: &str| std::fs::read_to_string(format!("{folder}/{name}")).expect(name);
+    let (output, errors, _) = rcalc_in(folder, &["-q", "-p", "-c"], &text("main.txt"));
+    assert_eq!(output, text("main.out"));
+    assert_eq!(errors, text("main.err"));
+    let (output, errors, status) = rcalc_in(folder, &["-q", "read wrong"], "");
+    assert_eq!((output.as_str(), status), ("one\n", 1));
+    let wanted = "\"./wrong.cal\", line 2: Missing operator\n\nError in commands\n";
+    assert_eq!(errors, wanted);
+}
+
+#[test]
+fn test_inverses_and_digits_with_negative_arguments() {
+    assert_eq!(
+        render("minv(3,7); minv(3,-7); minv(2,4); minv(-1,0); minv(3,1)"),
+        "5\n-2\n0\n-1\n0"
+    );
+    assert_eq!(
+        render("digit(1234567,2,-10); digits(12345,-10); places(1/8,-2); reverse(\"abc\")"),
+        "5\n5\n3\n\"cba\""
+    );
 }

@@ -148,8 +148,10 @@ and `s[i]` reads or writes one octet.
 - Objects: `obj point {x,y}; obj point p = {1,2}; p.x += 3`. Functions such as
   `point_add`, `point_mul`, `point_cmp` and `point_print` define operators and
   printing.
-- `read [-once] file` runs a calc script, found beside the script reading it, in
-  the current directory or along `CALCPATH` (`.cal` is added if missing). This
+- `list_print`, `mat_print`, `error_print` and so on change how those types
+  print, and `precedes` how `sort` orders, as in calc.
+- `read [-once] file` runs a calc script, found along `CALCPATH`, beside the
+  script reading it or in the current directory (`.cal` is added if missing). This
   works over MCP too, which can already run `system()`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
@@ -193,7 +195,6 @@ With calc's `zrand.c` every upstream test of `rand()` passes. Without a file,
   indices.
 - Several builtins take more forms than in calc, and a function's name can stand
   for the function (`select(L, f)`).
-- Some error messages on standard error are worded differently.
 - [`BACKLOG.md`](BACKLOG.md) has the full list.
 
 ### Full language features

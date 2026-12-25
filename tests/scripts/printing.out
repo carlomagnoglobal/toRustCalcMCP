@@ -1,0 +1,191 @@
+list_print(a) defined
+mat_print(a) defined
+error_print(a) defined
+blk_print(a) defined
+0
+0
+0 0 7
+13
+E Bad address
+B 3
+0 0
+"0"
+"0"
+list_print() undefined
+mat_print() undefined
+
+list (11 elements, 10 nonzero):
+	[[0]] = E Input/output error
+	[[1]] = E No such file or directory
+	[[2]] = NULL
+	[[3]] = 0
+	[[4]] = 1
+	[[5]] = 3
+	[[6]] = 2i
+	[[7]] = "x"
+	[[8]] = list (0 elements, 0 nonzero)
+	[[9]] = assoc (0 elements)
+	[[10]] = B 1
+
+precedes(a,b) defined
+
+list (8 elements, 7 nonzero):
+	[[0]] = 3
+	[[1]] = 2
+	[[2]] = 4
+	[[3]] = 1
+	[[4]] = 5
+	[[5]] = 6
+	[[6]] = 0
+	[[7]] = 7
+
+precedes(a,b) redefined
+
+list (8 elements, 7 nonzero):
+	[[0]] = 0
+	[[1]] = 7
+	[[2]] = 6
+	[[3]] = 5
+	[[4]] = 4
+	[[5]] = 3
+	[[6]] = 2
+	[[7]] = 1
+
+precedes(a,b) redefined
+2 1
+4 3
+4 2
+4 1
+3 1
+6 5
+0 7
+0 6
+0 5
+7 5
+6 2
+6 4
+6 1
+0 1
+5 1
+5 3
+9 2
+9 4
+9 6
+9 0
+9 1
+9 3
+9 5
+9 7
+
+list (9 elements, 8 nonzero):
+	[[0]] = 2
+	[[1]] = 4
+	[[2]] = 6
+	[[3]] = 0
+	[[4]] = 1
+	[[5]] = 3
+	[[6]] = 5
+	[[7]] = 7
+	[[8]] = 9
+
+b a
+
+list (2 elements, 2 nonzero):
+	[[0]] = "a"
+	[[1]] = "b"
+
+
+list (1 element, 1 nonzero):
+	[[0]] = list (1 element, 1 nonzero)
+
+precedes() undefined
+blk_print() undefined
+error_print() undefined
+point_print(a) defined
+
+list (2 elements, 2 nonzero):
+	[[0]] = <1,2>
+	[[1]] = <3,4>
+
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = <1,2>
+  [1] = <3,4>
+
+
+list (2 elements, 2 nonzero):
+	[[0]] = <1,2>
+	[[1]] = 1
+ 
+mat [2] (2 elements, 2 nonzero):
+  [0] = <1,2>
+  [1] = <3,4>
+
+
+  assoc (1 element):
+  ["k"] = <1,2>
+
+obj other {5}
+
+list (1 element, 1 nonzero):
+	[[0]] = obj other {5}
+
+
+list (1 element, 1 nonzero):
+	[[0]] = <1,2>
+ obj other {5}
+list_print(a) defined
+L1
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = L7
+  [1] = <3,4>
+
+LL3
+list_print() undefined
+point_print() undefined
+
+list (1 element, 1 nonzero):
+	[[0]] = obj point {1, 2}
+
+SHOW command to be followed by at least four letters of one of:
+	blocks, builtin, config, constants, custom, errors, files, functions,
+	globaltypes, objfunctions, objtypes, opcodes, sizes, realglobals,
+	statics, numbers, redcdata, strings, literals
+SHOW command to be followed by at least four letters of one of:
+	blocks, builtin, config, constants, custom, errors, files, functions,
+	globaltypes, objfunctions, objtypes, opcodes, sizes, realglobals,
+	statics, numbers, redcdata, strings, literals
+4
+mp(a) defined
+       1   ...
+       3   ...
+mat_print(a) defined
+       1       2
+       3       4
+
+       1       2
+       3       4
+
+a       1       2
+       3       4
+b
+13
+13
+13
+0
+0
+10001
+Error E_ERRNO_4
+Error E_ERRNO_3
+10550
+Error E_ERRNO_1
+Error E_BROUND_3
+Error E_BROUND_3
+System error E_13
+Error E_20005
+Error E_20000
+"my text"
+Error E_20000
+20000
+Error E_20000 System error E_13

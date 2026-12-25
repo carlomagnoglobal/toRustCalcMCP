@@ -1,0 +1,22 @@
+"./wrong.cal", line 2: Missing operator
+
+Warning: "./wrong.cal", line 3: Constant before comma operator
+"./wrong.cal", line 4: Missing right parenthesis in function call
+
+"./wrong.cal", line 5: "nope" is undefined
+
+"./wrong.cal", line 6: "z" is undefined
+
+"./wrong.cal", line 6: Element "q" is undefined
+
+"./wrong.cal", line 7: Parameter "a" is already defined
+
+Warning: "./wrong.cal", line 8: redeclaration of local "b"
+"./wrong.cal", line 9: Missing operator
+
+"./wrong.cal", line 10: Compilation of "g" failed: 2 error(s)
+
+"./wrong.cal", line 12: Unterminated comment
+
+Cannot open "./nothere"
+

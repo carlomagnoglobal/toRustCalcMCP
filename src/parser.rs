@@ -1,6 +1,7 @@
 //! Parser: build an AST from tokens using Pratt parsing.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::lexer::{lex_lines, Tok};
 
@@ -129,10 +130,14 @@ pub enum BinOp {
 #[derive(Clone, Default, Debug)]
 pub struct StaticNames {
     hidden: HashMap<String, String>,
-    declared: usize,
 }
 
 impl StaticNames {
+    /// Whether a file-level `static` has this name.
+    pub fn hides(&self, name: &str) -> bool {
+        self.hidden.contains_key(name)
+    }
+
     fn name(&self, name: &str) -> String {
         self.hidden
             .get(name)
@@ -151,6 +156,8 @@ struct Parser {
     files: StaticNames,
     /// Whether a function body is being parsed.
     in_define: bool,
+    /// Where the statement being parsed begins.
+    begun: usize,
 }
 
 impl Parser {
@@ -177,6 +184,7 @@ impl Parser {
             breaks,
             files: StaticNames::default(),
             in_define: false,
+            begun: 0,
         }
     }
 
@@ -243,7 +251,19 @@ impl Parser {
                 "read" if self.reads_file() => self.parse_read(),
                 "do" if matches!(
                     self.toks.get(self.pos + 1),
-                    Some(Tok::LBrace | Tok::Ident(_) | Tok::PlusPlus | Tok::MinusMinus)
+                    Some(
+                        Tok::LBrace
+                            | Tok::Ident(_)
+                            | Tok::PlusPlus
+                            | Tok::MinusMinus
+                            | Tok::Semicolon
+                            | Tok::LParen
+                            | Tok::Star
+                            | Tok::Print
+                            | Tok::If
+                            | Tok::For
+                            | Tok::While
+                    )
                 ) =>
                 {
                     self.parse_do()
@@ -278,6 +298,7 @@ impl Parser {
         // `do i++; while (..)` needs no braces.
         let body = match self.peek() {
             Some(Tok::LBrace) => self.parse_block()?,
+            Some(Tok::Semicolon) => Expr::Block(Vec::new()),
             _ => self.parse_statement()?,
         };
         if self.peek() == Some(&Tok::Semicolon) {
@@ -339,8 +360,10 @@ impl Parser {
 
     /// Start hiding `name` behind a `static` of this file.
     fn hide(&mut self, name: &str) -> String {
-        self.files.declared += 1;
-        let hidden = format!("{name}\0s{}", self.files.declared);
+        // No two are alike, whichever file they are in.
+        static DECLARED: AtomicUsize = AtomicUsize::new(0);
+        let number = DECLARED.fetch_add(1, Ordering::Relaxed);
+        let hidden = format!("{name}\0s{number}");
         self.files.hidden.insert(name.to_string(), hidden.clone());
         hidden
     }
@@ -649,8 +672,15 @@ impl Parser {
     fn parse_statement(&mut self) -> Result<Expr, String> {
         let undefine = matches!(self.peek(), Some(Tok::Ident(s)) if s == "undefine");
         // `undefine("x")` is still the builtin that deletes a variable.
-        if undefine && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_) | Tok::Star)) {
+        let after = self.toks.get(self.pos + 1);
+        let bare = matches!(after, None | Some(Tok::Semicolon | Tok::RBrace))
+            || self.breaks.get(self.pos + 1) == Some(&true);
+        if undefine && (bare || matches!(after, Some(Tok::Ident(_) | Tok::Star))) {
             return self.parse_undefine();
+        }
+        if bare && matches!(self.peek(), Some(Tok::Ident(s)) if s == "show") {
+            self.pos += 1;
+            return Ok(Expr::Show(String::new()));
         }
         if let (Some(Tok::Ident(show)), Some(Tok::Ident(what))) =
             (self.peek(), self.toks.get(self.pos + 1))
@@ -741,16 +771,21 @@ impl Parser {
     fn parse_undefine(&mut self) -> Result<Expr, String> {
         self.advance();
         let mut names = Vec::new();
+        if self.at_end() || self.new_line() {
+            return Ok(Expr::Block(Vec::new()));
+        }
         loop {
             match self.advance() {
                 Some(Tok::Ident(name)) => names.push(name),
                 Some(Tok::Star) => return Ok(Expr::Undefine(Vec::new())),
                 _ => return Err("expected function name after undefine".to_string()),
             }
-            if self.peek() != Some(&Tok::Comma) {
+            // Commas between the names are allowed, as in calc.
+            if self.peek() == Some(&Tok::Comma) {
+                self.advance();
+            } else if self.at_end() || self.new_line() {
                 return Ok(Expr::Undefine(names));
             }
-            self.advance();
         }
     }
 
@@ -767,10 +802,7 @@ impl Parser {
         let mut items = vec![first];
         while self.peek() == Some(&Tok::Comma) {
             self.advance();
-            // calc allows a trailing comma, as in `errcount(0),;`.
-            if self.at_end() {
-                break;
-            }
+            // Nothing after a comma is null, as in `errcount(0),;`.
             items.push(self.parse_assignment()?);
         }
         Ok(Expr::Block(items))
@@ -797,9 +829,21 @@ impl Parser {
     fn parse_declarations(&mut self) -> Result<Vec<(String, Option<Expr>)>, String> {
         self.advance();
         let mut names: Vec<(String, Option<Expr>)> = Vec::new();
+        // As in calc, none at all is harmless.
+        if self.at_end() || self.new_line() {
+            return Ok(names);
+        }
         // Names written without commas share the initialiser after them.
         let mut group = 0;
         loop {
+            // calc takes any number of commas, also at the end.
+            while self.peek() == Some(&Tok::Comma) {
+                self.pos += 1;
+                group = names.len();
+            }
+            if self.at_end() || self.new_line() {
+                return Ok(names);
+            }
             let Some(Tok::Ident(name)) = self.advance() else {
                 return Err("expected variable name".to_string());
             };
@@ -817,10 +861,7 @@ impl Parser {
             }
             // calc allows the commas to be left out, as in `local a b c`.
             match self.peek() {
-                Some(Tok::Comma) => {
-                    self.pos += 1;
-                    group = names.len();
-                }
+                Some(Tok::Comma) => {}
                 Some(Tok::Ident(_)) if !self.new_line() => {}
                 _ => return Ok(names),
             }
@@ -1089,6 +1130,14 @@ impl Parser {
     }
 
     fn parse_assignment(&mut self) -> Result<Expr, String> {
+        // As in calc, an expression that is left out is null.
+        let ended = matches!(
+            self.peek(),
+            None | Some(Tok::Semicolon | Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace)
+        );
+        if ended || (self.new_line() && self.pos != self.begun) {
+            return Ok(Expr::Block(Vec::new()));
+        }
         let mut expr = self.parse_conditional()?;
         loop {
             let op = match self.peek_infix() {
@@ -1545,13 +1594,18 @@ pub fn parse_within(src: &str, files: &mut StaticNames) -> Result<Vec<Vec<Expr>>
         if parser.new_line() || exprs.is_empty() || alone {
             exprs.push(Vec::new());
         }
+        parser.begun = parser.pos;
         let statement = parser.parse_statement()?;
         if let Some(line) = exprs.last_mut() {
             line.push(statement);
         }
         // A new line ends a statement. `read`, and whatever precedes a
         // `define`, need no `;` even on the same line.
-        let command = matches!(first, Some(Tok::Ident(w)) if w == "read");
+        let command = matches!(first, Some(Tok::Ident(w)) if w == "read")
+            || matches!(
+                exprs.last().and_then(|line| line.last()),
+                Some(Expr::DoWhile(..))
+            );
         if parser.peek() == Some(&Tok::Semicolon) {
             parser.advance();
         } else if !matches!(parser.peek(), None | Some(Tok::Define))

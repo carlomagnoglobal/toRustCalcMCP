@@ -1,0 +1,6 @@
+static lv;
+lv = 5;
+read -once inner;
+print "outer", lv;
+define ff() { return lv; }
+print ff();

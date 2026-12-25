@@ -11,6 +11,9 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
   crashes near case 9832 of this newer file.
 - All 350 builtins of calc, its statements, config names and options are present.
 - 4,245 calls of real and complex functions gave calc's result to the last digit.
+- 1,682 calls of builtins with wrong arguments give what calc gives, and so
+  do 646 of 650 broken programs made at random, errors and warnings included.
+- All of calc's own library scripts load with the same output.
 - Code and error texts taken from calc are in `src/calc/`, under LGPL-2.1.
 - Workflows are off until January 2027.
 - Latest release: `v0.8.0`; 0.9.0 is not tagged.
@@ -19,24 +22,31 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
 
 calc 2.15.1.0, as installed, is the reference.
 
-Not done yet:
+Small ones left:
 
-- Compile errors other than undefined names have the port's own wording, and
-  errors in a file do not give its name and line number. Nor are there calc's
-  warnings, such as "Constant before comma operator".
-- `Element "a" is undefined` comes only when the line runs, not before.
-- `files(0)` does not give the position of standard input, output and error.
-- `scan` drops the rest of the last line it reads.
-- These settings are kept but change nothing: `maxscan`, `trace`, `mul2`, `sq2`,
-  `pow2`, `redc2`, `redecl_warn`, `dupvar_warn`, `ctrl_d`. The four sizes only
-  choose between algorithms in calc, with equal results.
-- Cannot be matched: `memsize`, `show sizes`,
-  `opcodes`, `numbers`, `strings`, `literals`, `constants` and `redcdata`, and
-  some `sysinfo` names, report on the memory and source of the C program.
+- A line with an error does nothing at all here; in calc its `static` names and
+  its `obj` types are declared all the same.
+- `x.name` of a value that is no object fails with the port's own text, and
+  `m[]` of a one-dimensional matrix is its first element, not an error.
+- An `eps` below 0 or above 1 is refused by `atan2` and `hypot`, where calc
+  rounds to it.
+- A declaration inside an expression, as in `while (global x > 0)`, is an error.
+- `help` shows this port's own texts.
+
+Cannot be matched, or would mean nothing here:
+
+- `memsize`, `show sizes`, `opcodes`, `numbers`, `strings`, `literals`,
+  `constants` and `redcdata`, `config("trace")` and some `sysinfo` names report on
+  the memory, the compiled code and the source of the C program.
+- `mul2`, `sq2`, `pow2` and `redc2` only choose between algorithms in calc, with
+  equal results. They are kept and change nothing.
 
 On purpose:
 
-- The port's own forms stay: lists and matrices where calc wants a number,
+- The port's own forms stay: lists and matrices where calc wants a number
+  (`norm(list)`, `trunc(matrix)`), `str` of any value, `push(x)`, `join(h, sep)`,
+  `count(list, x)`, `fsize(name)`, `remove(name)`, `fprintf(2, ..)`, `insert`
+  and `delete` of an association,
   negative list indices, a function's name as a value, `for i = 1, 10`, several
   separate commands on the command line, `ungetc(f)` with no character.
 - `argv(0)` is `rcalc`; pointers to values print as `v-ptr`, with no address.
@@ -49,15 +59,13 @@ On purpose:
 Nothing to match: calc crashes on `errsym(list())`, and `xor("abc","   ")` shows
 bytes from beyond its string.
 
-## Needs your decision
+## Decided (2026-12-25)
 
-- **`rand()`'s default table:** it is built from RAND's digits, so it is not in
-  the repository, by your rule. Keep reading the user's copy?
-- **The four versines** give calc's values, which for much of the range do not
-  invert their functions, though `calc help` says they do. Keep them?
-- **`E_INVALID_ADDR_OP`:** the port follows newer upstream, which rejects
-  arithmetic on value addresses; calc 2.15.1.0 allows it. Upstream's tests want
-  the newer behaviour.
+- `rand()` keeps reading the user's own copy of RAND's digits, which stay out of
+  the repository.
+- The four inverse versines keep calc's values.
+- Arithmetic on value addresses is an error (`E_INVALID_ADDR_OP`), as in the
+  latest calc.
 
 ## Behaviour changes since `v0.8.0`
 
@@ -65,7 +73,26 @@ bytes from beyond its string.
   undefined variable does not run, and a function that uses one is not defined; a
   function must declare the variables it assigns; an error ends piped input
   without `-c`; the 21st error value ends the session (`errmax`).
-- Each value in top-level braces is shown; a top-level `return` ends its line.
+- Mistakes are told in calc's words, with the file and line, and with its
+  warnings, before anything on the line runs. A missing expression is null, as
+  in `x = ;`.
+- `read` looks in the folders of `CALCPATH` first, then beside the file that
+  reads, and by default where calc is installed.
+- A `static` of one file no longer shares its value with one of the same name in
+  another file.
+- Builtins judge null and error values as calc does: some give them back, others
+  earn an error of their own. They used to come back from every builtin.
+- Functions `list_print`, `mat_print`, `error_print`, `file_print`, `blk_print`,
+  `nblk_print` and `octet_print` print those types, also inside a listing, as
+  `NAME_print` does objects of type NAME. `precedes` sets the order for `sort`.
+- `minv` gives 0 without an inverse, and its sign follows the modulus and
+  `config("mod")`. A negative base counts as positive in `digit`, `digits` and
+  `places`. `reverse` takes strings; `max`, `min` and `sum` of one matrix give it.
+- `scan` reads the next line of what is being run, and `fgetline(files(0))` and
+  the like read standard input.
+- `maxscan`, `redecl_warn`, `dupvar_warn` and `ctrl_d` have an effect.
+- Each value in top-level braces is shown; a top-level `return` ends its
+  line, and without a `;` the next one too, as in calc.
 - `-q`, `-p`, `-m 0..7` and the other options mean what they do in calc.
 - `##` starts a comment to the end of the line; a lone `#` is calc's operator.
 - Last digits of logarithms, arctangents, powers, roots and all functions of
