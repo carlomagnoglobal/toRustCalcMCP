@@ -142,14 +142,20 @@ fn split(src: &str) -> Vec<Split> {
     // The names to restore after each open brace of a bare block.
     let mut blocks: Vec<Option<Vec<String>>> = Vec::new();
     // What runs inside bare blocks is top-level code too.
-    let piece = |line, code, braces: &[Option<Gate>], blocks: &[Option<Vec<String>>]| Split {
-        whole: false,
-        ends_function: false,
-        line,
-        code,
-        top: blocks.iter().take(braces.len()).all(Option::is_some),
-        gates: braces.iter().flatten().cloned().collect(),
-    };
+    let piece =
+        |line, code: String, braces: &[Option<Gate>], blocks: &[Option<Vec<String>>]| Split {
+            whole: false,
+            ends_function: false,
+            line,
+            // A line break inside braces is only spacing, and must stay so when
+            // the statement is run on its own.
+            code: match braces.is_empty() {
+                true => code,
+                false => code.replace('\n', " "),
+            },
+            top: blocks.iter().take(braces.len()).all(Option::is_some),
+            gates: braces.iter().flatten().cloned().collect(),
+        };
     // Where each open brace that begins a function's body had its `define`.
     let mut functions: Vec<Option<usize>> = Vec::new();
     // Where the statement being collected starts.

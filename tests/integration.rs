@@ -5139,3 +5139,22 @@ fn test_complex_inverses_round_as_calc() {
         assert_eq!(got.trim_start_matches('~'), value, "{call}");
     }
 }
+
+/// Outside all brackets a new line ends `if`, `while`, `for` and `else`, as in
+/// `calc`; inside them it is only spacing.
+#[test]
+fn test_line_end_gives_an_empty_body() {
+    for (code, output) in [
+        ("for (i=0;i<3;i++)\n print i;", "3"),
+        ("i=0; while (i++ < 3)\n print i;", "4"),
+        ("if (0)\n print 1;", "1"),
+        ("if (1) { print 1 } else\n { print 2 }", "1\n2"),
+        ("{ if (0)\n print 1;\n print 2 }", "2"),
+        ("for (i=0;i<2;i++) {\n print i\n }", "0\n1"),
+        ("for (i=0;\n i<2;\n i++) print i", "0\n1"),
+        ("if (0) \\\n print 1\nprint 2", "2"),
+    ] {
+        let mut it = Interp::new();
+        assert_eq!(it.eval_render(code).unwrap(), output, "{code}");
+    }
+}

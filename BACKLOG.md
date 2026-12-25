@@ -31,9 +31,6 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 | 11 | addresses of numbers and strings (`&*a`), which depend on how `calc` shares and frees values |
 | 1 | 8703 runs `set8700.line`, which needs `protect()`, and `7 # 9` with spaces (the port reads `# ` as a comment) |
 
-One difference the tests don't count: after `for (..)` or `while (..)` at the
-end of a line, `calc` takes an empty body, and the port takes the next line.
-
 **Not closable as things are: 157**
 
 | Cases | Why |
@@ -82,6 +79,9 @@ end of a line, `calc` takes an empty body, and the port takes the next line.
 - `memsize name calclevel inputlevel calcpath saveval` are new; `free(a, b)`
   clears variables; `files(n)` gives the file, not its name.
 - `strprintf("%r", ..)` of a complex number gives both parts as fractions.
+- Outside all brackets, a new line right after `if (..)`, `while (..)`,
+  `for (..)` or `else` gives an empty body, as in `calc`; put the body or its
+  `{` on the same line.
 - Any value can index an association.
 - Complex results of the inverse sines, cosines and their relatives (with
   `asinh`, `acosh`) are rounded step by step at `eps`, as `calc`. They can be off
