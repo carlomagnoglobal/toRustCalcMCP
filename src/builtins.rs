@@ -921,23 +921,27 @@ fn f_ln(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Log base 10
 fn f_log(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("log", a, 1)?;
-    let x = n(a, 0)?;
-    if x.is_negative() || x.is_zero() {
-        return Err("log of non-positive number".to_string());
+    if let Value::Number(x) = &a[0] {
+        // Powers of ten are exact.
+        if x.is_integer() && x >= &Num::one() {
+            let digits = x.numer().to_string();
+            if digits.trim_end_matches('0') == "1" {
+                return Ok(integer(BigInt::from(digits.len() - 1)));
+            }
+        }
     }
-    let eps = it.epsilon();
-    Ok(Value::Number(number::logn(
-        x,
-        &Num::from_integer(BigInt::from(10)),
-        &eps,
-    )?))
+    log_ratio(it, "log", &a[0], &integer(BigInt::from(10)))
 }
 
-// Log base 2
-/// ln(x) / ln(base), complex when either logarithm is, rounded to eps.
+/// ln(x) / ln(base), complex when either logarithm is. As in calc, both are
+/// rounded to eps and the quotient is not.
 fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Value, String> {
     let eps = it.epsilon();
-    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    if let (Some(x), Some(base)) = (power_of_two(x), power_of_two(base)) {
+        if base != 0 {
+            return Ok(Value::Number(Num::new(x.into(), base.into())));
+        }
+    }
     let ln = |value: &Value| -> Result<(Num, Num), String> {
         let (re, im) = match value {
             Value::Number(x) => (x.clone(), Num::zero()),
@@ -945,34 +949,14 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
             _ => return Err(format!("{name}: expects a number")),
         };
         if re.is_zero() && im.is_zero() {
-            return Err(format!("{name} of zero"));
+            return Err(format!("{name}: logarithm of zero"));
         }
-        let ln = |re: &Num, im: &Num| {
-            crate::complex::apply("ln", re, im, &fine)
-                .ok_or_else(|| format!("{name}: no logarithm"))?
-        };
-        if !im.is_zero() {
-            return ln(&re, &im);
+        if im.is_zero() && re.is_positive() {
+            return Ok((number::ln(&re, &eps)?, im));
         }
-        // For a real x, split off a power of two, so that huge and tiny
-        // values are quick and powers of two are exact.
-        let size = re.abs();
-        let mut twos = size.numer().bits() as i64 - size.denom().bits() as i64;
-        let power = Num::from_integer(BigInt::from(1) << twos.unsigned_abs() as usize);
-        let mut rest = if twos < 0 { size * power } else { size / power };
-        if rest < Num::one() {
-            rest *= Num::from_integer(BigInt::from(2));
-            twos -= 1;
-        }
-        let mut real = number::ln(&rest, &fine)?;
-        real += number::ln(&Num::from_integer(BigInt::from(2)), &fine)?
-            * Num::from_integer(BigInt::from(twos));
-        let angle = if re.is_negative() {
-            number::pi_to(&fine)
-        } else {
-            Num::zero()
-        };
-        Ok((real, angle))
+        let two = Num::from_integer(2.into());
+        let size = number::ln(&(&re * &re + &im * &im), &(&eps * &two))? / two;
+        Ok((size, number::atan2(&im, &re, &eps)?))
     };
     let (a, b) = ln(x)?;
     let (c, d) = ln(base)?;
@@ -980,8 +964,8 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
     if size.is_zero() {
         return Err(format!("{name}: base must not be 1"));
     }
-    let re = number::round_to_epsilon(&((&a * &c + &b * &d) / &size), &eps);
-    let im = number::round_to_epsilon(&((&b * &c - &a * &d) / &size), &eps);
+    let re = (&a * &c + &b * &d) / &size;
+    let im = (&b * &c - &a * &d) / &size;
     Ok(if im.is_zero() {
         Value::Number(re)
     } else {
@@ -989,6 +973,17 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
     })
 }
 
+/// The `n` for which a number is 2^n.
+fn power_of_two(value: &Value) -> Option<i64> {
+    let Value::Number(x) = value else { return None };
+    let bits = |n: &BigInt| {
+        let size = n.bits() as i64 - 1;
+        (n.is_positive() && n.trailing_zeros() == Some(size as u64)).then_some(size)
+    };
+    Some(bits(x.numer())? - bits(x.denom())?)
+}
+
+// Log base 2
 fn f_log2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("log2", a, 1)?;
     let two = integer(BigInt::from(2));
@@ -1221,7 +1216,10 @@ fn f_cis(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("cis", a, 1)?;
     let eps = it.epsilon();
     let (real, imag) = number::cis(n(a, 0)?, &eps)?;
-    Ok(Value::Complex(real, imag))
+    Ok(match imag.is_zero() {
+        true => Value::Number(real),
+        false => Value::Complex(real, imag),
+    })
 }
 
 // Complex conjugate
@@ -1269,7 +1267,11 @@ fn f_gd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_agd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("agd", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::agd(n(a, 0)?, &eps)?))
+    let (re, im) = number::agd(n(a, 0)?, &eps)?;
+    Ok(match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
+    })
 }
 
 // Bessel J0
@@ -4296,14 +4298,8 @@ fn f_coversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Exsecant: sec(x) - 1
 fn f_exsecant(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("exsecant", a, 1)?;
-    let x = n(a, 0)?;
-    let cos_x = number::cos(x, &it.cfg.epsilon)?;
-    if cos_x.is_zero() {
-        return Err("exsecant: division by zero".to_string());
-    }
-    let sec_x = Num::from_integer(BigInt::from(1)) / &cos_x;
-    let result = sec_x - &Num::from_integer(BigInt::from(1));
-    Ok(Value::Number(result))
+    let value = number::sec(n(a, 0)?, &it.cfg.epsilon)?;
+    Ok(Value::Number(value - Num::one()))
 }
 
 // Chord: 2 * sin(x/2)
@@ -4498,14 +4494,8 @@ fn f_acrd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Excosecant: csc(x) - 1
 fn f_excosec(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("excosec", a, 1)?;
-    let x = n(a, 0)?;
-    let sin_x = number::sin(x, &it.cfg.epsilon)?;
-    if sin_x.is_zero() {
-        return Err("excosec: division by zero".to_string());
-    }
-    let csc_x = Num::from_integer(BigInt::from(1)) / &sin_x;
-    let result = csc_x - &Num::from_integer(BigInt::from(1));
-    Ok(Value::Number(result))
+    let value = number::csc(n(a, 0)?, &it.cfg.epsilon)?;
+    Ok(Value::Number(value - Num::one()))
 }
 
 // Excosecant alternative spelling
@@ -5410,7 +5400,8 @@ fn f_isobjtype(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 fn f_isptr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isptr", a, 1)?;
-    // 1 for a pointer to an octet, 2 for one to a value, as calc.
+    // 1 for a pointer to an octet, 2 for one to a value, 3 for one to a string
+    // and 4 for one to a number, as calc.
     let kind = match &a[0] {
         Value::Pointer(place) => 2 - i64::from(it.is_octet(place)),
         Value::Literal(value) => 3 + i64::from(matches!(**value, Value::Number(_))),
@@ -6175,7 +6166,6 @@ fn f_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Get size of a list
-        | Value::Literal(_)
 fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("size", a, 1)?;
     let size = match &a[0] {
@@ -6185,6 +6175,7 @@ fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         | Value::Complex(..)
         | Value::Sha1(_)
         | Value::Pointer(_)
+        | Value::Literal(_)
         | Value::Rand(_) => 1,
         Value::Str(s) => crate::octets::bytes(s).len(),
         Value::List(items) => items.len(),
@@ -8775,6 +8766,8 @@ fn arity_before_eps(name: &str) -> Option<usize> {
 /// or the result is complex.
 fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
     let z = match a {
+        // These are quotients of rounded logarithms, and are not rounded.
+        _ if matches!(name, "log" | "log2" | "logn") => None,
         [Value::Complex(re, im)] => Some((re.clone(), im.clone())),
         [Value::Number(x)] if crate::complex::leaves_reals(name, x) => {
             Some((x.clone(), Num::zero()))
@@ -8797,8 +8790,6 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
     }
 }
 
-/// Call a builtin. With calc's trailing `eps` argument, the function runs at a
-/// finer precision and its result is rounded to a multiple of `eps`.
 // param(n): the n-th argument of the running function; param(0) counts them
 fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("param", a, 1)?;
@@ -8828,6 +8819,8 @@ fn through(it: &mut Interp, name: &str, x: Value) -> Result<Value, String> {
     call(it, name, f, &[x])
 }
 
+/// Call a builtin. With calc's trailing `eps` argument, the function runs at a
+/// finer precision and its result is rounded to a multiple of `eps`.
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
     // calc gives up on these for a huge imaginary part.
     if let ("tan" | "cot" | "sec" | "csc", Some(Value::Complex(_, im))) = (name, a.first()) {
@@ -8914,6 +8907,55 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
         if args.iter().any(complex) || coarse.as_ref().is_ok_and(complex) {
             result = Some(coarse);
         }
+    }
+    // These allow for their own rounding. The logarithms are not rounded.
+    let direct = matches!(
+        name,
+        "sin"
+            | "cos"
+            | "tan"
+            | "cot"
+            | "sec"
+            | "csc"
+            | "exp"
+            | "sinh"
+            | "cosh"
+            | "tanh"
+            | "coth"
+            | "sech"
+            | "csch"
+            | "asin"
+            | "acos"
+            | "asec"
+            | "acsc"
+            | "acot"
+            | "asinh"
+            | "acosh"
+            | "asech"
+            | "acsch"
+            | "atanh"
+            | "acoth"
+            | "gd"
+            | "agd"
+            | "cas"
+            | "cis"
+            | "versin"
+            | "coversin"
+            | "vercos"
+            | "covercos"
+            | "haversin"
+            | "hacoversin"
+            | "havercos"
+            | "hacovercos"
+            | "crd"
+            | "exsec"
+            | "excsc"
+    ) && !args.iter().any(complex);
+    let quotient = matches!(name, "log" | "log2" | "logn");
+    if direct || quotient {
+        let result = call_plain(it, name, f, args);
+        it.cfg.epsilon = saved;
+        return result;
     }
     let result = result.unwrap_or_else(|| {
         it.cfg.epsilon = &eps / Num::from_integer(BigInt::from(10).pow(10));

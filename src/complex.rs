@@ -175,7 +175,7 @@ pub fn leaves_reals(name: &str, x: &Num) -> bool {
     let one = Num::one();
     match name {
         "asin" | "acos" | "atanh" => x.abs() > one,
-        "ln" | "log" => x.is_negative(),
+        "ln" => x.is_negative(),
         "acosh" => x < &one,
         "acoth" | "asec" | "acsc" => x.abs() < one && !x.is_zero(),
         "asech" => x.is_negative() || x > &one,
@@ -197,7 +197,6 @@ pub fn apply(name: &str, re: &Num, im: &Num, eps: &Num) -> Option<Result<C, Stri
         Ok(match name {
             "exp" => ctx.exp(z)?,
             "ln" => ctx.ln(z)?,
-            "log" => ctx.div(&ctx.ln(z)?, &ctx.ln(&real(10))?)?,
             "sin" => sin()?,
             "cos" => cos()?,
             "tan" => ctx.div(&sin()?, &cos()?)?,

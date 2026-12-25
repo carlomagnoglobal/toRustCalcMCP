@@ -4351,7 +4351,7 @@ fn test_number_functions_match_calc() {
         ),
         (
             "root(-8,3); logn(8,2); log2(-1,1e-10)",
-            "1+1.73205080756887729353i\n3\n4.5323601418i",
+            "1+1.73205080756887729353i\n3\n~4.53236014158000890237i",
         ),
     ] {
         assert_eq!(render(expr), expected, "{expr}");
@@ -4727,10 +4727,18 @@ fn test_blocks_and_pointers() {
         render("define g(p) { *p = 100; } z = 5; x = g(&z); z; isptr(&z); isptr(z)"),
         "100\n2\n0"
     );
+    // As in calc after 2.15.1, only a pointer to an octet moves.
     assert_eq!(
         render("mat M[4]; p = &M[1]; q = &M[3]; q - p; x = ++p; iserror(p); errno()"),
         "2\n10611\n10611"
     );
+    assert_eq!(render("s = \"abc\"; p = &s[1]; *(p + 1)"), "99");
+    // Pointers to a number or string itself.
+    assert_eq!(
+        render("a = 24; b = \"x\"; p = &*a; a = 5; *p; isptr(p); isptr(&*b); p == &24; p == &a"),
+        "24\n4\n3\n1\n0"
+    );
+    assert!(Interp::new().eval_str("&list(1)").is_err());
     assert_eq!(
         render("b = blk() = {1,2}; p = &b[0]; isptr(p); *(p + 1) = 9; b[1]; x = swap(b[0], b[1]); b[0]"),
         "1\n9\n9"
@@ -5164,14 +5172,6 @@ fn test_generator_state_and_new_random_forms() {
     );
 }
 
-/// Values taken from `calc` 2.15.1.0.
-#[test]
-fn test_hash_as_calc() {
-    let mut it = Interp::new();
-    for (call, value) in [
-        ("hash(\"\")", "2166136261"),
-        ("hash(\"curds n whey\")", "2376141927"),
-        ("hash(isqrt(2e1000), \"xyz\")", "2708885378"),
 #[test]
 fn test_rounded_and_complex_numbers_print_as_calc() {
     assert_eq!(
@@ -5205,6 +5205,14 @@ fn test_last_digits_as_calc() {
     }
 }
 
+/// Values taken from `calc` 2.15.1.0.
+#[test]
+fn test_hash_as_calc() {
+    let mut it = Interp::new();
+    for (call, value) in [
+        ("hash(\"\")", "2166136261"),
+        ("hash(\"curds n whey\")", "2376141927"),
+        ("hash(isqrt(2e1000), \"xyz\")", "2708885378"),
         ("hash(0)", "1568378015"),
         ("hash(-1)", "1551600397"),
         ("hash(1/3)", "3320576207"),

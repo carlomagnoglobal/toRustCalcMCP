@@ -8,6 +8,7 @@
 //! session `epsilon`, again mirroring calc's behaviour. sqrt, pi, and e are computed
 //! at arbitrary precision here.
 
+use crate::fixed;
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
@@ -38,19 +39,6 @@ pub fn pi_to(epsilon: &Num) -> Num {
         atan(&x, &work).unwrap_or_else(|_| Num::zero())
     };
     arctan_inverse(5) * Num::from_integer(bi(16)) - arctan_inverse(239) * Num::from_integer(bi(4))
-}
-
-/// Remove whole turns, leaving an angle in [-pi, pi].
-fn reduce_angle(x: &Num, epsilon: &Num) -> Num {
-    if x.abs() <= Num::from_integer(bi(3)) {
-        return x.clone();
-    }
-    // pi must be finer by the number of turns removed.
-    let turns_bits = (x.numer().bits() as i64 - x.denom().bits() as i64).max(0) as u32 + 4;
-    let work = epsilon / Num::from_integer(BigInt::from(1) << turns_bits);
-    let two_pi = pi_to(&work) * Num::from_integer(bi(2));
-    let turns = (x / &two_pi).round();
-    round_to_epsilon(&(x - turns * two_pi), &work)
 }
 
 /// e as a 60-digit string constant.
@@ -342,40 +330,23 @@ pub fn exp(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
         return Ok(Num::one());
     }
-    // For large |x|, reduce: exp(x) = exp(q + r) = exp(q) * exp(r)
-    // where q is an integer and |r| < 1.
-    let two = Num::from_integer(bi(2));
-
-    // If |x| >= 2, use exp(x) = exp(x/2)^2 repeatedly to reduce magnitude
-    let mut reduction_count = 0;
-    let mut y = x.clone();
-    while y.abs() >= two {
-        y = &y / &two;
-        reduction_count += 1;
+    let bits = precision(epsilon)?;
+    let size = exp_bits(x);
+    if x.is_positive() && size > MAX_EXP_BITS {
+        return Err("exp: result too large".to_string());
     }
-
-    // Squaring magnifies the error by about e^x, so work that much finer.
-    let digits = x.to_f64().map_or(0.0, |v| (v * 0.45).clamp(0.0, 2000.0)) as u32;
-    let work = epsilon / Num::from_integer(BigInt::from(10).pow(digits + 2));
-
-    // Compute exp(y) where |y| < 2 via Taylor series
-    let mut result = Num::one();
-    let mut term = Num::one();
-    for n in 1..2000 {
-        term = round_to_epsilon(&(&term * &y / Num::from_integer(bi(n as i64))), &work);
-        result += &term;
-        if term.abs() < work {
-            break;
-        }
+    if x.is_negative() && size < -bits {
+        return Ok(Num::zero());
     }
-
-    // Square result `reduction_count` times to recover exp(x)
-    for _ in 0..reduction_count {
-        result = round_to_epsilon(&(&result * &result), &work);
+    let mut result = fixed::exp(&x.abs(), size + bits + 1);
+    if x.is_negative() {
+        result = result.recip();
     }
-
-    Ok(round_to_epsilon(&result, epsilon))
+    Ok(fixed::to_multiple(&result, epsilon))
 }
+
+/// Results of `exp` with more bits than this are refused.
+const MAX_EXP_BITS: i64 = 1 << 24;
 
 /// Natural logarithm: ln(x) to within `epsilon`, computed via series.
 /// For x near 1, use: ln(x) = 2 * sum((x-1)/(x+1))^(2n+1) / (2n+1) for n=0..∞
@@ -583,91 +554,79 @@ pub fn ilogn(x: &Num, n: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Sine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: sin(x) = sum((-1)^n * x^(2n+1) / (2n+1)!) for n=0..∞
 pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    // Round as the series goes, or the fractions grow without end.
-    let work = epsilon / Num::from_integer(bi(10_000_000_000));
-    let y = round_to_epsilon(&reduce_angle(x, epsilon), &work);
-
-    // Taylor series: sin(y) = sum((-1)^n * y^(2n+1) / (2n+1)!)
-    let mut result = y.clone();
-    let mut term = y.clone();
-    let y_sq = round_to_epsilon(&(&y * &y), &work);
-    let neg_y_sq = -&y_sq;
-
-    for n in 1..500 {
-        let next = &term * &neg_y_sq
-            / (Num::from_integer(bi(2 * n as i64)) * Num::from_integer(bi(2 * n as i64 + 1)));
-        term = round_to_epsilon(&next, &work);
-        result += &term;
-        if &term.abs() < epsilon {
-            break;
-        }
+    let bits = precision(epsilon)?;
+    if bits < 0 {
+        return Ok(Num::zero());
     }
-
-    Ok(round_to_epsilon(&result, epsilon))
+    let (sin, _) = fixed::sin_cos(x, bits + 2);
+    Ok(fixed::to_multiple(&sin, epsilon))
 }
 
 /// Cosine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: cos(x) = sum((-1)^n * x^(2n) / (2n)!) for n=0..∞
 pub fn cos(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    // Round as the series goes, or the fractions grow without end.
-    let work = epsilon / Num::from_integer(bi(10_000_000_000));
-    let y = round_to_epsilon(&reduce_angle(x, epsilon), &work);
-
-    // Taylor series: cos(y) = sum((-1)^n * y^(2n) / (2n)!)
-    let mut result = Num::one();
-    let mut term = Num::one();
-    let y_sq = round_to_epsilon(&(&y * &y), &work);
-    let neg_y_sq = -&y_sq;
-
-    for n in 1..500 {
-        let next = &term * &neg_y_sq
-            / (Num::from_integer(bi(2 * n as i64 - 1)) * Num::from_integer(bi(2 * n as i64)));
-        term = round_to_epsilon(&next, &work);
-        result += &term;
-        if &term.abs() < epsilon {
-            break;
-        }
+    let bits = precision(epsilon)?;
+    if bits < 0 && !x.is_zero() {
+        return Ok(Num::zero());
     }
+    let (_, cos) = fixed::sin_cos(x, bits + 2);
+    Ok(fixed::to_multiple(&cos, epsilon))
+}
 
-    Ok(round_to_epsilon(&result, epsilon))
+/// Bits after the point that `epsilon` asks for.
+fn precision(epsilon: &Num) -> Result<i64, String> {
+    if epsilon.is_zero() {
+        return Err("eps must not be zero".to_string());
+    }
+    Ok(-fixed::log2_floor(epsilon))
+}
+
+/// `over / under` for the sine and cosine of `x`, worked out finely enough
+/// however small `under` is.
+fn trig_ratio(
+    x: &Num,
+    epsilon: &Num,
+    parts: impl Fn((Num, Num)) -> (Num, Num),
+) -> Result<Num, String> {
+    let bits = precision(epsilon)?;
+    let mut small = 4 + (-bits).max(0) / 2;
+    loop {
+        let (over, under) = parts(fixed::sin_cos(x, 2 * small + bits));
+        let size = match under.is_zero() {
+            true => 2 * small + bits + 3,
+            false => -fixed::log2_floor(&under),
+        };
+        if size < small {
+            return Ok(fixed::to_multiple(&(over / under), epsilon));
+        }
+        small = size + 1;
+    }
 }
 
 /// Tangent: tan(x) = sin(x) / cos(x) to within `epsilon`.
 pub fn tan(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let s = sin(x, epsilon)?;
-    let c = cos(x, epsilon)?;
-    if c.is_zero() {
-        return Err("tan: undefined (cos = 0)".to_string());
-    }
-    Ok(round_to_epsilon(&(&s / &c), epsilon))
+    trig_ratio(x, epsilon, |(sin, cos)| (sin, cos))
 }
 
 /// Cotangent: cot(x) = cos(x) / sin(x), to within `epsilon`.
 pub fn cot(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let s = sin(x, epsilon)?;
-    let c = cos(x, epsilon)?;
-    if s.is_zero() {
+    if x.is_zero() {
         return Err("cot: undefined (sin = 0)".to_string());
     }
-    Ok(round_to_epsilon(&(&c / &s), epsilon))
+    trig_ratio(x, epsilon, |(sin, cos)| (cos, sin))
 }
 
 /// Secant: sec(x) = 1 / cos(x), to within `epsilon`.
 pub fn sec(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let c = cos(x, epsilon)?;
-    if c.is_zero() {
-        return Err("sec: undefined (cos = 0)".to_string());
-    }
-    Ok(round_to_epsilon(&(Num::one() / &c), epsilon))
+    trig_ratio(x, epsilon, |(_, cos)| (Num::one(), cos))
 }
 
 /// Cosecant: csc(x) = 1 / sin(x), to within `epsilon`.
 pub fn csc(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let s = sin(x, epsilon)?;
-    if s.is_zero() {
+    if x.is_zero() {
         return Err("csc: undefined (sin = 0)".to_string());
     }
-    Ok(round_to_epsilon(&(Num::one() / &s), epsilon))
+    trig_ratio(x, epsilon, |(sin, _)| (Num::one(), sin))
 }
 
 /// Inverse sine: asin(x) via Newton's method or series, to within `epsilon`.
@@ -676,12 +635,21 @@ pub fn asin(x: &Num, epsilon: &Num) -> Result<Num, String> {
         return Err("asin: domain error (|x| > 1)".to_string());
     }
     if x.abs() == Num::one() {
-        let pi_half = pi_to(epsilon) / Num::from_integer(bi(2));
-        return Ok(round_to_epsilon(&(x * pi_half), epsilon));
+        return Ok(x * half_pi(epsilon));
     }
-    let work = epsilon / Num::from_integer(bi(10_000_000_000));
-    let root = sqrt(&(Num::one() - x * x), &work)?;
-    atan(&(x / root), epsilon)
+    let square = x * x;
+    let tangent = sqrt(
+        &(&square / (Num::one() - &square)),
+        &(epsilon / Num::from_integer(bi(4))),
+    )?;
+    let angle = atan(&tangent, epsilon)?;
+    Ok(if x.is_negative() { -angle } else { angle })
+}
+
+/// Half of pi, itself rounded to `2 * epsilon`.
+fn half_pi(epsilon: &Num) -> Num {
+    let double = epsilon * Num::from_integer(bi(2));
+    round_to_epsilon(&pi_to(&double), &double) / Num::from_integer(bi(2))
 }
 
 /// Inverse cosine: acos(x) = pi/2 - asin(x), to within `epsilon`.
@@ -689,11 +657,14 @@ pub fn acos(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.abs() > Num::one() {
         return Err("acos: domain error (|x| > 1)".to_string());
     }
-    let asin_val = asin(x, epsilon)?;
-    Ok(round_to_epsilon(
-        &(&pi_to(epsilon) / Num::from_integer(bi(2)) - asin_val),
-        epsilon,
-    ))
+    if x == &-Num::one() {
+        return Ok(round_to_epsilon(&pi_to(epsilon), epsilon));
+    }
+    // The tangent of half the angle.
+    let square = (Num::one() - x) / (Num::one() + x);
+    let tangent = sqrt(&square, &(epsilon / Num::from_integer(bi(8))))?;
+    let half = atan(&tangent, &(epsilon / Num::from_integer(bi(2))))?;
+    Ok(half * Num::from_integer(bi(2)))
 }
 
 /// Inverse tangent: atan(x) via series, to within `epsilon`.
@@ -729,35 +700,38 @@ pub fn atan(x: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Two-argument arctangent: atan2(y, x), to within `epsilon`.
 pub fn atan2(y: &Num, x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() && y.is_zero() {
-        return Err("atan2: both arguments are zero".to_string());
+        return Ok(Num::zero());
     }
     if x.is_zero() {
-        let pi_half = &pi_to(epsilon) / Num::from_integer(bi(2));
-        return Ok(if y.is_positive() { pi_half } else { -pi_half });
+        let quarter = pi_to(epsilon) / Num::from_integer(bi(4));
+        let half = fixed::to_multiple(&quarter, &(epsilon / Num::from_integer(bi(2))))
+            * Num::from_integer(bi(2));
+        return Ok(if y.is_positive() { half } else { -half });
     }
-    let atan_val = atan(&(y / x), epsilon)?;
-    let result = if x.is_positive() {
-        atan_val
-    } else if y.is_negative() {
-        atan_val - pi_to(epsilon)
+    if x.is_positive() {
+        return atan(&(y / x), epsilon);
+    }
+    let fine = epsilon / Num::from_integer(bi(8));
+    let (angle, pi) = (atan(&(y / x), &fine)?, pi_to(&fine));
+    let angle = if y.is_negative() {
+        angle - pi
     } else {
-        atan_val + pi_to(epsilon)
+        angle + pi
     };
-    Ok(round_to_epsilon(&result, epsilon))
+    Ok(fixed::to_multiple(&angle, epsilon))
 }
 
 /// Inverse cotangent: acot(x) = atan(1/x) for x > 0, or pi + atan(1/x) for x < 0.
 pub fn acot(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
-        return Ok(&pi_to(epsilon) / Num::from_integer(bi(2)));
+        return Ok(half_pi(epsilon));
     }
-    let atan_val = atan(&(Num::one() / x), epsilon)?;
-    let result = if x.is_positive() {
-        atan_val
-    } else {
-        atan_val + pi_to(epsilon)
-    };
-    Ok(round_to_epsilon(&result, epsilon))
+    if x.is_positive() {
+        return atan(&x.recip(), epsilon);
+    }
+    let fine = epsilon / Num::from_integer(bi(4));
+    let angle = atan(&x.recip(), &fine)? + round_to_epsilon(&pi_to(&fine), &fine);
+    Ok(fixed::to_multiple(&angle, epsilon))
 }
 
 /// Inverse secant: asec(x) = acos(1/x) for |x| >= 1.
@@ -778,68 +752,106 @@ pub fn acsc(x: &Num, epsilon: &Num) -> Result<Num, String> {
 
 /// Hyperbolic sine: sinh(x) = (e^x - e^-x) / 2, to within `epsilon`.
 pub fn sinh(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let exp_x = exp(x, epsilon)?;
-    let exp_neg_x = exp(&(-x), epsilon)?;
-    Ok(round_to_epsilon(
-        &((&exp_x - &exp_neg_x) / Num::from_integer(bi(2))),
+    let size = exp(&x.abs(), &(epsilon / Num::from_integer(bi(8))))?;
+    let value = (&size - size.recip()) / Num::from_integer(bi(2));
+    Ok(fixed::to_multiple(
+        &if x.is_negative() { -value } else { value },
         epsilon,
     ))
 }
 
 /// Hyperbolic cosine: cosh(x) = (e^x + e^-x) / 2, to within `epsilon`.
 pub fn cosh(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let exp_x = exp(x, epsilon)?;
-    let exp_neg_x = exp(&(-x), epsilon)?;
-    Ok(round_to_epsilon(
-        &((&exp_x + &exp_neg_x) / Num::from_integer(bi(2))),
-        epsilon,
-    ))
+    let size = exp(&x.abs(), &(epsilon / Num::from_integer(bi(4))))?;
+    let value = (&size + size.recip()) / Num::from_integer(bi(2));
+    Ok(fixed::to_multiple(&value, epsilon))
 }
 
 /// Hyperbolic tangent: tanh(x) = sinh(x) / cosh(x), to within `epsilon`.
 pub fn tanh(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let sinh_val = sinh(x, epsilon)?;
-    let cosh_val = cosh(x, epsilon)?;
-    if cosh_val.is_zero() {
-        return Err("tanh: cosh is zero".to_string());
+    let bits = precision(epsilon)?;
+    if bits < 0 || x.is_zero() {
+        return Ok(Num::zero());
     }
-    Ok(round_to_epsilon(&(&sinh_val / &cosh_val), epsilon))
+    let (one, two) = (Num::one(), Num::from_integer(bi(2)));
+    let size = exp_bits(&x.abs());
+    let value = if size > 1 + bits / 2 {
+        one
+    } else {
+        let power = fixed::exp(&(x.abs() * &two), bits + 2);
+        let value = (&power - &one) / (power + one);
+        fixed::to_multiple(&value, epsilon)
+    };
+    Ok(if x.is_negative() { -value } else { value })
+}
+
+/// Bits before the point of e^x.
+fn exp_bits(x: &Num) -> i64 {
+    let log2_e = Num::new(bi(6_497_320_848_556_798), bi(4_503_599_627_370_496));
+    (x * log2_e).to_integer().to_i64().unwrap_or(i64::MAX / 4)
 }
 
 /// Hyperbolic cotangent: coth(x) = cosh(x) / sinh(x).
 pub fn coth(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let sinh_val = sinh(x, epsilon)?;
-    let cosh_val = cosh(x, epsilon)?;
-    if sinh_val.is_zero() {
+    if x.is_zero() {
         return Err("coth: undefined (sinh = 0)".to_string());
     }
-    Ok(round_to_epsilon(&(&cosh_val / &sinh_val), epsilon))
+    let bits = precision(epsilon)?;
+    let double = x.abs() * Num::from_integer(bi(2));
+    let size = match fixed::log2_floor(&double) {
+        small @ ..=0 => 2 * small,
+        _ => exp_bits(&double),
+    };
+    let power = fixed::exp(&double, (4 - size + bits).max(4));
+    let value = Num::one() + Num::from_integer(bi(2)) / (power - Num::one());
+    let value = if x.is_negative() { -value } else { value };
+    Ok(fixed::to_multiple(&value, epsilon))
 }
 
 /// Hyperbolic secant: sech(x) = 1 / cosh(x).
 pub fn sech(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let cosh_val = cosh(x, epsilon)?;
-    if cosh_val.is_zero() {
-        return Err("sech: undefined (cosh = 0)".to_string());
+    let bits = precision(epsilon)?;
+    let size = exp_bits(&x.abs());
+    let size = if x.abs() < Num::one() { 0 } else { size };
+    if size - bits > 1 {
+        return Ok(Num::zero());
     }
-    Ok(round_to_epsilon(&(Num::one() / &cosh_val), epsilon))
+    let power = fixed::exp(&x.abs(), 4 - size + bits);
+    let value = Num::from_integer(bi(2)) / (&power + power.recip());
+    Ok(fixed::to_multiple(&value, epsilon))
 }
 
 /// Hyperbolic cosecant: csch(x) = 1 / sinh(x).
 pub fn csch(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let sinh_val = sinh(x, epsilon)?;
-    if sinh_val.is_zero() {
+    if x.is_zero() {
         return Err("csch: undefined (sinh = 0)".to_string());
     }
-    Ok(round_to_epsilon(&(Num::one() / &sinh_val), epsilon))
+    let bits = precision(epsilon)?;
+    let size = if x.abs() < Num::one() {
+        2 * fixed::log2_floor(x)
+    } else {
+        exp_bits(&x.abs())
+    };
+    if size - bits >= 1 {
+        return Ok(Num::zero());
+    }
+    let power = fixed::exp(&x.abs(), 4 - size + bits);
+    let value = Num::from_integer(bi(2)) / (&power - power.recip());
+    let value = if x.is_negative() { -value } else { value };
+    Ok(fixed::to_multiple(&value, epsilon))
 }
 
 /// Inverse hyperbolic sine: asinh(x) = ln(x + sqrt(x^2 + 1)), to within `epsilon`.
 pub fn asinh(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let x_sq = x * x;
-    let sqrt_val = sqrt(&(&x_sq + Num::one()), epsilon)?;
-    let arg = x + &sqrt_val;
-    ln(&arg, epsilon)
+    let value = ln_with_root(&x.abs(), &Num::one(), epsilon)?;
+    Ok(if x.is_negative() { -value } else { value })
+}
+
+/// ln(x + sqrt(x^2 + add)), the steps done finer than `epsilon`.
+fn ln_with_root(x: &Num, add: &Num, epsilon: &Num) -> Result<Num, String> {
+    let fine = Num::new(bi(1), bi(2)).pow((precision(epsilon)? + 3) as i32);
+    let root = sqrt(&(x * x + add), &fine)?;
+    Ok(fixed::to_multiple(&ln(&(x + root), &fine)?, epsilon))
 }
 
 /// Inverse hyperbolic cosine: acosh(x) = ln(x + sqrt(x^2 - 1)), to within `epsilon`.
@@ -847,10 +859,7 @@ pub fn acosh(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x < &Num::one() {
         return Err("acosh: domain error (x < 1)".to_string());
     }
-    let x_sq = x * x;
-    let sqrt_val = sqrt(&(&x_sq - Num::one()), epsilon)?;
-    let arg = x + &sqrt_val;
-    ln(&arg, epsilon)
+    ln_with_root(x, &-Num::one(), epsilon)
 }
 
 /// Inverse hyperbolic tangent: atanh(x) = 0.5 * ln((1+x)/(1-x)), to within `epsilon`.
@@ -858,15 +867,9 @@ pub fn atanh(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.abs() >= Num::one() {
         return Err("atanh: domain error (|x| >= 1)".to_string());
     }
-    let one = Num::one();
-    let numerator = &one + x;
-    let denominator = &one - x;
-    let ratio = &numerator / &denominator;
-    let ln_val = ln(&ratio, epsilon)?;
-    Ok(round_to_epsilon(
-        &(&ln_val / Num::from_integer(bi(2))),
-        epsilon,
-    ))
+    let two = Num::from_integer(bi(2));
+    let ratio = (Num::one() + x) / (Num::one() - x);
+    Ok(ln(&ratio, &(epsilon * &two))? / two)
 }
 
 /// Inverse hyperbolic cotangent: acoth(x) = 0.5 * ln((x+1)/(x-1)) for |x| > 1.
@@ -874,15 +877,7 @@ pub fn acoth(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.abs() <= Num::one() {
         return Err("acoth: domain error (|x| <= 1)".to_string());
     }
-    let one = Num::one();
-    let numerator = x + &one;
-    let denominator = x - &one;
-    let ratio = &numerator / &denominator;
-    let ln_val = ln(&ratio, epsilon)?;
-    Ok(round_to_epsilon(
-        &(&ln_val / Num::from_integer(bi(2))),
-        epsilon,
-    ))
+    atanh(&x.recip(), epsilon)
 }
 
 /// Inverse hyperbolic secant: asech(x) = ln(1/x + sqrt(1/x^2 - 1)) for 0 < x <= 1.
@@ -890,12 +885,7 @@ pub fn asech(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x <= &Num::zero() || x > &Num::one() {
         return Err("asech: domain error (x not in (0, 1])".to_string());
     }
-    let one = Num::one();
-    let x_inv = &one / x;
-    let x_inv_sq = &x_inv * &x_inv;
-    let sqrt_val = sqrt(&(&x_inv_sq - &one), epsilon)?;
-    let arg = &x_inv + &sqrt_val;
-    ln(&arg, epsilon)
+    acosh(&x.recip(), epsilon)
 }
 
 /// Inverse hyperbolic cosecant: acsch(x) = ln(1/x + sqrt(1/x^2 + 1)) for x != 0.
@@ -903,11 +893,7 @@ pub fn acsch(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
         return Err("acsch: undefined (x = 0)".to_string());
     }
-    let one = Num::one();
-    let x_inv = &one / x;
-    let x_inv_sq = &x_inv * &x_inv;
-    let sqrt_val = sqrt(&(&x_inv_sq + &one), epsilon)?;
-    ln(&(&x_inv + &sqrt_val), epsilon)
+    asinh(&x.recip(), epsilon)
 }
 
 /// Cosine + Sine: cas(x) = cos(x) + sin(x), to within `epsilon`.
@@ -920,9 +906,9 @@ pub fn cas(x: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Euler's formula: cis(x) = cos(x) + i*sin(x) = e^(ix)
 /// Returns a complex number (real, imaginary)
 pub fn cis(x: &Num, epsilon: &Num) -> Result<(Num, Num), String> {
-    let c = cos(x, epsilon)?;
-    let s = sin(x, epsilon)?;
-    Ok((c, s))
+    let (sin, cos) = fixed::sin_cos(x, precision(epsilon)? + 3);
+    let round = |x| fixed::to_multiple(&x, epsilon);
+    Ok((round(cos), round(sin)))
 }
 
 /// Complex conjugate of (real, imag): returns (real, -imag)
@@ -984,30 +970,35 @@ pub fn erfc(x: &Num, epsilon: &Num) -> Result<Num, String> {
 
 /// Gudermannian function: gd(x) = 2 * atan(tanh(x/2))
 pub fn gd(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let half = Num::one() / Num::from_integer(bi(2));
-    let tanh_val = tanh(&(x * &half), epsilon)?;
-    let atan_val = atan(&tanh_val, epsilon)?;
-    Ok(round_to_epsilon(
-        &(&Num::from_integer(bi(2)) * &atan_val),
-        epsilon,
-    ))
+    let two = Num::from_integer(bi(2));
+    let fine = epsilon / &two;
+    Ok(atan(&tanh(&(x / &two), &fine)?, &fine)? * two)
 }
 
-/// Inverse Gudermannian: agd(x) = (1/2) * ln((1 + sin(x)) / (1 - sin(x)))
-pub fn agd(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let sin_val = sin(x, epsilon)?;
-    let one = Num::one();
-    let numerator = &one + &sin_val;
-    let denominator = &one - &sin_val;
-    if denominator.is_zero() {
-        return Err("agd: denominator is zero".to_string());
+/// Inverse Gudermannian of a real number: ln((1 + sin(x)) / cos(x)), as real
+/// and imaginary parts. The second is -pi or pi where cos(x) < 0.
+pub fn agd(x: &Num, epsilon: &Num) -> Result<(Num, Num), String> {
+    let bits = precision(epsilon)?;
+    let mut parts = fixed::sin_cos(x, bits + 8);
+    let size = |cos: &Num| -> Result<i64, String> {
+        let size = (!cos.is_zero()).then(|| -fixed::log2_floor(cos));
+        size.filter(|&size| size <= bits)
+            .ok_or_else(|| "agd: undefined (cos = 0)".to_string())
+    };
+    let small = size(&parts.1)?;
+    if small > 8 {
+        parts = fixed::sin_cos(x, bits + small);
     }
-    let ratio = &numerator / &denominator;
-    let ln_val = ln(&ratio, epsilon)?;
-    Ok(round_to_epsilon(
-        &(&ln_val / Num::from_integer(bi(2))),
-        epsilon,
-    ))
+    let (sin, cos) = parts;
+    let real = ln(&((Num::one() + sin.abs()) / cos.abs()), epsilon)?;
+    let real = if sin.is_negative() { -real } else { real };
+    let pi = || round_to_epsilon(&pi_to(epsilon), epsilon);
+    let imaginary = match (cos.is_negative(), x.is_negative()) {
+        (false, _) => Num::zero(),
+        (true, false) => -pi(),
+        (true, true) => pi(),
+    };
+    Ok((real, imaginary))
 }
 
 /// Bessel function of the first kind, order 0: J0(x)

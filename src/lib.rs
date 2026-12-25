@@ -12,6 +12,7 @@ pub mod complex;
 pub mod config;
 pub mod errors;
 pub mod eval;
+pub mod fixed;
 pub mod help;
 pub mod lexer;
 pub mod matrix;
