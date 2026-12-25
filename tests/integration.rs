@@ -3482,13 +3482,16 @@ fn test_strcat_strcmp() {
 #[test]
 fn test_strcpy_strncpy() {
     let mut it = Interp::new();
+    // As in calc, the first string keeps its size and is changed.
     assert_eq!(
-        it.eval_render("strcpy(\"x\", \"hello\")").unwrap(),
-        "\"hello\""
+        it.eval_render("x = \"abcdef\"; y = strcpy(x, \"xyz\"); size(x); x")
+            .unwrap(),
+        "6\n\"xyz\""
     );
+    assert_eq!(it.eval_render("strcpy(\"x\", \"hello\")").unwrap(), "\"h\"");
     assert_eq!(
         it.eval_render("strncpy(\"x\", \"hello\", 3)").unwrap(),
-        "\"hel\""
+        "\"h\""
     );
 }
 

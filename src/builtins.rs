@@ -4790,21 +4790,36 @@ fn f_strncasecmp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(BigInt::from(ord))))
 }
 
-// Copy of src (calc copies into dst; values are immutable here, so we return the copy)
-fn f_strcpy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("strcpy", a, 2)?;
-    let _dst = str_arg("strcpy", a, 0)?;
-    let src = str_arg("strcpy", a, 1)?;
-    Ok(Value::Str(src.to_string()))
+/// Replace the first octets of `s1` by those of `s2`, at most `most` of them,
+/// and by NULs after `s2` ends. The size of `s1` does not change.
+fn copy_over(s1: &str, s2: &str, most: usize) -> (Vec<u8>, usize) {
+    let mut into = crate::octets::bytes(s1);
+    let from = crate::octets::bytes(s2);
+    let end = into.len().min(most);
+    for (i, octet) in into.iter_mut().take(end).enumerate() {
+        *octet = from.get(i).copied().unwrap_or(0);
+    }
+    (into, from.len())
 }
 
-// Copy of first n characters of src
+// strcpy(s1, s2): s1 with the octets of s2, then one NUL if there is room
+fn f_strcpy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("strcpy", a, 2)?;
+    let s1 = str_arg("strcpy", a, 0)?;
+    let s2 = str_arg("strcpy", a, 1)?;
+    let (_, length) = copy_over(s1, s2, 0);
+    let (into, _) = copy_over(s1, s2, length.saturating_add(1));
+    Ok(Value::Str(crate::octets::string(&into)))
+}
+
+// strncpy(s1, s2, n): as strcpy for at most n octets, all NUL after s2 ends
 fn f_strncpy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("strncpy", a, 3)?;
-    let _dst = str_arg("strncpy", a, 0)?;
-    let src = str_arg("strncpy", a, 1)?;
+    let s1 = str_arg("strncpy", a, 0)?;
+    let s2 = str_arg("strncpy", a, 1)?;
     let n_chars = int(a, 2)?.to_usize().ok_or("strncpy: n out of range")?;
-    Ok(Value::Str(src.chars().take(n_chars).collect()))
+    let (into, _) = copy_over(s1, s2, n_chars);
+    Ok(Value::Str(crate::octets::string(&into)))
 }
 
 // Position of needle in haystack, 1-based; 0 if absent (calc semantics)

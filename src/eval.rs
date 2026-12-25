@@ -579,7 +579,10 @@ impl Interp {
         }
         let text = match (stmt, value) {
             (Expr::Print(_), Value::Str(text)) => text.clone(),
-            (_, Value::Str(text)) => format!("\"{text}\""),
+            // As in calc, writing stops at a NUL.
+            (_, Value::Str(text)) => {
+                format!("\"{}\"", text.split('\0').next().unwrap_or_default())
+            }
             _ => self.show(value)?,
         };
         self.line_open = false;
@@ -1418,6 +1421,24 @@ impl Interp {
                     self.store(&place, Value::Null)?;
                 }
                 Ok(Value::Null)
+            }
+            // `strcpy` and `strncpy` change the string they copy into.
+            Expr::Call(name, args)
+                if matches!(name.as_str(), "strcpy" | "strncpy")
+                    && args.first().is_some_and(writable) =>
+            {
+                let values = args
+                    .iter()
+                    .map(|a| self.eval(a))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let copy = *self
+                    .builtins
+                    .get(name)
+                    .ok_or_else(|| format!("undefined function: {name}"))?;
+                let result = copy(self, &values)?;
+                let place = self.resolve(&args[0])?;
+                self.store(&place, result.clone())?;
+                Ok(result)
             }
             Expr::Call(name, args)
                 if name == "fscanf" && args.len() > 2 && args[2..].iter().all(writable) =>
