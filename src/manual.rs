@@ -226,9 +226,11 @@ fn web() -> Manual {
                          files and run programs with the rights of whoever started it.",
                     ),
                     text(
-                        "It does not check which page a request comes from. A web site that is \
-                         open in a browser on this computer could send it commands. Stop the \
-                         server when it is not in use.",
+                        "It answers only its own page and programs on this computer. A request \
+                         that a browser sends for another web site is refused with status 403, \
+                         and so is one for a name other than localhost, 127.0.0.1 or [::1]. Any \
+                         program or user of this computer can still use it, so stop the server \
+                         when it is not in use.",
                     ),
                 ],
             ),

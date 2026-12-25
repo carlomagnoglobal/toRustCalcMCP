@@ -62,11 +62,52 @@ fn header(name: &str, value: &str) -> Header {
 fn send(request: Request, status: u16, kind: &str, body: String) {
     let response = Response::from_string(body)
         .with_status_code(status)
-        .with_header(header("Content-Type", kind));
+        .with_header(header("Content-Type", kind))
+        // No other site may show the page inside its own.
+        .with_header(header("Content-Security-Policy", "frame-ancestors 'none'"));
     let _ = request.respond(response);
 }
 
+/// Whether `host`, as a browser or `curl` gives it, is this computer. A site can
+/// make its own name lead to this server, and is then known by that name.
+fn is_local(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .any(|local| name.eq_ignore_ascii_case(local))
+}
+
+/// Whether to answer a request. The language can read and write files, so only
+/// the server's own page and programs on this computer may use it. A browser
+/// says in `Origin` which site sends a `POST`; other programs leave it out.
+fn is_allowed(hosts: &[&str], origins: &[&str]) -> bool {
+    let [host] = hosts else {
+        return false;
+    };
+    let own = |origin: &&str| {
+        let from = origin.strip_prefix("http://");
+        from.is_some_and(|from| from.eq_ignore_ascii_case(host))
+    };
+    is_local(host) && origins.iter().all(own)
+}
+
+/// The values of a header of a request.
+fn values<'a>(request: &'a Request, name: &'static str) -> Vec<&'a str> {
+    let headers = request.headers().iter();
+    headers
+        .filter(|header| header.field.equiv(name))
+        .map(|header| header.value.as_str())
+        .collect()
+}
+
 fn handle_request(mut request: Request, interp: &Rc<RefCell<Interp>>) {
+    if !is_allowed(&values(&request, "Host"), &values(&request, "Origin")) {
+        let wrong = json!({"success": false, "error": "request from another site refused"});
+        return send(request, 403, JSON, wrong.to_string());
+    }
     let path = request.url().to_string();
     let file = |text: &str| text.to_string();
     match (request.method().as_str(), path.as_str()) {
@@ -100,10 +141,7 @@ fn handle_request(mut request: Request, interp: &Rc<RefCell<Interp>>) {
                 Ok(text) => json!({"success": true, "result": text, "expression": expression}),
                 Err(e) => json!({"success": false, "error": e, "expression": expression}),
             };
-            let response = Response::from_string(answer.to_string())
-                .with_header(header("Content-Type", JSON))
-                .with_header(header("Access-Control-Allow-Origin", "*"));
-            let _ = request.respond(response);
+            send(request, 200, JSON, answer.to_string());
         }
         ("GET", path) => match manual(path) {
             Some(page) => send(request, 200, HTML, page),
@@ -143,6 +181,49 @@ mod tests {
                 assert!(languages["en"].get(key).is_some(), "no text for {key}");
             }
         }
+    }
+
+    #[test]
+    fn test_only_this_computer_is_answered() {
+        let own = "localhost:8888";
+        for host in [
+            own,
+            "127.0.0.1:8888",
+            "[::1]:8888",
+            "LOCALHOST",
+            "localhost:9000",
+        ] {
+            assert!(is_allowed(&[host], &[]), "{host}");
+            assert!(is_allowed(&[host], &[&format!("http://{host}")]), "{host}");
+        }
+        // A name of another site that leads here.
+        for host in [
+            "",
+            "evil.example",
+            "evil.example:8888",
+            "localhost.evil.example:8888",
+        ] {
+            assert!(!is_allowed(&[host], &[]), "{host}");
+            assert!(!is_allowed(&[host], &[&format!("http://{host}")]), "{host}");
+        }
+        // Another site, another server of this computer, and a page without a name.
+        for origin in [
+            "http://evil.example",
+            "https://localhost:8888",
+            "http://localhost:3000",
+            "http://localhost:8888.evil.example",
+            "http://127.0.0.1:8888",
+            "null",
+            "",
+        ] {
+            assert!(!is_allowed(&[own], &[origin]), "{origin}");
+        }
+        assert!(!is_allowed(
+            &[own],
+            &["http://localhost:8888", "http://evil.example"]
+        ));
+        assert!(!is_allowed(&[], &[]));
+        assert!(!is_allowed(&[own, "evil.example"], &[]));
     }
 
     #[test]

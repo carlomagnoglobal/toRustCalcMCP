@@ -164,7 +164,7 @@ try {
 <section id="security">
 <h2>Security</h2>
 <p>The server listens on 127.0.0.1 only, so other computers cannot reach it. It asks for no password, and calc's language can read and write files and run programs with the rights of whoever started it.</p>
-<p>It does not check which page a request comes from. A web site that is open in a browser on this computer could send it commands. Stop the server when it is not in use.</p>
+<p>It answers only its own page and programs on this computer. A request that a browser sends for another web site is refused with status 403, and so is one for a name other than localhost, 127.0.0.1 or [::1]. Any program or user of this computer can still use it, so stop the server when it is not in use.</p>
 </section>
 <section id="authors">
 <h2>Authors</h2>
