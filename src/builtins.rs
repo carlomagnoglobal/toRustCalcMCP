@@ -250,6 +250,33 @@ fn f_sqrt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Nth root
 fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("root", a, 2, 3)?;
+    if let Value::Complex(..) = &a[0] {
+        // The principal root, as a power.
+        let degree = int(a, 1)?;
+        if !degree.is_positive() {
+            return Err("root: n must be positive".to_string());
+        }
+        let eps = match a.len() {
+            3 => n(a, 2)?.abs(),
+            _ => it.epsilon(),
+        };
+        if eps.is_zero() {
+            return Err("root: eps must not be zero".to_string());
+        }
+        let exponent = Value::Number(Num::new(BigInt::from(1), degree));
+        let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+        let saved = std::mem::replace(&mut it.cfg.epsilon, fine);
+        let power = it.binary_values(BinOp::Pow, a[0].clone(), exponent);
+        it.cfg.epsilon = saved;
+        let round = |x: &Num| number::round_to_epsilon(x, &eps);
+        return Ok(match power? {
+            Value::Complex(re, im) if !round(&im).is_zero() => {
+                Value::Complex(round(&re), round(&im))
+            }
+            Value::Complex(re, _) | Value::Number(re) => Value::Number(round(&re)),
+            other => other,
+        });
+    }
     let x = n(a, 0)?;
     let degree = int(a, 1)?.to_i64().ok_or("root: n out of range")?;
     let eps = match a.len() {
@@ -743,12 +770,19 @@ fn f_bernoulli(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(number::bernoulli(n)?))
 }
 
-// Jacobi symbol
 fn f_jacobi(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("jacobi", a, 2)?;
-    let a_val = int(a, 0)?.to_i64().ok_or("jacobi: a too large")?;
-    let n_val = int(a, 1)?.to_i64().ok_or("jacobi: n too large")?;
-    Ok(Value::Number(number::jacobi(a_val, n_val)?))
+    let y = int(a, 1)?;
+    // calc gives 0 for an even or non-positive lower argument.
+    if !y.is_positive() || (&y % 2u32).is_zero() {
+        return Ok(integer(BigInt::from(0)));
+    }
+    let n_val = y.to_i64().ok_or("jacobi: n too large")?;
+    let x = int(a, 0)?
+        .mod_floor(&y)
+        .to_i64()
+        .ok_or("jacobi: a too large")?;
+    Ok(Value::Number(number::jacobi(x, n_val)?))
 }
 
 // Numerator
@@ -1432,13 +1466,18 @@ fn f_ctime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Str(result))
 }
 
+/// `sleep([seconds])`, returning null as calc.
 fn f_sleep(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("sleep", a, 1)?;
-    let seconds = n(a, 0)?
-        .to_f64()
-        .ok_or("sleep: seconds must be convertible to float")?;
+    argc_range("sleep", a, 0, 1)?;
+    let seconds = match a.len() {
+        0 => 1.0,
+        _ => n(a, 0)?
+            .to_f64()
+            .filter(|s| *s <= 1e9)
+            .ok_or("sleep: seconds out of range")?,
+    };
     number::sleep_fn(seconds)?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(0))))
+    Ok(Value::Null)
 }
 
 fn f_getenv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -1447,22 +1486,24 @@ fn f_getenv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("getenv: argument must be a string".to_string()),
     };
-    let value = number::getenv(&name)?;
-    Ok(Value::Str(value))
+    // An unset variable gives null.
+    Ok(number::getenv(&name).map_or(Value::Null, Value::Str))
 }
 
+/// `putenv("name=value")` or `putenv(name, value)`; 0 on success.
 fn f_putenv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("putenv", a, 2)?;
-    let name = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("putenv: first argument must be a string".to_string()),
+    argc_range("putenv", a, 1, 2)?;
+    let (name, value) = match a {
+        [_] => str_arg("putenv", a, 0)?
+            .split_once('=')
+            .ok_or("putenv: expected name=value")?,
+        _ => (str_arg("putenv", a, 0)?, str_arg("putenv", a, 1)?),
     };
-    let value = match &a[1] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("putenv: second argument must be a string".to_string()),
-    };
-    number::putenv(&name, &value)?;
-    Ok(Value::Str(value))
+    if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+        return Ok(integer(BigInt::from(1)));
+    }
+    number::putenv(name, value)?;
+    Ok(integer(BigInt::from(0)))
 }
 
 fn f_system(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2250,18 +2291,22 @@ fn appr_value(x: &Value, epsilon: &Num, mode: u8) -> Result<Value, String> {
     })
 }
 
-fn f_cfappr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() || a.len() > 2 {
-        return Err("cfappr: expects 1 or 2 arguments".to_string());
-    }
+/// `cfappr(x [, eps | n [, rnd]])`.
+fn f_cfappr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("cfappr", a, 1, 3)?;
     let x = n(a, 0)?;
-    let maxd = if a.len() == 2 {
-        int(a, 1)?.to_i64().ok_or("cfappr: maxd out of range")?
-    } else {
-        1000000
+    let y = match a.len() {
+        1 => it.epsilon(),
+        _ => n(a, 1)?.clone(),
     };
-    let result = number::cfappr(x, maxd)?;
-    Ok(Value::Number(result))
+    let rnd = match a.len() {
+        3 => int(a, 2)?
+            .mod_floor(&BigInt::from(32))
+            .to_i64()
+            .unwrap_or(0),
+        _ => config_number(it, "cfappr"),
+    };
+    Ok(Value::Number(number::cfappr(x, &y, rnd)?))
 }
 
 fn f_cfsim(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -5447,7 +5492,14 @@ fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let round = |x: &Num| number::round_to_epsilon(x, &eps);
     Ok(match result? {
         Value::Number(v) => Value::Number(round(&v)),
-        Value::Complex(r, i) => Value::Complex(round(&r), round(&i)),
+        Value::Complex(r, i) => {
+            let (r, i) = (round(&r), round(&i));
+            if i.is_zero() {
+                Value::Number(r)
+            } else {
+                Value::Complex(r, i)
+            }
+        }
         other => other,
     })
 }
@@ -5506,8 +5558,16 @@ fn f_dp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Err("dp: needs two matrices".to_string())
 }
 
-fn f_ssq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_ssq(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("ssq", a, 1, 100)?;
+    if a.iter().any(|v| matches!(v, Value::Complex(..))) {
+        let mut sum = integer(BigInt::from(0));
+        for v in a {
+            let square = it.binary_values(BinOp::Mul, v.clone(), v.clone())?;
+            sum = it.binary_values(BinOp::Add, sum, square)?;
+        }
+        return Ok(sum);
+    }
     fn add_sq(acc: &mut Num, v: &Value) -> Result<(), String> {
         match v {
             Value::Number(x) => {
@@ -5521,6 +5581,7 @@ fn f_ssq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 Ok(())
             }
             Value::Matrix(m) => m.data.iter().try_for_each(|item| add_sq(acc, item)),
+            Value::Complex(..) => Err("ssq: complex".to_string()),
             _ => Err("ssq: arguments must be numbers or lists".to_string()),
         }
     }
@@ -5606,12 +5667,15 @@ fn f_or(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(&x | &y)))
 }
 
-// Bitwise XOR
 fn f_xor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("xor", a, 2)?;
-    let x = int(a, 0)?;
-    let y = int(a, 1)?;
-    Ok(Value::Number(Num::from_integer(&x ^ &y)))
+    if a.is_empty() {
+        return Err("xor: expects at least 1 argument".to_string());
+    }
+    let mut out = int(a, 0)?;
+    for at in 1..a.len() {
+        out ^= int(a, at)?;
+    }
+    Ok(integer(out))
 }
 
 // Bitwise complement (two's complement for negative numbers)
@@ -7453,20 +7517,26 @@ fn f_igray(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(result)))
 }
 
-// Population count (number of set bits)
+/// `popcnt(x [, bitval])`: the bits of |x| equal to `bitval`; of a fraction,
+/// those of its numerator and denominator together.
 fn f_popcount(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("popcnt", a, 1, 2)?;
-    let x = int(a, 0)?.abs();
-    let ones: u64 = x
-        .magnitude()
-        .iter_u64_digits()
-        .map(|d| u64::from(d.count_ones()))
-        .sum();
-    let count = match a.len() {
-        2 if int(a, 1)?.is_zero() => x.magnitude().bits() - ones,
-        _ => ones,
+    let x = n(a, 0)?;
+    let zeros = a.len() == 2 && int(a, 1)?.is_zero();
+    let count = |part: &BigInt| {
+        let part = part.magnitude();
+        let ones: u64 = part
+            .iter_u64_digits()
+            .map(|d| u64::from(d.count_ones()))
+            .sum();
+        if zeros {
+            part.bits() - ones
+        } else {
+            ones
+        }
     };
-    Ok(integer(BigInt::from(count)))
+    let below = if x.is_integer() { 0 } else { count(x.denom()) };
+    Ok(integer(BigInt::from(count(x.numer()) + below)))
 }
 
 // Root mean square
@@ -7537,10 +7607,12 @@ fn f_gmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Harmonic mean
 fn f_hmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("hmean", a, 1)?;
-    let items = match &a[0] {
-        Value::List(items) => items.clone(),
-        _ => return Err("hmean: argument must be list".to_string()),
+    if a.is_empty() {
+        return Err("hmean: expects at least 1 argument".to_string());
+    }
+    let items = match a {
+        [Value::List(items)] => items.clone(),
+        _ => a.to_vec(),
     };
 
     if items.is_empty() {
@@ -8363,7 +8435,14 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
     let round = |x: &Num| number::round_to_epsilon(x, &unit);
     Ok(match result? {
         Value::Number(x) => Value::Number(round(&x)),
-        Value::Complex(r, i) => Value::Complex(round(&r), round(&i)),
+        Value::Complex(r, i) => {
+            let (r, i) = (round(&r), round(&i));
+            if i.is_zero() {
+                Value::Number(r)
+            } else {
+                Value::Complex(r, i)
+            }
+        }
         other => other,
     })
 }
@@ -9439,7 +9518,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("ctime", "ctime(t)", "convert Unix timestamp to string"),
         ("sleep", "sleep(s)", "sleep for s seconds"),
         ("getenv", "getenv(name)", "get environment variable"),
-        ("putenv", "putenv(name,value)", "set environment variable"),
+        ("putenv", "putenv(name[,value])", "set environment variable"),
         (
             "system",
             "system(cmd)",
@@ -9505,7 +9584,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("catalan", "catalan(n)", "Catalan number"),
         ("and", "and(x,y)", "bitwise AND"),
         ("or", "or(x,y)", "bitwise OR"),
-        ("xor", "xor(x,y)", "bitwise XOR"),
+        ("xor", "xor(x,...)", "bitwise XOR"),
         ("comp", "comp(x)", "bitwise complement"),
         ("lshift", "lshift(x,n)", "left shift by n bits"),
         ("rshift", "rshift(x,n)", "right shift by n bits"),
@@ -9868,7 +9947,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("popcount", "popcount(x)", "population count (set bits)"),
         ("rms", "rms(list)", "root mean square"),
         ("gmean", "gmean(list)", "geometric mean"),
-        ("hmean", "hmean(list)", "harmonic mean"),
+        ("hmean", "hmean(x,...)", "harmonic mean"),
         // Phase 12: System & Utility
         ("version", "version()", "get version string"),
         ("platform", "platform()", "get OS platform name"),

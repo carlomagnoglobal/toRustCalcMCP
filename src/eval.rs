@@ -122,7 +122,7 @@ fn walk<'a>(
 fn content(value: &Value) -> Result<Value, String> {
     let octets = |bytes: &[u8]| bytes.iter().map(|b| u64::from(b.count_ones())).sum();
     let count: u64 = match value {
-        Value::Number(n) if n.is_integer() => n.numer().magnitude().count_ones(),
+        Value::Number(n) => n.numer().magnitude().count_ones(),
         Value::Str(s) => octets(&crate::octets::bytes(s)),
         Value::Block(b) => octets(&b.bytes()),
         _ => return Err("# cannot count that".to_string()),
@@ -570,17 +570,20 @@ impl Interp {
     ) -> Result<Value, String> {
         let mut references = Vec::new();
         for (param, arg) in params.iter().zip(given) {
-            if let Expr::Ref(target) = arg {
-                let Expr::Var(name) = &**target else {
+            // As in calc, so is an octet of a block.
+            if matches!(self.octet_at(arg), Some((Value::Block(_), _))) {
+                references.push((param.as_str(), self.resolve(arg)?, None));
+            } else if let Expr::Ref(target) = arg {
+                if !writable(target) {
                     return Err("` needs a variable".to_string());
-                };
-                references.push((param.as_str(), name.clone(), None));
+                }
+                references.push((param.as_str(), self.resolve(target)?, None));
             }
         }
         let result = self.apply_keeping(params, body, args, &mut references)?;
-        for (_, name, value) in references {
+        for (_, place, value) in references {
             if let Some(value) = value {
-                self.set_var(name, value);
+                self.store(&place, value)?;
             }
         }
         Ok(result)
@@ -602,7 +605,7 @@ impl Interp {
         params: &[String],
         body: &Rc<Expr>,
         args: &[Value],
-        references: &mut [(&str, String, Option<Value>)],
+        references: &mut [(&str, Place, Option<Value>)],
     ) -> Result<Value, String> {
         if self.scope_stack.len() >= MAX_CALL_DEPTH {
             return Err("recursion too deep".to_string());
@@ -635,8 +638,8 @@ impl Interp {
     /// variables `q` and `r`; 1 if the remainder is nonzero.
     fn quomod_into(&mut self, args: &[Expr]) -> Result<Value, String> {
         let (x, y, q, r, rnd) = match args {
-            [x, y, Expr::Var(q), Expr::Var(r)] => (x, y, q, r, None),
-            [x, y, Expr::Var(q), Expr::Var(r), rnd] => (x, y, q, r, Some(rnd)),
+            [x, y, q, r] if writable(q) && writable(r) => (x, y, q, r, None),
+            [x, y, q, r, rnd] if writable(q) && writable(r) => (x, y, q, r, Some(rnd)),
             _ => return Err("quomod: expected (x, y, q, r[, rnd])".to_string()),
         };
         let x = self.eval(x)?.as_number()?.clone();
@@ -662,8 +665,9 @@ impl Interp {
             (quotient, remainder)
         };
         let inexact = !remainder.is_zero();
-        self.set_var(q.clone(), Value::Number(quotient));
-        self.set_var(r.clone(), Value::Number(remainder));
+        let (q, r) = (self.resolve(q)?, self.resolve(r)?);
+        self.store(&q, Value::Number(quotient))?;
+        self.store(&r, Value::Number(remainder))?;
         Ok(Value::boolean(inexact))
     }
 

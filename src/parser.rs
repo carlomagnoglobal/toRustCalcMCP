@@ -1076,6 +1076,12 @@ impl Parser {
                 let expr = self.parse_unary()?;
                 Ok(Expr::Deref(Box::new(expr)))
             }
+            // `**p` reads through two pointers; the lexer sees a power sign.
+            Some(Tok::Caret) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Deref(Box::new(Expr::Deref(Box::new(expr)))))
+            }
             Some(Tok::PlusPlus) => self.parse_prefix_step(1),
             Some(Tok::MinusMinus) => self.parse_prefix_step(-1),
             _ => self.parse_power(),
