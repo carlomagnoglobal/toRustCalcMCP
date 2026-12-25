@@ -1906,6 +1906,12 @@ impl Interp {
                 let out: Vec<u8> = crate::octets::bytes(&s).iter().map(|b| !b).collect();
                 Value::Str(crate::octets::string(&out))
             }
+            (UnOp::BitNot, v @ Value::Object(_)) => {
+                match matrix::user_op(self, "comp", std::slice::from_ref(&v)) {
+                    Some(result) => result?,
+                    None => return Err("no comp function for this object".to_string()),
+                }
+            }
             (UnOp::BitNot, _) => return Err("~ needs an integer".to_string()),
             (UnOp::Count, v @ Value::Object(_)) => {
                 match matrix::user_op(self, "content", std::slice::from_ref(&v)) {

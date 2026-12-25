@@ -4,7 +4,7 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,496 of 3,753** pass in release, 255 fail, 2 are skipped.
+- Upstream: **3,497 of 3,753** pass in release, 254 fail, 2 are skipped.
 - Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
 - GitHub workflows CI and Release are disabled until January 2027, so PRs #19 to
   #21 and this branch have not been built on macOS.
@@ -22,15 +22,15 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## What still fails
 
-**Gaps in the port or its test runner: 38**
+**Gaps in the port or its test runner: 37**
 
 | Cases | Cause |
 |------:|-------|
-| 12 | pointers to numbers and strings (`&*a`), `++(*++p)++`, `isnull(*p)` |
+| 12 | 11 need addresses of numbers and strings (`&*a`), which depends on how `calc` shares and frees values; 1 is `++(*++p)++` |
 | 12 | the upstream runner: side effects of earlier cases and blocks are not replayed |
 | 4 | last digits of complex inverse functions, where `calc` itself rounds less accurately |
 | 3 | timeouts on huge complex or `pi()` powers |
-| 7 | one-offs: `size`/`sizeof` of an association, `#~A`, `isfile(files(3))`, a `quit` inside `dotest`, `E_POWER_4`, `tnum++` |
+| 6 | one-offs: matrices and lists as association keys, `isfile(files(3))`, a `quit` inside `dotest`, `E_POWER_4`, `tnum++` |
 
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.

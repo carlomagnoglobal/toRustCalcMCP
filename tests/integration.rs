@@ -5028,3 +5028,11 @@ fn test_large_integer_power_of_a_complex_number() {
 fn test_seed_takes_any_integer() {
     assert_eq!(render("x = srand(2^95 - 19); x = seed(-7); 1"), "1");
 }
+
+#[test]
+fn test_complement_of_an_object_calls_its_comp_function() {
+    assert_eq!(
+        render("obj flip {v}; define flip_comp(a) = a.v + 1; obj flip F = {2}; ~F"),
+        "3"
+    );
+}
