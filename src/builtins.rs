@@ -1209,9 +1209,10 @@ fn f_acsch(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Cosine + sine
 fn f_cas(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("cas", a, 1)?;
-    let eps = it.epsilon();
-    Ok(Value::Number(number::cas(n(a, 0)?, &eps)?))
+    argc_range("cas", a, 1, 2)?;
+    let cos = through_eps(it, "cos", a[0].clone(), a.get(1))?;
+    let sin = through_eps(it, "sin", a[0].clone(), a.get(1))?;
+    it.binary_values(BinOp::Add, cos, sin)
 }
 
 // Euler's formula: cis(x) = cos(x) + i*sin(x)
@@ -4162,12 +4163,10 @@ fn f_exsecant(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Chord: 2 * sin(x/2)
 fn f_chord(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("chord", a, 1)?;
-    let x = n(a, 0)?;
-    let half_x = x / &Num::from_integer(BigInt::from(2));
-    let sin_half = number::sin(&half_x, &it.cfg.epsilon)?;
-    let result = &Num::from_integer(BigInt::from(2)) * &sin_half;
-    Ok(Value::Number(result))
+    argc_range("chord", a, 1, 2)?;
+    let half = it.binary_values(BinOp::Div, a[0].clone(), integer(2.into()))?;
+    let sine = through_eps(it, "sin", half, a.get(1))?;
+    it.binary_values(BinOp::Mul, sine, integer(2.into()))
 }
 
 // Semiversine: haversine(x)
@@ -4254,94 +4253,103 @@ fn f_hacovercosin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // aversin: inverse of versin(x) = 1 - cos(x)  =>  acos(1 - x)
 fn f_aversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("aversin", a, 1)?;
-    let eps = it.epsilon();
-    let y = Num::one() - n(a, 0)?;
-    Ok(Value::Number(number::acos(&y, &eps)?))
+    let y = it.binary_values(BinOp::Sub, integer(1.into()), a[0].clone())?;
+    through(it, "acos", y)
 }
 
 // avercos: inverse of vercos(x) = 1 + cos(x)  =>  acos(x - 1)
 fn f_avercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("avercos", a, 1)?;
-    let eps = it.epsilon();
-    let y = n(a, 0)? - Num::one();
-    Ok(Value::Number(number::acos(&y, &eps)?))
+    let y = it.binary_values(BinOp::Sub, a[0].clone(), integer(1.into()))?;
+    through(it, "acos", y)
 }
 
 // acoversin: inverse of coversin(x) = 1 - sin(x)  =>  asin(1 - x)
 fn f_acoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("acoversin", a, 1)?;
-    let eps = it.epsilon();
-    let y = Num::one() - n(a, 0)?;
-    Ok(Value::Number(number::asin(&y, &eps)?))
+    let y = it.binary_values(BinOp::Sub, integer(1.into()), a[0].clone())?;
+    through(it, "asin", y)
 }
 
 // acovercos: inverse of covercos(x) = 1 + sin(x)  =>  asin(x - 1)
 fn f_acovercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("acovercos", a, 1)?;
-    let eps = it.epsilon();
-    let y = n(a, 0)? - Num::one();
-    Ok(Value::Number(number::asin(&y, &eps)?))
+    // calc takes asin(1 - x) for a real in range and asin(x - 1) otherwise.
+    let near = matches!(&a[0], Value::Number(x) if (x - Num::one()).abs() <= Num::one());
+    let (l, r) = if near {
+        (integer(1.into()), a[0].clone())
+    } else {
+        (a[0].clone(), integer(1.into()))
+    };
+    let y = it.binary_values(BinOp::Sub, l, r)?;
+    through(it, "asin", y)
 }
 
 // ahaversin: inverse of haversin(x) = (1 - cos(x))/2  =>  acos(1 - 2x)
 fn f_ahaversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahaversin", a, 1)?;
-    let eps = it.epsilon();
-    let two = Num::from_integer(BigInt::from(2));
-    let y = Num::one() - &(n(a, 0)? * &two);
-    Ok(Value::Number(number::acos(&y, &eps)?))
+    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
+    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    through(it, "acos", y)
 }
 
 // ahavercos: inverse of havercos(x) = (1 + cos(x))/2  =>  acos(2x - 1)
 fn f_ahavercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahavercos", a, 1)?;
-    let eps = it.epsilon();
-    let two = Num::from_integer(BigInt::from(2));
-    let y = (n(a, 0)? * &two) - Num::one();
-    Ok(Value::Number(number::acos(&y, &eps)?))
+    // As calc computes it, the same as `ahaversin`.
+    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
+    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    through(it, "acos", y)
 }
 
 // ahacoversin: inverse of hacoversin(x) = (1 - sin(x))/2  =>  asin(1 - 2x)
 fn f_ahacoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahacoversin", a, 1)?;
-    let eps = it.epsilon();
-    let two = Num::from_integer(BigInt::from(2));
-    let y = Num::one() - &(n(a, 0)? * &two);
-    Ok(Value::Number(number::asin(&y, &eps)?))
+    // calc uses `asin(1 - x)` for a real in range and `asin(1 - 2x)` otherwise.
+    let near = matches!(&a[0], Value::Number(x) if (x - Num::one()).abs() <= Num::one());
+    if near {
+        let y = it.binary_values(BinOp::Sub, integer(1.into()), a[0].clone())?;
+        return through(it, "asin", y);
+    }
+    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
+    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    through(it, "asin", y)
 }
 
 // ahacovercos: inverse of hacovercos(x) = (1 + sin(x))/2  =>  asin(2x - 1)
 fn f_ahacovercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahacovercos", a, 1)?;
-    let eps = it.epsilon();
-    let two = Num::from_integer(BigInt::from(2));
-    let y = (n(a, 0)? * &two) - Num::one();
-    Ok(Value::Number(number::asin(&y, &eps)?))
+    // calc uses `acos(1 - x)` for a real in range and `asin(1 - 2x)` otherwise.
+    let near = matches!(&a[0], Value::Number(x) if (x - Num::one()).abs() <= Num::one() && x >= &Num::zero());
+    if near {
+        let y = it.binary_values(BinOp::Sub, integer(1.into()), a[0].clone())?;
+        return through(it, "acos", y);
+    }
+    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
+    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    through(it, "asin", y)
 }
 
 // aexsec: inverse of exsec(x) = sec(x) - 1  =>  asec(x + 1)
 fn f_aexsec(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("aexsec", a, 1)?;
-    let eps = it.epsilon();
-    let y = n(a, 0)? + Num::one();
-    Ok(Value::Number(number::asec(&y, &eps)?))
+    let y = it.binary_values(BinOp::Add, a[0].clone(), integer(1.into()))?;
+    through(it, "asec", y)
 }
 
 // aexcsc: inverse of excsc(x) = csc(x) - 1  =>  acsc(x + 1)
 fn f_aexcsc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("aexcsc", a, 1)?;
-    let eps = it.epsilon();
-    let y = n(a, 0)? + Num::one();
-    Ok(Value::Number(number::acsc(&y, &eps)?))
+    let y = it.binary_values(BinOp::Add, a[0].clone(), integer(1.into()))?;
+    through(it, "acsc", y)
 }
 
 // acrd: inverse of chord(x) = 2 sin(x/2)  =>  2 asin(x/2)
 fn f_acrd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("acrd", a, 1)?;
-    let eps = it.epsilon();
-    let two = Num::from_integer(BigInt::from(2));
-    let half = n(a, 0)? / &two;
-    Ok(Value::Number(number::asin(&half, &eps)? * &two))
+    argc_range("acrd", a, 1, 2)?;
+    let half = it.binary_values(BinOp::Div, a[0].clone(), integer(2.into()))?;
+    let angle = through_eps(it, "asin", half, a.get(1))?;
+    it.binary_values(BinOp::Mul, angle, integer(2.into()))
 }
 
 // Excosecant: csc(x) - 1
@@ -8523,11 +8531,11 @@ fn arity_before_eps(name: &str) -> Option<usize> {
         "atan2" | "hypot" | "logn" => 2,
         "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "asin" | "acos" | "atan" | "acot"
         | "asec" | "acsc" | "sinh" | "cosh" | "tanh" | "coth" | "sech" | "csch" | "asinh"
-        | "acosh" | "atanh" | "acoth" | "asech" | "acsch" | "cas" | "cis" | "exp" | "ln"
-        | "log" | "log2" | "gd" | "agd" | "versin" | "coversin" | "vercos" | "covercos"
-        | "haversin" | "hacoversin" | "havercos" | "hacovercos" | "exsec" | "excsc" | "chord"
-        | "crd" | "aversin" | "acoversin" | "avercos" | "acovercos" | "ahaversin"
-        | "ahacoversin" | "ahavercos" | "ahacovercos" | "aexsec" | "aexcsc" | "acrd" => 1,
+        | "acosh" | "atanh" | "acoth" | "asech" | "acsch" | "cis" | "exp" | "ln" | "log"
+        | "log2" | "gd" | "agd" | "versin" | "coversin" | "vercos" | "covercos" | "haversin"
+        | "hacoversin" | "havercos" | "hacovercos" | "exsec" | "excsc" | "aversin"
+        | "acoversin" | "avercos" | "acovercos" | "ahaversin" | "ahacoversin" | "ahavercos"
+        | "ahacovercos" | "aexsec" | "aexcsc" => 1,
         _ => return None,
     })
 }
@@ -8569,6 +8577,24 @@ fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
     let frame = it.frames.last().ok_or("param: not inside a function")?;
     Ok(integer(frame.args.len().into()))
+}
+
+/// `through`, with the `eps` this call was given, if any.
+fn through_eps(
+    it: &mut Interp,
+    name: &str,
+    x: Value,
+    eps: Option<&Value>,
+) -> Result<Value, String> {
+    let f = *it.builtins.get(name).ok_or("missing builtin")?;
+    let args: Vec<Value> = std::iter::once(x).chain(eps.cloned()).collect();
+    call(it, name, f, &args)
+}
+
+/// Another builtin of one argument, real or complex.
+fn through(it: &mut Interp, name: &str, x: Value) -> Result<Value, String> {
+    let f = *it.builtins.get(name).ok_or("missing builtin")?;
+    call(it, name, f, &[x])
 }
 
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
