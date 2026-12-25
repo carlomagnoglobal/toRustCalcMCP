@@ -5056,3 +5056,19 @@ fn test_complex_as_fractions() {
         "\"-1/2+3i/7\"\n\"4i/3\""
     );
 }
+
+#[test]
+fn test_any_value_as_association_index() {
+    assert_eq!(
+        render("mat m[2]={1,2}; a=assoc(); a[m]=5; a[list(1,2)]=6; size(a); a[m]; a[list(1,2)]"),
+        "2\n5\n6"
+    );
+}
+
+#[test]
+fn test_prefix_step_of_a_stepped_element() {
+    assert_eq!(
+        render("B = blk() = {3,4,8,8,5}; p = &B[2]; a = ++(*++p)++; a; B[3]"),
+        "9\n10"
+    );
+}

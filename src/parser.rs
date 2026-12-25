@@ -1464,6 +1464,12 @@ fn prefix_step(target: Expr, delta: i8) -> Result<Expr, String> {
             Ok(Expr::Block(vec![stepped, after]))
         }
         place if is_place(&place) => Ok(Expr::PlaceStep(Box::new(place), delta, true)),
+        // `++a[i]++`: step once by both, so that the place is found only once.
+        Expr::PlaceStep(place, after, false) => {
+            let both = Expr::PlaceStep(place, after.saturating_add(delta), false);
+            let first = Expr::Number(delta.to_string());
+            Ok(Expr::Binary(BinOp::Add, Box::new(both), Box::new(first)))
+        }
         target => {
             let Some(name) = assigned_name(&target).map(str::to_string) else {
                 return Err("expected variable after ++ or --".to_string());

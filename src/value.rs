@@ -39,10 +39,43 @@ pub fn sha1_digest(state: &sha1::Sha1) -> BigInt {
 }
 
 /// One index of an association element: calc allows any number of them.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub enum Atom {
     Num(Num),
     Str(String),
+    /// Any other value, told apart by how it is made up.
+    Other(String, Box<Value>),
+}
+
+impl Atom {
+    /// What indices are told apart and ordered by.
+    fn key(&self) -> (u8, Option<&Num>, &str) {
+        match self {
+            Atom::Num(n) => (0, Some(n), ""),
+            Atom::Str(s) => (1, None, s),
+            Atom::Other(text, _) => (2, None, text),
+        }
+    }
+}
+
+impl PartialEq for Atom {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Atom {}
+
+impl PartialOrd for Atom {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Atom {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
 }
 
 impl Atom {
@@ -50,7 +83,7 @@ impl Atom {
         match value {
             Value::Number(n) => Ok(Atom::Num(n.clone())),
             Value::Str(s) => Ok(Atom::Str(s.clone())),
-            _ => Err("an index must be a number or a string".to_string()),
+            _ => Ok(Atom::Other(format!("{value:?}"), Box::new(value.clone()))),
         }
     }
 
@@ -58,6 +91,7 @@ impl Atom {
         match self {
             Atom::Num(n) => Value::Number(n.clone()),
             Atom::Str(s) => Value::Str(s.clone()),
+            Atom::Other(_, value) => (**value).clone(),
         }
     }
 
