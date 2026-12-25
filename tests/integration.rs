@@ -3562,22 +3562,28 @@ fn test_inverse_versine_roundtrips() {
     assert_near(&it.eval_render("aversin(versin(0.5))").unwrap(), 0.5);
     assert_near(&it.eval_render("avercos(vercos(0.5))").unwrap(), 0.5);
     assert_near(&it.eval_render("acoversin(coversin(0.5))").unwrap(), 0.5);
-    assert_near(&it.eval_render("acovercos(covercos(0.5))").unwrap(), 0.5);
 }
 
 #[test]
 fn test_inverse_haversine_roundtrips() {
     let mut it = Interp::new();
     assert_near(&it.eval_render("ahaversin(haversin(0.5))").unwrap(), 0.5);
-    assert_near(&it.eval_render("ahavercos(havercos(0.5))").unwrap(), 0.5);
-    assert_near(
-        &it.eval_render("ahacoversin(hacoversin(0.5))").unwrap(),
-        0.5,
-    );
-    assert_near(
-        &it.eval_render("ahacovercos(hacovercos(0.5))").unwrap(),
-        0.5,
-    );
+}
+
+/// `calc`'s other four do not invert their functions, and the port gives the
+/// same values: pi/6, pi/6, pi/2 and pi/3.
+#[test]
+fn test_inverse_versines_as_calc() {
+    let mut it = Interp::new();
+    let pi = std::f64::consts::PI;
+    for (call, value) in [
+        ("acovercos(0.5)", pi / 6.0),
+        ("ahacoversin(0.5)", pi / 6.0),
+        ("ahavercos(0.5)", pi / 2.0),
+        ("ahacovercos(0.5)", pi / 3.0),
+    ] {
+        assert_near(&it.eval_render(call).unwrap(), value);
+    }
 }
 
 #[test]

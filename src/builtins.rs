@@ -4327,10 +4327,25 @@ fn f_acoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     through(it, "asin", y)
 }
 
-// acovercos: inverse of covercos(x) = 1 + sin(x)  =>  asin(x - 1)
+// calc's inverses of the last four versine variants are not inverses
+// everywhere: for real arguments from 0 to 2 it takes another formula than
+// outside them. This follows what `calc` 2.15.1.0 returns.
+fn near_one(x: &Value) -> bool {
+    matches!(x, Value::Number(n) if !n.is_negative() && *n <= Num::from_integer(2.into()))
+}
+
+/// `1 - k x`
+fn one_less(it: &mut Interp, x: &Value, k: i64) -> Result<Value, String> {
+    let times = it.binary_values(BinOp::Mul, x.clone(), integer(k.into()))?;
+    it.binary_values(BinOp::Sub, integer(1.into()), times)
+}
+
 fn f_acovercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("acovercos", a, 1)?;
-    let y = it.binary_values(BinOp::Sub, a[0].clone(), integer(1.into()))?;
+    let y = match near_one(&a[0]) {
+        true => one_less(it, &a[0], 1)?,
+        false => it.binary_values(BinOp::Sub, a[0].clone(), integer(1.into()))?,
+    };
     through(it, "asin", y)
 }
 
@@ -4342,28 +4357,31 @@ fn f_ahaversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     through(it, "acos", y)
 }
 
-// ahavercos: inverse of havercos(x) = (1 + cos(x))/2  =>  acos(2x - 1)
+// ahavercos: calc gives ahaversin's values
 fn f_ahavercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahavercos", a, 1)?;
-    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
-    let y = it.binary_values(BinOp::Sub, double, integer(1.into()))?;
+    let y = one_less(it, &a[0], 2)?;
     through(it, "acos", y)
 }
 
-// ahacoversin: inverse of hacoversin(x) = (1 - sin(x))/2  =>  asin(1 - 2x)
+// ahacoversin: asin(1 - x) from 0 to 2, asin(1 - 2x) elsewhere
 fn f_ahacoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahacoversin", a, 1)?;
-    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
-    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    let k = if near_one(&a[0]) { 1 } else { 2 };
+    let y = one_less(it, &a[0], k)?;
     through(it, "asin", y)
 }
 
-// ahacovercos: inverse of hacovercos(x) = (1 + sin(x))/2  =>  asin(2x - 1)
+// ahacovercos: acos(1 - x) from 0 to 2, asin(1 - 2x) elsewhere
 fn f_ahacovercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahacovercos", a, 1)?;
-    let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
-    let y = it.binary_values(BinOp::Sub, double, integer(1.into()))?;
-    through(it, "asin", y)
+    let (name, k) = if near_one(&a[0]) {
+        ("acos", 1)
+    } else {
+        ("asin", 2)
+    };
+    let y = one_less(it, &a[0], k)?;
+    through(it, name, y)
 }
 
 // aexsec: inverse of exsec(x) = sec(x) - 1  =>  asec(x + 1)
