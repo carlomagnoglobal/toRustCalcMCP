@@ -9,6 +9,7 @@ use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
 use crate::place::{Access, Place, Root};
+use crate::scan::{self, Scanned};
 use crate::value::Atom;
 use crate::value::Value;
 use num_traits::{ToPrimitive, Zero};
@@ -686,6 +687,49 @@ impl Interp {
         }
     }
 
+    /// `fscanf(file, format, a, b, ..)`: read into the variables, returning
+    /// how many were assigned, or null at the end of the file.
+    fn fscanf_into(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let [file, format, targets @ ..] = args else {
+            return Err("fscanf: expected (file, format, ..)".to_string());
+        };
+        let Value::File(fd) = self.eval(file)? else {
+            return Err("E_FSCANF_1".to_string());
+        };
+        let Value::Str(format) = self.eval(format)? else {
+            return Err("E_FSCANF_2".to_string());
+        };
+        let slot = usize::try_from(fd - 3)
+            .ok()
+            .filter(|&i| i < self.open_files.len() && self.file_modes[i].read)
+            .ok_or("E_FSCANF_3")?;
+        let (path, position) = self.open_files[slot].clone();
+        let input = std::fs::read(path).map_err(|e| format!("fscanf: {e}"))?;
+        let position = usize::try_from(position).unwrap_or(usize::MAX);
+        if position >= input.len() {
+            return Ok(Value::Null);
+        }
+        let (found, reached) = scan::scan(&input, position, format.as_bytes(), targets.len());
+        self.open_files[slot].1 = reached as u64;
+        let count = found.len();
+        for (target, value) in targets.iter().zip(found) {
+            let value = match value {
+                Scanned::Text(bytes) => Value::Str(String::from_utf8_lossy(&bytes).into_owned()),
+                Scanned::Position(at) => Value::Number(Num::from_integer(at.into())),
+                Scanned::Number(text) => {
+                    let mut value = Value::Null;
+                    for statement in crate::parser::parse(&text)? {
+                        value = self.eval(&statement)?;
+                    }
+                    value
+                }
+            };
+            let place = self.resolve(target)?;
+            self.store(&place, value)?;
+        }
+        Ok(Value::Number(Num::from_integer(count.into())))
+    }
+
     /// `quomod(x, y, q, r[, rnd])`: store the quotient and remainder in the
     /// variables `q` and `r`; 1 if the remainder is nonzero.
     fn quomod_into(&mut self, args: &[Expr]) -> Result<Value, String> {
@@ -1309,6 +1353,11 @@ impl Interp {
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
             {
                 self.quomod_into(args)
+            }
+            Expr::Call(name, args)
+                if name == "fscanf" && args.len() > 2 && args[2..].iter().all(writable) =>
+            {
+                self.fscanf_into(args)
             }
             // `d2dms(x, d, m, s[, rnd])` and relatives store the parts.
             Expr::Call(name, args)

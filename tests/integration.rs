@@ -2238,8 +2238,11 @@ fn test_fprintf_output() {
     let result = it
         .eval_render("fprintf(3, \"%s %s\", \"hello\", \"world\")")
         .unwrap();
-    // Should return number of bytes written (11 for "hello world")
-    assert!(result.trim().parse::<i64>().unwrap_or(0) > 0);
+    // As in calc, nothing comes back.
+    assert_eq!(result, "");
+    it.eval_render("fclose(3)").unwrap();
+    let written = std::fs::read_to_string("/tmp/test_fprintf.txt").unwrap();
+    assert_eq!(written, "hello world");
 }
 
 #[test]
@@ -4985,4 +4988,18 @@ fn test_logarithm_digits_and_reciprocals_of_division_by_zero() {
         render("e = 1/0\nx = 1/e; y = inverse(e); z = e^-3\nx; y; z"),
         "0\n0\n0"
     );
+}
+
+#[test]
+fn test_fscanf_into_variables() {
+    let path = std::env::temp_dir().join("rcalc_test_fscanf");
+    let code = format!(
+        "f = fopen(\"{}\", \"w+\"); fputs(f, \"ab|12.5 7/3\"); rewind(f);\n\
+         n = fscanf(f, \"%[^|]%*c%f and\", a, b); n; a; b\n\
+         rewind(f); fscanf(f, \"%3c%n %*s %r\", c, m, d); c; m; d",
+        path.display()
+    );
+    let out = render(&code);
+    std::fs::remove_file(&path).ok();
+    assert_eq!(out, "2\nab\n12.5\n3\nab|\n3\n~2.33333333333333333333");
 }

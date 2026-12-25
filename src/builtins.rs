@@ -3578,9 +3578,8 @@ fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => write_file("fprintf", it, fd, output.as_bytes())?,
     }
 
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        output.len() as i64
-    ))))
+    // As in calc, writing gives nothing.
+    Ok(Value::Null)
 }
 
 // Read formatted data from file (simplified scanf)

@@ -16,6 +16,7 @@ pub mod octets;
 pub mod parser;
 pub mod place;
 pub mod rand;
+pub mod scan;
 pub mod value;
 
 /// Run `f` on a thread whose stack is large enough for the evaluator's deepest
