@@ -19,3 +19,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Note on the original calc
+
+This project is a Rust port of calc, the C-style arbitrary precision calculator.
+calc was initially written by David I. Bell; Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work and help text. This port owes
+its design and behaviour to them. See https://github.com/lcn2/calc.
+
+calc is licensed under the GNU Lesser General Public License, version 2.1. The
+MIT License above covers this port's own code only. It does not relicense calc,
+or anything copied or derived from calc's source code, which stays under LGPL-2.1
+and must say so where it appears. The files under tests/upstream/ are calc's own
+and keep their licenses (see tests/upstream/README.md). This project is not
+endorsed by calc's authors.

@@ -10,7 +10,9 @@ Keep finished-work history out of this file: git has it.
 ## 1. What this project is
 
 `toRustCalcMCP` is a Rust port of [`calc`](https://github.com/lcn2/calc)
-(Landon Curt Noll's arbitrary-precision calculator). One engine, three binaries:
+(the arbitrary-precision calculator first written by David I. Bell and maintained
+by Landon Curt Noll). The aim is **every calc feature, plus this port's own
+extensions**. One engine, three binaries:
 
 - **`rcalc`** — a calc-compatible command-line calculator.
 - **`toRustCalcMCP --mcp`** — an MCP server speaking JSON-RPC 2.0 over stdio.
@@ -96,9 +98,13 @@ The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
 - **calc is the reference.** Check behaviour against an installed `calc`
   (`calc -q -p`, `calc help NAME`). Where it rounds less accurately than it
   could, the port follows it (complex inverse sines and cosines, for example).
-- **Licence: this port is MIT; calc is LGPL-2.1.** Never copy calc's source code
-  or constants. Work from its help and its output. The vendored files under
-  `tests/upstream/` keep their own licences: **do not edit them**.
+- **Licence: this port is MIT; calc is LGPL-2.1.** calc's source may be read to
+  learn how it behaves. Write the Rust from that understanding: do not copy or
+  translate calc's code or help text. Values calc needs for identical results may
+  be used, with a comment naming their source. Porting code itself needs the
+  owner's decision first, as such a file would stay under LGPL-2.1. Keep the
+  credit to calc's authors. The files under `tests/upstream/` keep their own
+  licences: **do not edit them**.
 - **Never commit RAND's digits.** `rand()` with calc's default table reads the
   user's own copy, named by `RCALC_RAND_DIGITS`.
 - **Errors are `Result<_, String>`** with lowercase, readable messages. No panics

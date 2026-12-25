@@ -4,8 +4,9 @@
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 [![Crates.io](https://img.shields.io/badge/crates.io-toRustCalcMCP-brightgreen)](https://crates.io/crates/toRustCalcMCP)
 
-A Rust port of [`calc`](https://github.com/lcn2/calc) (Landon Curt Noll's
-arbitrary-precision calculator) that works as:
+A Rust port of [`calc`](https://github.com/lcn2/calc), the arbitrary-precision
+calculator first written by David I. Bell and maintained by Landon Curt Noll. It
+works as:
 
 - **`rcalc`** — a calc-compatible command-line calculator
 - **Web REPL** — browser-based interactive calculator
@@ -240,12 +241,19 @@ for incremental, additive expansion:
 
 The architecture is stable; adding more functions is straightforward.
 
+## In honor of calc
+
+calc was initially written by **David I. Bell**. **Landon Curt Noll** maintains
+it, and **Ernest Bowen** contributed much of its numeric work and help text, with
+others credited in `calc help credit`. This port exists because of their work.
+
+The aim of the port is to run every feature of calc, and to add features of its
+own on top. It is not there yet: [`BACKLOG.md`](BACKLOG.md) lists what is missing.
+
 ## License
 
 This port is released under the [MIT License](LICENSE).
 
-The original [`calc`](https://github.com/lcn2/calc) is licensed under LGPL-2.1.
-Its test suite, included unmodified in [`tests/upstream/`](tests/upstream/),
-keeps that license (see `tests/upstream/COPYING-LGPL`) and is not covered by MIT.
-
-# Test CI workflow
+The original [`calc`](https://github.com/lcn2/calc) is licensed under LGPL-2.1,
+and the MIT License does not cover it. Its test suite, vendored in
+`tests/upstream/`, keeps calc's licenses (see `tests/upstream/COPYING-LGPL`).
