@@ -12,7 +12,7 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
 - All 350 builtins of calc, its statements, config names and options are present.
 - 4,245 calls of real and complex functions gave calc's result to the last digit.
 - Code and error texts taken from calc are in `src/calc/`, under LGPL-2.1.
-- Branch `calc-full-features`, not pushed. Workflows are off until January 2027.
+- Workflows are off until January 2027.
 - Latest release: `v0.8.0`; 0.9.0 is not tagged.
 
 ## Where it still differs from calc
