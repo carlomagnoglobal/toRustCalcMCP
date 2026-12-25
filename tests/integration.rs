@@ -3759,7 +3759,10 @@ fn test_copy_cmp_swap_test_null() {
     assert_eq!(it.eval_render("cmp(2, 3)").unwrap(), "-1");
     assert_eq!(it.eval_render("cmp(\"b\", \"a\")").unwrap(), "1");
     assert_eq!(it.eval_render("cmp(list(1,2), list(1,2))").unwrap(), "0");
-    assert_eq!(it.eval_render("swap(1, 2)").unwrap(), "Error E_SWAP_3");
+    assert_eq!(
+        it.eval_render("x = swap(1, 2); x").unwrap(),
+        "Error E_SWAP_3"
+    );
     assert_eq!(it.eval_render("test(5)").unwrap(), "1");
     assert_eq!(it.eval_render("test(0)").unwrap(), "0");
     assert_eq!(it.eval_render("test(\"\")").unwrap(), "0");
