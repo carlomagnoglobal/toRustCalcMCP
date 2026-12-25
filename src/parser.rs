@@ -782,9 +782,11 @@ impl Parser {
         }
     }
 
-    /// A loop or branch body; a bare `;` is an empty one.
+    /// A loop or branch body; a bare `;` is an empty one. As in calc, so is
+    /// a line that ends first, outside all brackets: what follows it is the
+    /// next statement, not the body.
     fn parse_body(&mut self) -> Result<Expr, String> {
-        if self.peek() == Some(&Tok::Semicolon) {
+        if self.new_line() || self.peek() == Some(&Tok::Semicolon) {
             return Ok(Expr::Block(Vec::new()));
         }
         self.parse_statement()

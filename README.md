@@ -95,6 +95,9 @@ operator precedence (`-7^2` is `-49`), and `c ? a : b`. `^` with a fractional or
 complex exponent gives the principal value to within epsilon. As in calc, a
 braced function returns nothing unless it says `return`.
 
+Outside all brackets, a new line ends the statement, as in `calc`: keep the body
+of `if`, `while`, `for` or `else`, or its opening `{`, on the same line.
+
 Strings take calc's operators: `+` joins, `-` joins the reverse, `*` and `/` by
 a number repeat or cut, `|`, `&`, `~`, `\`, `<<`, `>>` and `#` work on the bits,
 and `s[i]` reads or writes one octet.
