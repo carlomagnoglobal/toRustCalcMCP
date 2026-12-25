@@ -54,7 +54,7 @@ rcalc
 ```bash
 rcalc 'sin(pi()/6)'        # 0.5
 rcalc 'gcd(462, 1071)'     # 21
-rcalc 'fact(10)'      # error: undefined function: fact()
+rcalc 'fact(10)'      # Function "fact" is undefined
 rcalc 'sqrt(2)'            # 1.4142135623730950488
 rcalc 'isprime(1000003)'   # 1
 ```

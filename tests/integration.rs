@@ -1613,7 +1613,7 @@ fn test_errmax_set_and_get() {
     // No limit unless one is set; `rcalc` starts with calc's 20.
     let result = it.eval_render("errmax(5)").unwrap();
     assert_eq!(result.trim(), "-1");
-    assert_eq!(rcalc(&["-q", "errmax()"], "").0, "20\n");
+    assert_eq!(rcalc(&["-q", "-p", "errmax()"], "").0, "20\n");
 }
 
 #[test]
@@ -3787,7 +3787,7 @@ fn test_fgetfield_fgetstr_fgetfile() {
         it.eval_render("fgetstr(fd)").unwrap(),
         "\"\nsecond line\n\""
     );
-    assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "\"\"");
+    assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "");
     assert_eq!(it.eval_render("ftell(fd)").unwrap(), "24");
     assert_eq!(it.eval_render("ferror(fd)").unwrap(), "0");
     assert_eq!(it.eval_render("isatty(fd)").unwrap(), "0");
@@ -4769,7 +4769,7 @@ fn test_script_statements() {
     );
     // Script conveniences.
     assert_eq!(render("v = 4; print \"v =\" v,, 1"), "v =4  1");
-    assert_eq!(render("{ 1;; 2; }"), "2");
+    assert_eq!(render("{ 1;; 2; }"), "1\n2");
     assert_eq!(
         render("a = newerror(\"x\"); newerror(\"x\") == a; ismult(0, 0)"),
         "1\n1"
@@ -4967,7 +4967,7 @@ fn test_octets_of_a_block() {
     assert_eq!(render(&format!("{setup} isoctet(B[0])")), "1");
     assert_eq!(
         render(&format!("{setup} strprintf(\"%s|%c\", B[0], B[0])")),
-        "\"AB|A\""
+        "\"AB|AB\""
     );
 }
 
@@ -5446,10 +5446,10 @@ fn rcalc(args: &[&str], input: &str) -> (String, i32) {
 #[test]
 fn test_command_line_options_follow_calc() {
     for (args, input, output, status) in [
-        (&["-q", "2", "+", "3"][..], "", "5\n", 0),
+        (&["-q", "2", "+", "3"][..], "", "\t5\n", 0),
         // The port's own: arguments that are no single text run one by one.
-        (&["-q", "1+1", "2+2"], "", "2\n4\n", 0),
-        (&["-q", "-m", "frac", "1/3"], "", "1/3\n", 0),
+        (&["-q", "1+1", "2+2"], "", "\t2\n\t4\n", 0),
+        (&["-q", "-m", "frac", "1/3"], "", "\t1/3\n", 0),
         (&["-qp"], "print 1\nxx\nprint 2\n", "1\n", 1),
         (&["-q", "-c", "-p"], "print 1\nxx\nprint 2\n", "1\n2\n", 0),
         (
@@ -5471,7 +5471,7 @@ fn test_command_line_options_follow_calc() {
         (
             &["-q", "-m", "4", "rm(\"/no/such\")"],
             "",
-            "Error E_RM_1\n",
+            "\tError E_RM_1\n",
             0,
         ),
         (&["-q", "-m", "4", "mkdir(\"/no/such\")"], "", "", 1),
@@ -5484,7 +5484,7 @@ fn test_command_line_options_follow_calc() {
         (
             &["-q", "-m", "4", "cp(\"/etc/hostname\", \"/no/b\")"],
             "",
-            "Error E_CP_1\n",
+            "\tError E_CP_1\n",
             0,
         ),
         (&["-q", "-m", "4", "write x"], "", "", 1),
@@ -5867,6 +5867,6 @@ fn test_fputc_and_system_follow_calc() {
     );
     std::fs::remove_file(&path).ok();
     if cfg!(unix) {
-        assert_eq!(rcalc(&["-q", "system(\"exit 3\")"], "").0, "768\n");
+        assert_eq!(rcalc(&["-q", "-p", "system(\"exit 3\")"], "").0, "768\n");
     }
 }

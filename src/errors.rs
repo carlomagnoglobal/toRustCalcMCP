@@ -116,8 +116,18 @@ pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
     }
     let number = |v: &Value| matches!(v, Value::Number(_));
     let integer = |v: &Value| matches!(v, Value::Number(n) if n.is_integer());
+    let text = |v: &Value| matches!(v, Value::Str(_));
     // Which argument is at fault, counting from one.
     let position = match site {
+        // The first is a file, whatever else is wrong; or two texts, the
+        // second a way to open it.
+        "FPUTS" | "FPUTC" | "FREOPEN" | "FSEEK" | "UNGETC" | "FPUTSTR" | "FPRINTF"
+            if !matches!(args.first(), Some(Value::File(_))) =>
+        {
+            Some(1)
+        }
+        "FPUTS" | "FREOPEN" => Some(2),
+        "FOPEN" => Some(if args.iter().all(text) { 2 } else { 1 }),
         "SEARCH" | "RSEARCH" => {
             let text = |v: &Value| matches!(v, Value::Str(_));
             let wrong = |(at, v): &(usize, &Value)| match at {

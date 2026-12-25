@@ -408,35 +408,11 @@ fn square_root(x: &Num, y: &Num, fine: &Num) -> Result<(Num, Num, bool), String>
 // Nth root
 fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("root", a, 2, 3)?;
-    if let Value::Complex(..) = &a[0] {
-        // The principal root, as a power.
-        let degree = int(a, 1)?;
-        if !degree.is_positive() {
-            return Err("root: n must be positive".to_string());
-        }
-        let eps = match a.len() {
-            3 => n(a, 2)?.abs(),
-            _ => it.epsilon(),
-        };
-        if eps.is_zero() {
-            return Err("root: eps must not be zero".to_string());
-        }
-        let exponent = Value::Number(Num::new(BigInt::from(1), degree));
-        let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
-        let saved = std::mem::replace(&mut it.cfg.epsilon, fine);
-        let power = it.binary_values(BinOp::Pow, a[0].clone(), exponent);
-        it.cfg.epsilon = saved;
-        let round = |x: &Num| number::round_to_epsilon(x, &eps);
-        return Ok(match power? {
-            Value::Complex(re, im) if !round(&im).is_zero() => {
-                Value::Complex(round(&re), round(&im))
-            }
-            Value::Complex(re, _) | Value::Number(re) => Value::Number(round(&re)),
-            other => other,
-        });
+    let z = parts("root", &a[0])?;
+    let degree = int(a, 1)?;
+    if !degree.is_positive() {
+        return Err("root: n must be positive".to_string());
     }
-    let x = n(a, 0)?;
-    let degree = int(a, 1)?.to_i64().ok_or("root: n out of range")?;
     let eps = match a.len() {
         3 => n(a, 2)?.abs(),
         _ => it.epsilon(),
@@ -444,19 +420,24 @@ fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if eps.is_zero() {
         return Err("root: eps must not be zero".to_string());
     }
-    if degree < 0 {
-        return Err("root: n must be positive".to_string());
+    let mode = config_mode(it, "triground");
+    crate::calc::complex::root(&z, &degree, &eps, mode).map(from_parts)
+}
+
+/// A number as its real and imaginary parts.
+fn parts(name: &str, v: &Value) -> Result<(Num, Num), String> {
+    match v {
+        Value::Number(n) => Ok((n.clone(), Num::zero())),
+        Value::Complex(re, im) => Ok((re.clone(), im.clone())),
+        _ => Err(format!("{name}: not a number")),
     }
-    if !x.is_negative() || degree < 2 {
-        return Ok(Value::Number(number::root(x, degree, &eps)?));
+}
+
+fn from_parts((re, im): (Num, Num)) -> Value {
+    match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
     }
-    // The principal root, at an angle of pi/n.
-    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
-    let size = number::root(&-x, degree, &fine)?;
-    let angle = number::pi_to(&fine) / Num::from_integer(BigInt::from(degree));
-    let re = number::round_to_epsilon(&(&size * number::cos(&angle, &fine)?), &eps);
-    let im = number::round_to_epsilon(&(&size * number::sin(&angle, &fine)?), &eps);
-    Ok(Value::Complex(re, im))
 }
 
 // Cube root
@@ -3297,6 +3278,7 @@ fn write_file(name: &str, it: &mut Interp, fd: i64, bytes: &[u8]) -> Result<(), 
             file.stream_position()
         })
         .map_err(|e| format!("{name}: cannot write to {path}: {e}"))?;
+    it.pushed.remove(&idx);
     it.open_files[idx].1 = end;
     Ok(())
 }
@@ -3351,43 +3333,48 @@ fn f_fputstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fgetstr", a, 1)?;
-    let fd = fd_arg("fgetstr", a)?;
-    let idx = fd_index("fgetstr", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetstr: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("");
-    if rest.is_empty() {
+    // A string ends at a NUL, which fputstr writes, or at end of file.
+    read_until("fgetstr", it, a, 0, false)
+}
+
+/// What comes next in an open file: first what `ungetc` put back.
+fn reader(name: &str, it: &Interp, idx: usize) -> Result<impl std::io::BufRead, String> {
+    let (path, at) = &it.open_files[idx];
+    let back = it.pushed_back(idx).to_vec();
+    let mut file = File::open(path).map_err(|e| format!("{name}: cannot read {path}: {e}"))?;
+    file.seek(SeekFrom::Start(at + back.len() as u64))
+        .map_err(|e| format!("{name}: {e}"))?;
+    Ok(std::io::Cursor::new(back).chain(std::io::BufReader::new(file)))
+}
+
+/// The octets of the file `a[0]` up to `end`, which is kept if asked for;
+/// null at the end of the file.
+fn read_until(
+    name: &str,
+    it: &mut Interp,
+    a: &[Value],
+    end: u8,
+    keep: bool,
+) -> Result<Value, String> {
+    argc(name, a, 1)?;
+    let fd = fd_arg(name, a)?;
+    let idx = fd_index(name, it, fd)?;
+    let mut text = Vec::new();
+    reader(name, it, idx)?
+        .read_until(end, &mut text)
+        .map_err(|e| format!("{name}: {e}"))?;
+    if text.is_empty() {
         return Ok(Value::Null);
     }
-    // A string ends at a NUL, which fputstr writes, or at end of file.
-    let (line, advance) = match rest.find('\0') {
-        Some(nl) => (&rest[..nl], nl + 1),
-        None => (rest, rest.len()),
-    };
-    it.open_files[idx].1 = pos + advance as u64;
-    Ok(Value::Str(line.to_string().into()))
+    it.advance(idx, text.len());
+    if !keep && text.last() == Some(&end) {
+        text.pop();
+    }
+    Ok(Value::text(String::from_utf8_lossy(&text)))
 }
 
 fn f_fgetline(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fgetline", a, 1)?;
-    let fd = fd_arg("fgetline", a)?;
-    let idx = fd_index("fgetline", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetline: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("");
-    if rest.is_empty() {
-        return Ok(Value::Null);
-    }
-    // The next line, without its newline.
-    let (line, advance) = match rest.find('\n') {
-        Some(nl) => (&rest[..nl], nl + 1),
-        None => (rest, rest.len()),
-    };
-    it.open_files[idx].1 = pos + advance as u64;
-    Ok(Value::Str(line.to_string().into()))
+    read_until("fgetline", it, a, b'\n', false)
 }
 
 // fgetfield(fd): next whitespace-delimited token, advancing the position
@@ -3395,20 +3382,21 @@ fn f_fgetfield(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfield", a, 1)?;
     let fd = fd_arg("fgetfield", a)?;
     let idx = fd_index("fgetfield", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetfield: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("");
-    let skipped = rest.len() - rest.trim_start().len();
-    let token_area = &rest[skipped..];
-    if token_area.is_empty() {
+    let (mut used, mut field) = (0, Vec::new());
+    for octet in reader("fgetfield", it, idx)?.bytes() {
+        let octet = octet.map_err(|e| format!("fgetfield: {e}"))?;
+        match octet.is_ascii_whitespace() {
+            true if !field.is_empty() => break,
+            true => {}
+            false => field.push(octet),
+        }
+        used += 1;
+    }
+    if field.is_empty() {
         return Ok(Value::Null);
     }
-    let token_len = token_area
-        .find(char::is_whitespace)
-        .unwrap_or(token_area.len());
-    it.open_files[idx].1 = pos + (skipped + token_len) as u64;
-    Ok(Value::Str(token_area[..token_len].to_string().into()))
+    it.advance(idx, used);
+    Ok(Value::text(String::from_utf8_lossy(&field)))
 }
 
 // fgetfile(fd): everything from the current position to EOF
@@ -3416,12 +3404,15 @@ fn f_fgetfile(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfile", a, 1)?;
     let fd = fd_arg("fgetfile", a)?;
     let idx = fd_index("fgetfile", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetfile: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("").to_string();
-    it.open_files[idx].1 = content.len() as u64;
-    Ok(Value::Str(rest.into()))
+    let mut rest = Vec::new();
+    reader("fgetfile", it, idx)?
+        .read_to_end(&mut rest)
+        .map_err(|e| format!("fgetfile: {e}"))?;
+    if rest.is_empty() {
+        return Ok(Value::Null);
+    }
+    it.advance(idx, rest.len());
+    Ok(Value::text(String::from_utf8_lossy(&rest)))
 }
 
 // fpathopen(name, mode [, searchpath]): open name, searching a ':'-separated
@@ -3500,10 +3491,32 @@ fn f_ungetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("ungetc", a, 1, 2)?;
     let fd = fd_arg("ungetc", a)?;
     let idx = fd_index("ungetc", it, fd)?;
-    if it.open_files[idx].1 > 0 {
-        it.open_files[idx].1 -= 1;
+    // The port's own: without a character the last one read is put back.
+    let octet = a.get(1).map(|v| octet_of("UNGETC", v)).transpose()?;
+    // As in calc, not before anything has been read.
+    let at = it.open_files[idx].1;
+    if at == 0 {
+        return Err("E_UNGETC_3".to_string());
     }
-    Ok(Value::Number(Num::zero()))
+    if let Some(octet) = octet {
+        let mut back = vec![octet];
+        back.extend(it.pushed_back(idx));
+        it.pushed.insert(idx, (at - 1, back));
+    }
+    it.open_files[idx].1 = at - 1;
+    Ok(Value::Null)
+}
+
+/// The first octet of a string, or the last of a whole number.
+fn octet_of(site: &str, given: &Value) -> Result<u8, String> {
+    match given {
+        Value::Str(text) => Ok(text.bytes().next().unwrap_or(0)),
+        Value::Number(n) if n.is_integer() => {
+            let last = n.numer().magnitude() % 256u32;
+            Ok(last.to_u8().unwrap_or(0))
+        }
+        _ => Err(format!("E_{site}_2")),
+    }
 }
 
 /// Whether `-m` lets a builtin change files.
@@ -3556,52 +3569,19 @@ fn f_fclose(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Read a line from a file
 fn f_fgets(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fgets", a, 1)?;
-    let fd = fd_arg("fgets", a)?;
-    let idx = fd_index("fgets", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let line = File::open(&path)
-        .and_then(|mut file| {
-            file.seek(SeekFrom::Start(pos))?;
-            let mut line = Vec::new();
-            std::io::BufReader::new(file).read_until(b'\n', &mut line)?;
-            Ok(line)
-        })
-        .map_err(|e| format!("fgets: cannot read {path}: {e}"))?;
-    if line.is_empty() {
-        return Ok(Value::Null);
-    }
-    it.open_files[idx].1 = pos + line.len() as u64;
-    Ok(Value::Str(
-        String::from_utf8_lossy(&line).into_owned().into(),
-    ))
+    read_until("fgets", it, a, b'\n', true)
 }
 
 // Read a character from a file
 fn f_fgetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetc", a, 1)?;
     let fd = fd_arg("fgetc", a)?;
-
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fgetc: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fgetc: file not open".to_string());
-    }
-
-    let (path, pos) = it.open_files[idx].clone();
-    let mut file = File::open(&path).map_err(|e| format!("fgetc: cannot read {}: {}", path, e))?;
-
-    file.seek(SeekFrom::Start(pos))
-        .map_err(|e| format!("fgetc: seek error: {}", e))?;
-
-    let mut buf = [0; 1];
-    match file.read_exact(&mut buf) {
-        Ok(_) => {
-            it.open_files[idx].1 = pos + 1;
-            Ok(Value::Str(char::from(buf[0]).to_string().into()))
+    let idx = fd_index("fgetc", it, fd)?;
+    let mut octet = [0; 1];
+    match reader("fgetc", it, idx)?.read_exact(&mut octet) {
+        Ok(()) => {
+            it.advance(idx, 1);
+            Ok(Value::text(char::from(octet[0]).to_string()))
         }
         Err(_) => Ok(Value::Null),
     }
@@ -3625,15 +3605,9 @@ fn f_fputs(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fputc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fputc", a, 2)?;
     let fd = fd_arg("fputc", a)?;
-    // As in calc: the first octet of a string, or the last of a number.
     let byte = match &a[1] {
-        Value::Str(text) => text.bytes().next().unwrap_or(0),
         Value::Null => 0,
-        Value::Number(n) if n.is_integer() => {
-            let last = n.numer().magnitude() % 256u32;
-            last.to_u8().unwrap_or(0)
-        }
-        _ => return Err("E_FPUTC_2".to_string()),
+        given => octet_of("FPUTC", given)?,
     };
     write_file("fputc", it, fd, &[byte])?;
     Ok(Value::Null)
@@ -3782,6 +3756,7 @@ fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     // Without arguments every open file, and otherwise each one given.
     if a.is_empty() {
+        it.pushed.clear();
         for file in &mut it.open_files {
             file.1 = 0;
         }
@@ -3804,6 +3779,7 @@ fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("rewind: file not open".to_string());
     }
 
+    it.pushed.remove(&idx);
     it.open_files[idx].1 = 0; // Reset position to 0
     Ok(Value::Null)
 }
@@ -3821,31 +3797,14 @@ fn f_fread(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let fd = fd_arg("fread", a)?;
     let size = int(a, 1)?.to_usize().ok_or("fread: size out of range")?;
 
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fread: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fread: file not open".to_string());
-    }
-
-    let (path, pos) = it.open_files[idx].clone();
-    let mut file = File::open(&path).map_err(|e| format!("fread: cannot read {}: {}", path, e))?;
-
-    file.seek(SeekFrom::Start(pos))
-        .map_err(|e| format!("fread: seek error: {}", e))?;
-
-    let mut buf = vec![0; size];
-    match file.read(&mut buf) {
-        Ok(n) => {
-            it.open_files[idx].1 = pos + n as u64;
-            // Return the bytes as a string
-            let data_str = String::from_utf8_lossy(&buf[..n]).to_string();
-            Ok(Value::Str(data_str.into()))
-        }
-        Err(e) => Err(format!("fread: read error: {}", e)),
-    }
+    let idx = fd_index("fread", it, fd)?;
+    let mut data = Vec::new();
+    reader("fread", it, idx)?
+        .take(size as u64)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("fread: {e}"))?;
+    it.advance(idx, data.len());
+    Ok(Value::text(String::from_utf8_lossy(&data)))
 }
 
 // Write bytes to file
@@ -3914,6 +3873,7 @@ fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         }
     };
 
+    it.pushed.remove(&idx);
     it.open_files[idx].1 = new_pos;
     Ok(Value::Null)
 }
@@ -5991,11 +5951,6 @@ fn f_mne(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // power(x, y [, eps]): x^y; non-integer exponents via exp(y ln x) to epsilon
 fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("power", a, 2, 3)?;
-    let parts = |v: &Value| match v {
-        Value::Number(n) => Ok((n.clone(), Num::zero())),
-        Value::Complex(r, i) => Ok((r.clone(), i.clone())),
-        _ => Err("power: not a number".to_string()),
-    };
     let eps = match a.get(2) {
         Some(_) => n(a, 2)?.abs(),
         None => it.epsilon(),
@@ -6003,23 +5958,9 @@ fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if eps.is_zero() {
         return Err("power: eps must not be zero".to_string());
     }
-    let (x, y) = (parts(&a[0])?, parts(&a[1])?);
-    let saved = std::mem::replace(&mut it.cfg.epsilon, eps.clone());
-    let result = it.power_of(x, y);
-    it.cfg.epsilon = saved;
-    let round = |x: &Num| number::round_to_epsilon(x, &eps);
-    Ok(match result? {
-        Value::Number(v) => Value::Number(round(&v)),
-        Value::Complex(r, i) => {
-            let (r, i) = (round(&r), round(&i));
-            if i.is_zero() {
-                Value::Number(r)
-            } else {
-                Value::Complex(r, i)
-            }
-        }
-        other => other,
-    })
+    let (x, y) = (parts("power", &a[0])?, parts("power", &a[1])?);
+    let mode = config_mode(it, "triground");
+    crate::calc::complex::power(&x, &y, &eps, mode).map(from_parts)
 }
 
 // poly: poly(coeff_list, x) evaluates sum(c[i]*x^i);
@@ -6081,8 +6022,8 @@ fn f_polar(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     } else {
         it.epsilon()
     };
-    let re = r * &number::cos(theta, &eps)?;
-    let im = r * &number::sin(theta, &eps)?;
+    let mode = config_mode(it, "triground");
+    let (re, im) = crate::calc::complex::polar(r, theta, &eps, mode)?;
     if im.is_zero() {
         Ok(Value::Number(re))
     } else {
@@ -7702,29 +7643,19 @@ fn format_printf(cfg: &crate::config::Config, format: &str, args: &[Value]) -> S
             out.push(c);
             continue;
         }
-        let mut spec = String::from("%");
-        let mut left = false;
-        while let Some(flag) = chars.next_if(|c| "-+ #0".contains(*c)) {
-            left |= flag == '-';
-            spec.push(flag);
-        }
-        let width = format_count(&mut chars, &mut spec).unwrap_or(0);
-        let precision = chars.next_if_eq(&'.').map(|dot| {
-            spec.push(dot);
-            format_count(&mut chars, &mut spec).unwrap_or(0)
-        });
+        let left = chars.next_if_eq(&'-').is_some();
+        let width = format_count(&mut chars).unwrap_or(0);
+        let precision = chars
+            .next_if_eq(&'.')
+            .map(|_| format_count(&mut chars).unwrap_or(0));
+        chars.next_if_eq(&'l');
+        // As in calc, a format that breaks off prints nothing.
         let Some(conversion) = chars.next() else {
-            out.push_str(&spec);
             break;
         };
-        if conversion == '%' {
-            out.push('%');
-            continue;
-        }
-        if !"dfsgercxob".contains(conversion) {
-            // Unknown conversion: keep the text.
-            spec.push(conversion);
-            out.push_str(&spec);
+        if !"dfsgercxobn".contains(conversion) {
+            // `%%`, and any other letter, stands for itself.
+            out.push(conversion);
             continue;
         }
         // As in calc, a conversion with no argument left prints nothing.
@@ -7743,13 +7674,9 @@ fn format_printf(cfg: &crate::config::Config, format: &str, args: &[Value]) -> S
 }
 
 /// Read a width or precision, capped so that it cannot exhaust memory.
-fn format_count(
-    chars: &mut std::iter::Peekable<std::str::Chars>,
-    spec: &mut String,
-) -> Option<usize> {
+fn format_count(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<usize> {
     let mut value = None;
     while let Some(d) = chars.next_if(char::is_ascii_digit) {
-        spec.push(d);
         let d = d as usize - '0' as usize;
         value = Some((value.unwrap_or(0) * 10 + d).min(10_000));
     }
@@ -7808,11 +7735,10 @@ fn format_value(
         Value::Number(x) if conversion == 'e' && !x.is_zero() => {
             crate::value::scientific(x, &cfg, 1)
         }
-        Value::Number(x) if conversion == 'c' && x.is_integer() => x
-            .numer()
-            .to_u32()
-            .and_then(char::from_u32)
-            .map_or_else(String::new, String::from),
+        Value::Number(_) if conversion == 'n' => {
+            cfg.mode = Mode::Eng;
+            value.render(&cfg)
+        }
         Value::Block(b) if conversion == 's' => b.text_from(0),
         Value::Block(b) if conversion == 'c' => b.text_from(0).chars().take(1).collect(),
         Value::Number(x) if conversion == 'f' => crate::value::decimal_text(x, &cfg),
@@ -8977,34 +8903,6 @@ fn arity_before_eps(name: &str) -> Option<usize> {
     })
 }
 
-/// Call a builtin without `eps`, turning to complex arithmetic if the argument
-/// or the result is complex.
-fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
-    let z = match a {
-        // These are quotients of rounded logarithms, and are not rounded.
-        _ if matches!(name, "log" | "log2" | "logn") => None,
-        [Value::Complex(re, im)] => Some((re.clone(), im.clone())),
-        [Value::Number(x)] if crate::complex::leaves_reals(name, x) => {
-            Some((x.clone(), Num::zero()))
-        }
-        _ => None,
-    };
-    let eps = it.epsilon();
-    match z.and_then(|(re, im)| crate::complex::apply(name, &re, &im, &eps)) {
-        Some(result) => {
-            let (re, im) = result?;
-            let re = number::round_to_epsilon(&re, &eps);
-            let im = number::round_to_epsilon(&im, &eps);
-            Ok(if im.is_zero() {
-                Value::Number(re)
-            } else {
-                Value::Complex(re, im)
-            })
-        }
-        None => f(it, a),
-    }
-}
-
 // param(n): the n-th argument of the running function; param(0) counts them
 fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("param", a, 1)?;
@@ -9121,6 +9019,9 @@ fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Resul
         }
     }
     let mode = config_mode(it, "triground");
+    if let Some(result) = complex_result(it, name, a, mode) {
+        return result;
+    }
     if mode != 24 && !matches!(name, "exp" | "log" | "log2" | "logn") {
         if let Some(arity) = arity_before_eps(name) {
             return rounded_as_set(it, name, f, a, arity, mode);
@@ -9128,115 +9029,35 @@ fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Resul
     }
     let arity = arity_before_eps(name);
     if arity.map(|arity| arity + 1) != Some(a.len()) {
-        return call_plain(it, name, f, a);
+        return f(it, a);
     }
     let (eps, args) = a.split_last().ok_or("missing eps")?;
     let eps = match eps {
         Value::Number(e) if e.is_positive() => e.clone(),
         _ => return Err(format!("{name}: eps must be a positive number")),
     };
-    // calc's inverse sines, cosines and their relatives round their steps to
-    // `eps` itself in the complex case, so there they get no finer precision.
-    let rounds_at_eps = matches!(
-        name,
-        "asin"
-            | "acos"
-            | "asinh"
-            | "acosh"
-            | "asec"
-            | "acsc"
-            | "asech"
-            | "acsch"
-            | "aversin"
-            | "acoversin"
-            | "avercos"
-            | "acovercos"
-            | "ahaversin"
-            | "ahacoversin"
-            | "ahavercos"
-            | "ahacovercos"
-    );
-    let saved = std::mem::replace(&mut it.cfg.epsilon, eps.clone());
-    let complex = |v: &Value| matches!(v, Value::Complex(..));
-    let mut result = None;
-    if rounds_at_eps {
-        let coarse = call_plain(it, name, f, args);
-        if args.iter().any(complex) || coarse.as_ref().is_ok_and(complex) {
-            result = Some(coarse);
-        }
-    }
-    // These allow for their own rounding. The logarithms are not rounded.
-    let direct = matches!(
-        name,
-        "sin"
-            | "cos"
-            | "tan"
-            | "cot"
-            | "sec"
-            | "csc"
-            | "exp"
-            | "sinh"
-            | "cosh"
-            | "tanh"
-            | "coth"
-            | "sech"
-            | "csch"
-            | "asin"
-            | "acos"
-            | "asec"
-            | "acsc"
-            | "acot"
-            | "asinh"
-            | "acosh"
-            | "asech"
-            | "acsch"
-            | "atanh"
-            | "acoth"
-            | "gd"
-            | "agd"
-            | "cas"
-            | "cis"
-            | "versin"
-            | "coversin"
-            | "vercos"
-            | "covercos"
-            | "haversin"
-            | "hacoversin"
-            | "havercos"
-            | "hacovercos"
-            | "crd"
-            | "exsec"
-            | "excsc"
-    ) && !args.iter().any(complex);
-    let quotient = matches!(name, "log" | "log2" | "logn");
-    if direct || quotient {
-        let result = call_plain(it, name, f, args);
-        it.cfg.epsilon = saved;
-        return result;
-    }
-    let result = result.unwrap_or_else(|| {
-        it.cfg.epsilon = &eps / Num::from_integer(BigInt::from(10).pow(10));
-        call_plain(it, name, f, args)
-    });
+    // Each function allows for its own rounding, as calc's do.
+    let saved = std::mem::replace(&mut it.cfg.epsilon, eps);
+    let result = f(it, args);
     it.cfg.epsilon = saved;
-    // calc halves an already rounded result for these.
-    let unit = match name {
-        "haversin" | "hacoversin" | "havercos" | "hacovercos" => &eps / Num::from_integer(2.into()),
-        _ => eps.clone(),
+    result
+}
+
+/// A function of one number, with calc's optional `eps`, whose argument or
+/// result is complex: worked out as calc does.
+fn complex_result(it: &Interp, name: &str, a: &[Value], mode: u8) -> Option<Result<Value, String>> {
+    let (z, eps) = match a {
+        [z] => (z, it.epsilon()),
+        [z, Value::Number(eps)] if eps.is_positive() => (z, eps.clone()),
+        _ => return None,
     };
-    let round = |x: &Num| number::round_to_epsilon(x, &unit);
-    Ok(match result? {
-        Value::Number(x) => Value::Number(round(&x)),
-        Value::Complex(r, i) => {
-            let (r, i) = (round(&r), round(&i));
-            if i.is_zero() {
-                Value::Number(r)
-            } else {
-                Value::Complex(r, i)
-            }
-        }
-        other => other,
-    })
+    let z = match z {
+        Value::Complex(re, im) => (re.clone(), im.clone()),
+        Value::Number(x) if crate::calc::complex::leaves_reals(name, x) => (x.clone(), Num::zero()),
+        _ => return None,
+    };
+    let result = crate::calc::complex::apply(name, &z, &eps, mode)?;
+    Some(result.map(from_parts))
 }
 
 /// An elementary function whose last digit `config("triground")` rounds.

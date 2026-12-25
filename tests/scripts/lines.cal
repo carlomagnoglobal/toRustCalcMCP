@@ -1,0 +1,32 @@
+/* What a line shows, what `.` keeps, and which names it may use. */
+{1;2}
+{3;4;}.
+.
+{5;{6;7}}
+{x = 5; x;}
+if (1) {1; if (0) 2; else {3; 4}}
+{1; return 5; 6} 7
+.
+return 8; 9
+.
+{goto L; 1; L: 2; 3}
+if (0) zz = 1; zz
+yy = yy + 1; yy
+9; undefd
+define bad(x) = x + undefd;
+bad(1)
+define good(x) { global G; G = x; return G + 1; }
+good(4)
+G
+eval("undefd")
+mat A[2] = {1,2}, mat B[2] = {3,4};
+B[1]
+obj pt {a, b};
+obj pt P = {1,2}, obj pt Q = {3,4};
+Q
+define
+split(a, b)
+{
+	return a * b;
+}
+split(3, 4)

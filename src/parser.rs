@@ -43,6 +43,8 @@ pub enum Expr {
     While(Box<Expr>, Box<Expr>),            // cond, body
     For(String, Box<Expr>, Box<Expr>, Box<Expr>), // var, start, end, body
     Block(Vec<Expr>),                       // sequence of statements
+    /// `{ .. }` outside functions, where the value of each statement is shown.
+    Braces(Vec<Expr>),
     /// The arguments, true when a space precedes; then, when a separator ends
     /// the statement and so leaves the line open, whether that adds a space.
     Print(Vec<(Expr, bool)>, Option<bool>),
@@ -447,6 +449,11 @@ impl Parser {
                 && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
             {
                 self.pos += 1;
+                // `mat a[2], mat b[3]` may say it again.
+                let again = matches!(self.peek(), Some(Tok::Ident(w)) if w == "mat");
+                if again && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) {
+                    self.pos += 1;
+                }
                 continue;
             }
             return Ok(Expr::Decl(scope, vars));
@@ -549,6 +556,15 @@ impl Parser {
                 break;
             }
             self.pos += 1;
+            // `obj p A, obj q B`
+            if matches!(self.peek(), Some(Tok::Ident(w)) if w == "obj")
+                && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
+            {
+                self.pos += 1;
+                steps.push(Expr::Decl(scope, std::mem::take(&mut vars)));
+                steps.push(self.parse_obj(scope)?);
+                break;
+            }
             group = vars.len();
         }
         if !vars.is_empty() {
@@ -1066,7 +1082,10 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace)?;
-        Ok(Expr::Block(stmts))
+        Ok(match self.in_define {
+            true => Expr::Block(stmts),
+            false => Expr::Braces(stmts),
+        })
     }
 
     fn parse_assignment(&mut self) -> Result<Expr, String> {
@@ -1508,7 +1527,22 @@ pub fn parse_within(src: &str, files: &mut StaticNames) -> Result<Vec<Vec<Expr>>
             continue;
         }
         let first = parser.peek().cloned();
-        if parser.new_line() || exprs.is_empty() {
+        // As in calc, a line that begins with a command or a brace is run up to
+        // where that ends, and then goes on as if it began there.
+        let alone = exprs.last().is_some_and(|line| {
+            matches!(
+                line[..],
+                [Expr::Braces(_)
+                    | Expr::Define(..)
+                    | Expr::Read(..)
+                    | Expr::Undefine(_)
+                    | Expr::Show(_)
+                    | Expr::Help(_)
+                    | Expr::WriteGlobals(_)
+                    | Expr::ChangeDir(_)]
+            )
+        });
+        if parser.new_line() || exprs.is_empty() || alone {
             exprs.push(Vec::new());
         }
         let statement = parser.parse_statement()?;
@@ -1538,7 +1572,7 @@ fn statics_ended(body: &Expr, name: &str) -> bool {
     match body {
         Expr::Global(names) => names.iter().any(|(n, _)| n == name),
         Expr::Decl(Scope::Global, vars) => vars.iter().any(|(n, _)| n == name),
-        Expr::Block(items) => items.iter().any(|e| statics_ended(e, name)),
+        Expr::Block(items) | Expr::Braces(items) => items.iter().any(|e| statics_ended(e, name)),
         Expr::If(_, then, other) => {
             statics_ended(then, name) || other.as_ref().is_some_and(|e| statics_ended(e, name))
         }
@@ -1557,7 +1591,9 @@ fn collect_globals(e: &Expr, names: &mut Vec<String>) {
     match e {
         Expr::Global(vars) => names.extend(vars.iter().map(|(n, _)| n.clone())),
         Expr::Decl(Scope::Global, vars) => names.extend(vars.iter().map(|(n, _)| n.clone())),
-        Expr::Block(items) => items.iter().for_each(|e| collect_globals(e, names)),
+        Expr::Block(items) | Expr::Braces(items) => {
+            items.iter().for_each(|e| collect_globals(e, names))
+        }
         Expr::If(_, then, other) => {
             collect_globals(then, names);
             if let Some(other) = other {

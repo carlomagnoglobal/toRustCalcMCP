@@ -212,18 +212,7 @@ pub fn root(x: &Num, n: i64, epsilon: &Num) -> Result<Num, String> {
         return Err("root: eps must not be zero".to_string());
     }
 
-    // The nearest multiple m of eps has m = round(root(|x| / eps^n)), which
-    // integer roots give exactly: floor(root(v * 2^n)) is twice that.
-    let eps = epsilon.abs();
-    let degree = u32::try_from(n)
-        .ok()
-        .filter(|&n| u64::from(n) * (eps.denom().bits() + eps.numer().bits()) <= 2_000_000)
-        .ok_or("root: n is too large for this eps")?;
-    let power = Num::new(eps.numer().pow(degree), eps.denom().pow(degree));
-    let scaled = x.abs() / power * Num::from_integer(BigInt::from(1) << degree);
-    let twice = scaled.to_integer().nth_root(degree);
-    let m: BigInt = (twice + 1) >> 1;
-    let result = Num::from_integer(m) * eps;
+    let result = crate::calc::trans::root(&x.abs(), &n.into(), &epsilon.abs())?;
     Ok(if x.is_negative() { -result } else { result })
 }
 
@@ -327,8 +316,11 @@ pub fn ln(x: &Num, epsilon: &Num) -> Result<Num, String> {
         return Ok(Num::zero());
     }
 
-    let bits = precision(epsilon)? + 32;
-    Ok(round_to_epsilon(&fixed::ln(x, bits), epsilon))
+    precision(epsilon)?;
+    Ok(round_to_epsilon(
+        &crate::calc::trans::ln(x, epsilon),
+        epsilon,
+    ))
 }
 
 /// Logarithm base n: logn(x, n) = ln(x) / ln(n)
@@ -487,14 +479,24 @@ fn precision(epsilon: &Num) -> Result<i64, String> {
 }
 
 /// `over / under` for the sine and cosine of `x`, worked out finely enough
-/// however small `under` is.
+/// however small `under` is. `near_zero` if it is small where `x` is.
 fn trig_ratio(
     x: &Num,
     epsilon: &Num,
+    near_zero: bool,
     parts: impl Fn((Num, Num)) -> (Num, Num),
 ) -> Result<Num, String> {
     let bits = precision(epsilon)?;
-    let mut small = 4 + (-bits).max(0) / 2;
+    // As many bits to spare as calc starts with; the sine of a small number is
+    // as small.
+    let start = match near_zero {
+        true => -fixed::log2_floor(x),
+        false => -1,
+    };
+    let mut small = match start >= 0 {
+        true => start + 4,
+        false => 4 + (-bits).max(0) / 2,
+    };
     loop {
         let (over, under) = parts(fixed::sin_cos(x, 2 * small + bits));
         let size = match under.is_zero() {
@@ -510,7 +512,7 @@ fn trig_ratio(
 
 /// Tangent: tan(x) = sin(x) / cos(x) to within `epsilon`.
 pub fn tan(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    trig_ratio(x, epsilon, |(sin, cos)| (sin, cos))
+    trig_ratio(x, epsilon, false, |(sin, cos)| (sin, cos))
 }
 
 /// Cotangent: cot(x) = cos(x) / sin(x), to within `epsilon`.
@@ -518,12 +520,12 @@ pub fn cot(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
         return Err("cot: undefined (sin = 0)".to_string());
     }
-    trig_ratio(x, epsilon, |(sin, cos)| (cos, sin))
+    trig_ratio(x, epsilon, true, |(sin, cos)| (cos, sin))
 }
 
 /// Secant: sec(x) = 1 / cos(x), to within `epsilon`.
 pub fn sec(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    trig_ratio(x, epsilon, |(_, cos)| (Num::one(), cos))
+    trig_ratio(x, epsilon, false, |(_, cos)| (Num::one(), cos))
 }
 
 /// Cosecant: csc(x) = 1 / sin(x), to within `epsilon`.
@@ -531,7 +533,7 @@ pub fn csc(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
         return Err("csc: undefined (sin = 0)".to_string());
     }
-    trig_ratio(x, epsilon, |(sin, _)| (Num::one(), sin))
+    trig_ratio(x, epsilon, true, |(sin, _)| (Num::one(), sin))
 }
 
 /// Inverse sine: asin(x) via Newton's method or series, to within `epsilon`.
@@ -577,8 +579,11 @@ pub fn atan(x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() {
         return Ok(Num::zero());
     }
-    let bits = precision(epsilon)? + 32;
-    Ok(round_to_epsilon(&fixed::atan(x, bits), epsilon))
+    precision(epsilon)?;
+    Ok(round_to_epsilon(
+        &crate::calc::trans::atan(x, epsilon),
+        epsilon,
+    ))
 }
 
 /// Two-argument arctangent: atan2(y, x), to within `epsilon`.
@@ -586,23 +591,13 @@ pub fn atan2(y: &Num, x: &Num, epsilon: &Num) -> Result<Num, String> {
     if x.is_zero() && y.is_zero() {
         return Ok(Num::zero());
     }
-    if x.is_zero() {
-        let quarter = pi_to(epsilon) / Num::from_integer(bi(4));
-        let half = fixed::to_multiple(&quarter, &(epsilon / Num::from_integer(bi(2))))
-            * Num::from_integer(bi(2));
-        return Ok(if y.is_positive() { half } else { -half });
-    }
     if x.is_positive() {
         return atan(&(y / x), epsilon);
     }
-    let fine = epsilon / Num::from_integer(bi(8));
-    let (angle, pi) = (atan(&(y / x), &fine)?, pi_to(&fine));
-    let angle = if y.is_negative() {
-        angle - pi
-    } else {
-        angle + pi
-    };
-    Ok(fixed::to_multiple(&angle, epsilon))
+    if y.is_zero() {
+        return Ok(round_to_epsilon(&pi_to(epsilon), epsilon));
+    }
+    crate::calc::trans::left_angle(y, x, epsilon)
 }
 
 /// Inverse cotangent: acot(x) = atan(1/x) for x > 0, or pi + atan(1/x) for x < 0.
@@ -671,8 +666,10 @@ pub fn tanh(x: &Num, epsilon: &Num) -> Result<Num, String> {
 
 /// Bits before the point of e^x.
 fn exp_bits(x: &Num) -> i64 {
-    let log2_e = Num::new(bi(6_497_320_848_556_798), bi(4_503_599_627_370_496));
-    (x * log2_e).to_integer().to_i64().unwrap_or(i64::MAX / 4)
+    // calc's value of log2(e), `_qlge_` in qtrans.c.
+    let log2_e = Num::new(bi(36744), bi(25469));
+    let bits = (x * log2_e).floor().to_integer().to_i64();
+    bits.unwrap_or(if x.is_negative() { i64::MIN } else { i64::MAX } / 4)
 }
 
 /// Hyperbolic cotangent: coth(x) = cosh(x) / sinh(x).

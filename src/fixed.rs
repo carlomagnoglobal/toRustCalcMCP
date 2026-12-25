@@ -24,7 +24,7 @@ pub fn log2_floor(x: &Num) -> i64 {
     n - i64::from(!reached)
 }
 
-fn power_of_two(n: i64) -> Num {
+pub(crate) fn power_of_two(n: i64) -> Num {
     let power = BigInt::one() << n.unsigned_abs();
     if n >= 0 {
         Num::from_integer(power)
@@ -35,7 +35,7 @@ fn power_of_two(n: i64) -> Num {
 
 /// The integer nearest to `over / under`, the even one of two; `under` is
 /// positive. In whole numbers, as a `Num` would be reduced to lowest terms.
-fn nearest_ratio(over: BigInt, under: &BigInt) -> BigInt {
+pub(crate) fn nearest_ratio(over: BigInt, under: &BigInt) -> BigInt {
     let (floor, rest) = over.div_mod_floor(under);
     let twice: BigInt = rest << 1;
     let up = match twice.cmp(under) {
@@ -47,7 +47,7 @@ fn nearest_ratio(over: BigInt, under: &BigInt) -> BigInt {
 }
 
 /// The integer nearest to `x * 2^by`, the even one of two.
-fn nearest_shifted(x: &Num, by: i64) -> BigInt {
+pub(crate) fn nearest_shifted(x: &Num, by: i64) -> BigInt {
     match by >= 0 {
         true => nearest_ratio(x.numer() << by, x.denom()),
         false => nearest_ratio(x.numer().clone(), &(x.denom() << -by)),
@@ -65,7 +65,7 @@ pub fn to_multiple(x: &Num, epsilon: &Num) -> Num {
 }
 
 /// Divide by 2^by, towards zero.
-fn shrink(x: BigInt, by: i64) -> BigInt {
+pub(crate) fn shrink(x: BigInt, by: i64) -> BigInt {
     let (sign, size) = x.into_parts();
     BigInt::from_biguint(sign, size >> by)
 }
@@ -177,27 +177,6 @@ pub fn exp(x: &Num, bits: i64) -> Num {
     Num::from_integer(sum) * power_of_two(scale - carried)
 }
 
-/// The sum of x + x^3/3 + x^5/5 .., or with alternating signs, for a small
-/// `x` in units of 2^-m: the inverse hyperbolic tangent, or the arctangent.
-fn odd_powers(x: BigInt, m: i64, alternate: bool) -> BigInt {
-    let square = shrink(&x * &x, m);
-    let mut sum = x.clone();
-    let mut power = x;
-    for n in 1u32.. {
-        power = shrink(power * &square, m);
-        let term = &power / (2 * n + 1);
-        if term.is_zero() {
-            break;
-        }
-        if alternate && n % 2 == 1 {
-            sum -= term;
-        } else {
-            sum += term;
-        }
-    }
-    sum
-}
-
 /// The same for the argument 1/n.
 fn odd_powers_of_inverse(n: u32, m: i64, alternate: bool) -> BigInt {
     let mut power = (BigInt::one() << m) / n;
@@ -227,38 +206,4 @@ pub fn pi(bits: i64) -> Num {
     let m = bits.max(1) + spare(bits);
     let quarter = odd_powers_of_inverse(5, m, true) * 4 - odd_powers_of_inverse(239, m, true);
     Num::from_integer(quarter * 4) * power_of_two(-m)
-}
-
-/// The logarithm of `x` > 0 to `bits` bits after the point.
-pub fn ln(x: &Num, bits: i64) -> Num {
-    let size = log2_floor(x);
-    let bits = bits.max(1) + i64::from(size.unsigned_abs().max(1).ilog2());
-    // Square roots bring the argument closer to 1, each doubling the error.
-    let roots = root(bits) / 2 + 1;
-    let m = bits + roots + spare(bits);
-    let one = BigInt::one() << m;
-    let mut y = (x * power_of_two(m - size)).floor().to_integer();
-    for _ in 0..roots {
-        y = (y << m).sqrt();
-    }
-    let ratio = ((&y - &one) << m) / (y + one);
-    let ln_y = odd_powers(ratio, m, false) << (roots + 1);
-    // ln(2) = 2 atanh(1/3)
-    let ln_2 = odd_powers_of_inverse(3, m, false) * 2;
-    Num::from_integer(ln_y + ln_2 * size) * power_of_two(-m)
-}
-
-/// The arctangent of `x` to `bits` bits after the point.
-pub fn atan(x: &Num, bits: i64) -> Num {
-    let bits = bits.max(1);
-    // atan(x) = 2 atan(x / (1 + sqrt(1 + x^2)))
-    let halvings = root(bits) / 2 + 2;
-    let m = bits + halvings + spare(bits);
-    let one = BigInt::one() << m;
-    let mut y = (x * power_of_two(m)).trunc().to_integer();
-    for _ in 0..halvings {
-        let hypotenuse = (&y * &y + (&one << m)).sqrt();
-        y = (y << m) / (&one + hypotenuse);
-    }
-    Num::from_integer(odd_powers(y, m, true) << halvings) * power_of_two(-m)
 }

@@ -626,6 +626,9 @@ pub fn unfinished(src: &str) -> bool {
         }
     }
     let joined = src.trim_end_matches(['\n', '\r']).ends_with('\\');
-    let header = matches!(&toks[..], [Tok::Define, .., Tok::RParen]);
+    let header = matches!(
+        &toks[..],
+        [Tok::Define] | [Tok::Define, Tok::Ident(_)] | [Tok::Define, .., Tok::RParen]
+    );
     depth > 0 || joined || header
 }

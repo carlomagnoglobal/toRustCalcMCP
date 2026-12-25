@@ -83,6 +83,12 @@ impl From<&str> for Text {
     }
 }
 
+impl From<std::borrow::Cow<'_, str>> for Text {
+    fn from(text: std::borrow::Cow<'_, str>) -> Text {
+        text.into_owned().into()
+    }
+}
+
 impl From<Text> for String {
     fn from(text: Text) -> String {
         text.into_string()

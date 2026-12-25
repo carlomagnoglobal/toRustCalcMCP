@@ -209,7 +209,8 @@ impl Session {
             Some(Halt::Line) => return Next::More,
             Some(Halt::Input) => return Next::EndInput,
             Some(Halt::Everything) => return Next::Exit(0),
-            None => eprintln!("error: {message}"),
+            // As in calc, a blank line follows.
+            None => eprintln!("{message}\n"),
         }
         match self.it.stop_on_error {
             0 if self.keep_going => Next::More,
@@ -329,6 +330,9 @@ pub fn run(cfg: CliConfig, args: Vec<String>) -> Result<i32, String> {
     it.cfg.framed = true;
     // calc's own limit; elsewhere a session has none.
     it.error_max = 20;
+    // Results are set off by a tab, except in a pipe.
+    it.debug_levels
+        .insert("tab".to_string(), i64::from(!cfg.pipe));
     it.allow_custom = cfg.custom;
     it.keep_going = cfg.keep_going;
     if cfg.old_settings {
@@ -348,6 +352,7 @@ pub fn run(cfg: CliConfig, args: Vec<String>) -> Result<i32, String> {
         }
     }
     if cfg.no_messages {
+        it.eval_str("config(\"tilde\", 0);")?;
         for name in ["resource_debug", "lib_debug"] {
             it.debug_levels.insert(name.to_string(), 0);
         }

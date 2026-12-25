@@ -2,7 +2,7 @@
 
 use crate::block;
 use crate::builtins;
-use crate::complex;
+use crate::calc;
 use crate::config::Config;
 use crate::errors;
 use crate::matrix::{self, is_true, Matrix, ObjType, Object};
@@ -171,8 +171,9 @@ fn conversions(format: &str) -> Vec<char> {
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
         if c == '%' {
-            let letter = chars.find(|c| c.is_ascii_alphabetic() || *c == '%');
-            out.extend(letter.filter(|c| *c != '%'));
+            let letter = chars.find(|c| !c.is_ascii_digit() && !"-.l".contains(*c));
+            // Any other letter stands for itself and takes no argument.
+            out.extend(letter.filter(|c| "dfsgercxobn".contains(*c)));
         }
     }
     out
@@ -326,14 +327,16 @@ pub struct Interp {
     pub last_errno: i64,                      // Last error code
     pub error_messages: HashMap<i64, String>, // Error code to message mapping
     pub open_files: Vec<(String, u64)>,       // File path and current position for each fd
-    pub file_modes: Vec<FileMode>,            // How each of `open_files` was opened
-    pub next_fd: i64,                         // Next available file descriptor
-    pub named_blocks: Vec<block::Block>,      // calc's named blocks, by number
-    pub eval_stack: Vec<Value>,               // Evaluation stack for push/pop
-    pub argv_vec: Vec<String>,                // Command-line arguments
-    pub current_cmd: String,                  // Current command buffer
-    pub flow: Option<Flow>,                   // Pending return/break/continue
-    pub output: Vec<String>,                  // Text printed inside blocks
+    /// What `ungetc` put back into a file, and the position it starts at.
+    pub pushed: HashMap<usize, (u64, Vec<u8>)>,
+    pub file_modes: Vec<FileMode>, // How each of `open_files` was opened
+    pub next_fd: i64,              // Next available file descriptor
+    pub named_blocks: Vec<block::Block>, // calc's named blocks, by number
+    pub eval_stack: Vec<Value>,    // Evaluation stack for push/pop
+    pub argv_vec: Vec<String>,     // Command-line arguments
+    pub current_cmd: String,       // Current command buffer
+    pub flow: Option<Flow>,        // Pending return/break/continue
+    pub output: Vec<String>,       // Text printed inside blocks
     pub obj_types: HashMap<String, Rc<ObjType>>,
     /// Levels set by `config("resource_debug", n)` and the like.
     pub debug_levels: HashMap<String, i64>,
@@ -390,6 +393,7 @@ impl Default for Interp {
             last_errno: 0,
             error_messages: HashMap::new(),
             open_files: Vec::new(),
+            pushed: HashMap::new(),
             file_modes: Vec::new(),
             next_fd: 3, // 0=stdin, 1=stdout, 2=stderr
             named_blocks: Vec::new(),
@@ -695,25 +699,106 @@ impl Interp {
         stmts: &[Expr],
         mut each: impl FnMut(&mut Self, &Expr, Value),
     ) -> Result<Option<Value>, String> {
+        if self.console {
+            // As in calc, a line with an unknown name does not run at all.
+            let known = |name: &str| self.raw_var(name).is_some();
+            let new = crate::names::check(stmts, &known).map_err(|wrong| wrong.join("\n\n"))?;
+            for name in new {
+                self.global_vars.insert(name, Value::Number(Num::zero()));
+            }
+        }
         let mut last = None;
         for s in stmts {
-            let value = self.eval(s);
-            // A `return` outside a function ends that statement only.
-            let value = match self.flow.take() {
-                Some(Flow::Return(v)) => value.map(|_| v),
-                _ => value,
-            }?;
-            // As in calc, `.` follows assignments too, but not `print`.
-            // A call that gives null takes the place of the line's earlier values.
-            if self.saving && matches!(value, Value::Null) && matches!(s, Expr::Call(..)) {
-                last = None;
-            } else if self.saving && !matches!(value, Value::Null) && !matches!(s, Expr::Print(..))
-            {
-                last = Some(value.clone());
+            // As in calc, a `return` outside a function ends the line.
+            if self.run_shown(s, &mut each, &mut last)? {
+                break;
             }
-            each(self, s, value);
         }
         Ok(last)
+    }
+
+    /// Run a statement whose value is shown, as are those of the statements in
+    /// its braces. True if a `return` ended it.
+    fn run_shown(
+        &mut self,
+        s: &Expr,
+        each: &mut dyn FnMut(&mut Self, &Expr, Value),
+        last: &mut Option<Value>,
+    ) -> Result<bool, String> {
+        match s {
+            Expr::If(condition, then, other) => {
+                return match (self.truthy(condition)?, other) {
+                    (true, _) => self.run_shown(then, each, last),
+                    (false, Some(other)) => self.run_shown(other, each, last),
+                    (false, None) => Ok(false),
+                };
+            }
+            Expr::Braces(stmts) => {
+                let own = self.scope_stack.is_empty() && stmts.iter().any(declares_local);
+                if own {
+                    self.scope_stack.push(HashMap::new());
+                }
+                let result = self.run_braces(stmts, each, last);
+                if own {
+                    self.scope_stack.pop();
+                }
+                return result;
+            }
+            _ => {}
+        }
+        let value = self.eval(s);
+        let (value, ended) = match self.flow.take() {
+            Some(Flow::Return(v)) => (value.map(|_| v)?, true),
+            flow => {
+                self.flow = flow;
+                (value?, false)
+            }
+        };
+        // As in calc, `.` follows assignments too, but not `print`.
+        // A call that gives null takes the place of the line's earlier values.
+        if self.saving && matches!(value, Value::Null) && matches!(s, Expr::Call(..)) {
+            *last = None;
+        } else if self.saving && !matches!(value, Value::Null) && !matches!(s, Expr::Print(..)) {
+            *last = Some(value.clone());
+        }
+        // On the command line, what is returned is only kept as `.`.
+        if !(ended && self.console) {
+            each(self, s, value);
+        }
+        Ok(ended)
+    }
+
+    fn run_braces(
+        &mut self,
+        stmts: &[Expr],
+        each: &mut dyn FnMut(&mut Self, &Expr, Value),
+        last: &mut Option<Value>,
+    ) -> Result<bool, String> {
+        let mut at = 0;
+        while let Some(stmt) = stmts.get(at) {
+            if self.run_shown(stmt, each, last)? {
+                return Ok(true);
+            }
+            at += 1;
+            if self.flow.is_some() {
+                let Some(target) = self.goto_target(stmts) else {
+                    break;
+                };
+                at = target;
+            }
+        }
+        Ok(false)
+    }
+
+    /// Where a `goto` carries on, if these statements have its label.
+    fn goto_target(&mut self, stmts: &[Expr]) -> Option<usize> {
+        let Some(Flow::Goto(wanted)) = &self.flow else {
+            return None;
+        };
+        let labelled = |e: &Expr| matches!(e, Expr::Label(l, _) if l == wanted);
+        let target = stmts.iter().position(labelled)?;
+        self.flow = None;
+        Some(target)
     }
 
     pub fn eval_render(&mut self, src: &str) -> Result<String, String> {
@@ -1155,8 +1240,32 @@ impl Interp {
     /// The contents of an open file and the position in it.
     fn rest_of_file(&self, name: &str, slot: usize) -> Result<(Vec<u8>, usize), String> {
         let (path, position) = &self.open_files[slot];
-        let input = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-        Ok((input, usize::try_from(*position).unwrap_or(usize::MAX)))
+        let mut input = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        let at = usize::try_from(*position).unwrap_or(usize::MAX);
+        let back = self.pushed_back(slot);
+        if !back.is_empty() {
+            let end = (at + back.len()).min(input.len());
+            input.splice(at.min(end)..end, back.iter().copied());
+        }
+        Ok((input, at))
+    }
+
+    /// The octets put back at the place where the file is read next.
+    pub fn pushed_back(&self, slot: usize) -> &[u8] {
+        match self.pushed.get(&slot) {
+            Some((at, back)) if *at == self.open_files[slot].1 => back,
+            _ => &[],
+        }
+    }
+
+    /// Move on in a file by the octets read.
+    pub fn advance(&mut self, slot: usize, by: usize) {
+        let left = self.pushed_back(slot).get(by..).unwrap_or(&[]).to_vec();
+        self.open_files[slot].1 += by as u64;
+        self.pushed.remove(&slot);
+        if !left.is_empty() {
+            self.pushed.insert(slot, (self.open_files[slot].1, left));
+        }
     }
 
     /// Give a scanned value to its argument, if that is a variable.
@@ -1437,7 +1546,7 @@ impl Interp {
             Root::Global => self.global_vars.get_mut(name),
             Root::Frame(d) => self.scope_stack.get_mut(d).and_then(|s| s.get_mut(name)),
         };
-        found.ok_or_else(|| format!("undefined variable: {name}"))
+        found.ok_or_else(|| format!("\"{name}\" is undefined"))
     }
 
     /// The element or member at a place, for changing it in place. An octet
@@ -1753,7 +1862,7 @@ impl Interp {
                     match &result {
                         Err(e) if self.halted.is_none() && goes_on(self) => {
                             if self.console {
-                                eprintln!("error: {e}");
+                                eprintln!("{e}\n");
                             }
                             result = Ok(());
                         }
@@ -1900,7 +2009,7 @@ impl Interp {
             }
             Expr::Var(name) => self
                 .raw_var(name)
-                .ok_or_else(|| format!("undefined variable: {name}")),
+                .ok_or_else(|| format!("\"{name}\" is undefined")),
             Expr::Assign(name, rhs) => {
                 if let Some(items) = self.own_initialiser(name, rhs) {
                     // `x = {..}` fills `x` as it goes.
@@ -2110,7 +2219,7 @@ impl Interp {
                 let copy = *self
                     .builtins
                     .get(name)
-                    .ok_or_else(|| format!("undefined function: {name}"))?;
+                    .ok_or_else(|| format!("Function \"{name}\" is undefined"))?;
                 let result = copy(self, &values)?;
                 let place = self.resolve(&args[0])?;
                 self.store(&place, result.clone())?;
@@ -2215,7 +2324,7 @@ impl Interp {
                 }
                 // Otherwise look for builtin
                 let Some(f) = self.builtins.get(name).copied() else {
-                    return Err(format!("undefined function: {name}()"));
+                    return Err(format!("Function \"{name}\" is undefined"));
                 };
                 if let Some(value) = self.octet_call(name, args, &mut argv) {
                     return Ok(value);
@@ -2328,7 +2437,7 @@ impl Interp {
                 Ok(Value::Null)
             }
             // `{ local i; .. }` outside functions has variables of its own.
-            Expr::Block(stmts)
+            Expr::Block(stmts) | Expr::Braces(stmts)
                 if self.scope_stack.is_empty() && stmts.iter().any(declares_local) =>
             {
                 self.scope_stack.push(HashMap::new());
@@ -2336,24 +2445,18 @@ impl Interp {
                 self.scope_stack.pop();
                 result
             }
-            Expr::Block(stmts) => {
+            Expr::Block(stmts) | Expr::Braces(stmts) => {
                 let mut result = Value::Null;
                 let mut at = 0;
                 while let Some(stmt) = stmts.get(at) {
                     result = self.exec(stmt)?;
                     at += 1;
-                    let Some(flow) = &self.flow else {
+                    if self.flow.is_none() {
                         continue;
-                    };
-                    // A `goto` carries on at its label, if this block has it.
-                    let Flow::Goto(wanted) = flow else {
+                    }
+                    let Some(target) = self.goto_target(stmts) else {
                         break;
                     };
-                    let labelled = |e: &Expr| matches!(e, Expr::Label(l, _) if l == wanted);
-                    let Some(target) = stmts.iter().position(labelled) else {
-                        break;
-                    };
-                    self.flow = None;
                     at = target;
                 }
                 Ok(result)
@@ -2472,7 +2575,7 @@ impl Interp {
             Expr::Step(name, delta, prefix) => {
                 let old = self
                     .get_var(name)
-                    .ok_or_else(|| format!("undefined variable: {name}"))?;
+                    .ok_or_else(|| format!("\"{name}\" is undefined"))?;
                 let status = match self.protecting {
                     true => self.raw_var(name).map_or(0, |v| v.status()),
                     false => 0,
@@ -2861,22 +2964,24 @@ impl Interp {
                     _ => return None,
                 };
                 let values = args.iter().zip(argv).skip(format + 1);
+                // As in calc, `%s` and `%c` hold for the octets after them too.
+                let (mut text, mut single) = (false, false);
                 for ((arg, value), conversion) in values.zip(conversions) {
-                    // `%c` takes the one octet.
-                    if conversion == 'c' {
+                    text |= conversion == 's';
+                    single |= conversion == 'c';
+                    if !text && !single {
                         continue;
                     }
-                    match self.octet_at(arg) {
-                        Some((Value::Block(block), at)) => {
-                            *value = Value::Str(block.text_from(at).into());
-                        }
+                    let rest = match self.octet_at(arg) {
+                        Some((Value::Block(block), at)) => block.text_from(at),
                         Some((Value::Str(s), at)) => {
                             let octets = crate::octets::bytes(&s);
-                            let rest = octets.get(at..).unwrap_or_default();
-                            *value = Value::Str(crate::octets::text(rest).into());
+                            crate::octets::text(octets.get(at..).unwrap_or_default())
                         }
-                        _ => {}
-                    }
+                        _ => continue,
+                    };
+                    let count = if text { usize::MAX } else { 1 };
+                    *value = Value::Str(rest.chars().take(count).collect());
                 }
                 return None;
             }
@@ -3294,7 +3399,12 @@ impl Interp {
         } else if real && y.0.is_integer() {
             complex_pow(x, &y.0)?
         } else {
-            complex::power(x, y, &self.cfg.epsilon)?
+            calc::complex::power(
+                &x,
+                &y,
+                &self.cfg.epsilon,
+                builtins::config_mode(self, "triground"),
+            )?
         };
         Ok(match im.is_zero() {
             true => Value::Number(re),
