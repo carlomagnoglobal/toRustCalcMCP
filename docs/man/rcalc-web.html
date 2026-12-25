@@ -6,10 +6,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rcalc-web manual</title>
 <style>
-:root { color-scheme: light dark; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
+:root { color-scheme: light; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
+  :root:not([data-theme]) { color-scheme: dark; --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
 }
+:root[data-theme="dark"] { color-scheme: dark; --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 1rem; }
 body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.6 system-ui, sans-serif; }
@@ -41,6 +42,13 @@ pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(-
 }
 @media print { nav { display: none; } .page { display: block; } }
 </style>
+<script>
+// The colours chosen on the page of rcalc-web, if this comes from there.
+try {
+  const theme = localStorage.getItem('rcalc-theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+} catch {}
+</script>
 </head>
 <body>
 <div class="page">
@@ -56,6 +64,7 @@ pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(-
 <ul>
 <li><a href="#description">Description</a></li>
 <li><a href="#the-page">The page</a></li>
+<li><a href="#appearance">Appearance</a></li>
 <li><a href="#addresses">Addresses</a></li>
 <li><a href="#security">Security</a></li>
 <li><a href="#authors">Authors</a></li>
@@ -75,31 +84,55 @@ pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(-
 <h2>The page</h2>
 <article>
 <h3><code>Enter</code></h3>
-<p>run the line</p>
+<p>run what is typed</p>
+</article>
+<article>
+<h3><code>Shift-Enter</code></h3>
+<p>start a new line, as for a function</p>
+</article>
+<article>
+<h3><code>Tab</code></h3>
+<p>complete the name being typed; the names that fit are shown above, and the arrows choose among them</p>
 </article>
 <article>
 <h3><code>Up, Down</code></h3>
-<p>go through the lines that were run before</p>
+<p>go through what was run before, also on earlier visits</p>
 </article>
 <article>
 <h3><code>Ctrl-L</code></h3>
-<p>clear what is shown</p>
+<p>clear what is shown; variables stay</p>
 </article>
 <article>
-<h3><code>rhelp [name]</code></h3>
-<p>this port's help on a topic, a command or a function, with examples; without a name, the list of topics, which can be clicked on</p>
+<h3><code>Edit, Copy</code></h3>
+<p>beside each line: type it again, or copy its result</p>
 </article>
 <article>
-<h3><code>help [name], ? [name]</code></h3>
-<p>calc's own help</p>
+<h3><code>Numbers</code></h3>
+<p>show numbers as decimals, fractions, in another base and so on, and with how many decimal places; results are worked out as closely</p>
 </article>
 <article>
-<h3><code>Help box</code></h3>
-<p>look up a name with rhelp or help without typing the command</p>
+<h3><code>Functions and commands</code></h3>
+<p>all of them, with a box to find one; a click shows its help</p>
 </article>
 <article>
-<h3><code>Manual</code></h3>
-<p>this manual and those of rcalc and toRustCalcMCP</p>
+<h3><code>Help</code></h3>
+<p>the topics of rhelp, calc's own help and the three manuals; rhelp, help and ? may also be typed</p>
+</article>
+</section>
+<section id="appearance">
+<h2>Appearance</h2>
+<p>At the top are the language of the page, its colours and its width. The browser keeps these choices.</p>
+<article>
+<h3><code>Language</code></h3>
+<p>English, French, Spanish, Portuguese, Italian, German or Hebrew, at first that of the browser; help and error texts are in English</p>
+</article>
+<article>
+<h3><code>Colours</code></h3>
+<p>those of the system, light, or dark</p>
+</article>
+<article>
+<h3><code>Width</code></h3>
+<p>a column of limited width, or the whole screen</p>
 </article>
 </section>
 <section id="addresses">
@@ -107,6 +140,10 @@ pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(-
 <article>
 <h3><code>GET /</code></h3>
 <p>the page</p>
+</article>
+<article>
+<h3><code>GET /api/functions</code></h3>
+<p>the functions and commands as JSON, with name, usage and about</p>
 </article>
 <article>
 <h3><code>GET /manual/</code></h3>

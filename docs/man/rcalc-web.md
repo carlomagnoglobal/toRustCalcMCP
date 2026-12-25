@@ -10,6 +10,7 @@ rcalc-web
 
 - [Description](#description)
 - [The page](#the-page)
+- [Appearance](#appearance)
 - [Addresses](#addresses)
 - [Security](#security)
 - [Authors](#authors)
@@ -26,37 +27,65 @@ There is one session: every page that is open shares its variables, functions an
 
 ### `Enter`
 
-run the line
+run what is typed
+
+### `Shift-Enter`
+
+start a new line, as for a function
+
+### `Tab`
+
+complete the name being typed; the names that fit are shown above, and the arrows choose among them
 
 ### `Up, Down`
 
-go through the lines that were run before
+go through what was run before, also on earlier visits
 
 ### `Ctrl-L`
 
-clear what is shown
+clear what is shown; variables stay
 
-### `rhelp [name]`
+### `Edit, Copy`
 
-this port's help on a topic, a command or a function, with examples; without a name, the list of topics, which can be clicked on
+beside each line: type it again, or copy its result
 
-### `help [name], ? [name]`
+### `Numbers`
 
-calc's own help
+show numbers as decimals, fractions, in another base and so on, and with how many decimal places; results are worked out as closely
 
-### `Help box`
+### `Functions and commands`
 
-look up a name with rhelp or help without typing the command
+all of them, with a box to find one; a click shows its help
 
-### `Manual`
+### `Help`
 
-this manual and those of rcalc and toRustCalcMCP
+the topics of rhelp, calc's own help and the three manuals; rhelp, help and ? may also be typed
+
+## Appearance
+
+At the top are the language of the page, its colours and its width. The browser keeps these choices.
+
+### `Language`
+
+English, French, Spanish, Portuguese, Italian, German or Hebrew, at first that of the browser; help and error texts are in English
+
+### `Colours`
+
+those of the system, light, or dark
+
+### `Width`
+
+a column of limited width, or the whole screen
 
 ## Addresses
 
 ### `GET /`
 
 the page
+
+### `GET /api/functions`
+
+the functions and commands as JSON, with name, usage and about
 
 ### `GET /manual/`
 

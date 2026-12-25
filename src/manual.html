@@ -6,10 +6,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{name} manual</title>
 <style>
-:root { color-scheme: light dark; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
+:root { color-scheme: light; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
+  :root:not([data-theme]) { color-scheme: dark; --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
 }
+:root[data-theme="dark"] { color-scheme: dark; --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 1rem; }
 body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.6 system-ui, sans-serif; }
@@ -41,6 +42,13 @@ pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(-
 }
 @media print { nav { display: none; } .page { display: block; } }
 </style>
+<script>
+// The colours chosen on the page of rcalc-web, if this comes from there.
+try {
+  const theme = localStorage.getItem('rcalc-theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+} catch {}
+</script>
 </head>
 <body>
 <div class="page">

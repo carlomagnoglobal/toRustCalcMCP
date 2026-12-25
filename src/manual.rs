@@ -140,26 +140,62 @@ fn web() -> Manual {
             section(
                 "THE PAGE",
                 vec![
-                    item("Enter", "run the line"),
-                    item("Up, Down", "go through the lines that were run before"),
-                    item("Ctrl-L", "clear what is shown"),
+                    item("Enter", "run what is typed"),
+                    item("Shift-Enter", "start a new line, as for a function"),
                     item(
-                        "rhelp [name]",
-                        "this port's help on a topic, a command or a function, with examples; \
-                         without a name, the list of topics, which can be clicked on",
+                        "Tab",
+                        "complete the name being typed; the names that fit are shown above, and \
+                         the arrows choose among them",
                     ),
-                    item("help [name], ? [name]", "calc's own help"),
                     item(
-                        "Help box",
-                        "look up a name with rhelp or help without typing the command",
+                        "Up, Down",
+                        "go through what was run before, also on earlier visits",
                     ),
-                    item("Manual", "this manual and those of rcalc and toRustCalcMCP"),
+                    item("Ctrl-L", "clear what is shown; variables stay"),
+                    item(
+                        "Edit, Copy",
+                        "beside each line: type it again, or copy its result",
+                    ),
+                    item(
+                        "Numbers",
+                        "show numbers as decimals, fractions, in another base and so on, and \
+                         with how many decimal places; results are worked out as closely",
+                    ),
+                    item(
+                        "Functions and commands",
+                        "all of them, with a box to find one; a click shows its help",
+                    ),
+                    item(
+                        "Help",
+                        "the topics of rhelp, calc's own help and the three manuals; rhelp, help \
+                         and ? may also be typed",
+                    ),
+                ],
+            ),
+            section(
+                "APPEARANCE",
+                vec![
+                    text(
+                        "At the top are the language of the page, its colours and its width. The \
+                         browser keeps these choices.",
+                    ),
+                    item(
+                        "Language",
+                        "English, French, Spanish, Portuguese, Italian, German or Hebrew, at \
+                         first that of the browser; help and error texts are in English",
+                    ),
+                    item("Colours", "those of the system, light, or dark"),
+                    item("Width", "a column of limited width, or the whole screen"),
                 ],
             ),
             section(
                 "ADDRESSES",
                 vec![
                     item("GET /", "the page"),
+                    item(
+                        "GET /api/functions",
+                        "the functions and commands as JSON, with name, usage and about",
+                    ),
                     item("GET /manual/", "the manual of rcalc"),
                     item(
                         "GET /manual/NAME.html",

@@ -16,29 +16,50 @@ There is one session: every page that is open shares its variables, functions an
 .SH "THE PAGE"
 .TP
 .B Enter
-run the line
+run what is typed
+.TP
+.B Shift\-Enter
+start a new line, as for a function
+.TP
+.B Tab
+complete the name being typed; the names that fit are shown above, and the arrows choose among them
 .TP
 .B Up, Down
-go through the lines that were run before
+go through what was run before, also on earlier visits
 .TP
 .B Ctrl\-L
-clear what is shown
+clear what is shown; variables stay
 .TP
-.B rhelp [name]
-this port's help on a topic, a command or a function, with examples; without a name, the list of topics, which can be clicked on
+.B Edit, Copy
+beside each line: type it again, or copy its result
 .TP
-.B help [name], ? [name]
-calc's own help
+.B Numbers
+show numbers as decimals, fractions, in another base and so on, and with how many decimal places; results are worked out as closely
 .TP
-.B Help box
-look up a name with rhelp or help without typing the command
+.B Functions and commands
+all of them, with a box to find one; a click shows its help
 .TP
-.B Manual
-this manual and those of rcalc and toRustCalcMCP
+.B Help
+the topics of rhelp, calc's own help and the three manuals; rhelp, help and ? may also be typed
+.SH "APPEARANCE"
+.PP
+At the top are the language of the page, its colours and its width. The browser keeps these choices.
+.TP
+.B Language
+English, French, Spanish, Portuguese, Italian, German or Hebrew, at first that of the browser; help and error texts are in English
+.TP
+.B Colours
+those of the system, light, or dark
+.TP
+.B Width
+a column of limited width, or the whole screen
 .SH "ADDRESSES"
 .TP
 .B GET /
 the page
+.TP
+.B GET /api/functions
+the functions and commands as JSON, with name, usage and about
 .TP
 .B GET /manual/
 the manual of rcalc

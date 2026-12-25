@@ -99,6 +99,7 @@ server and web REPL are wrappers around `Interp::eval_render`.
 | `reference.rs` (`examples.txt`) | every command and function with examples, for `rhelp` and the pages |
 | `manual.rs` (`manual.html`) | the manuals of the three programs as man page, HTML and Markdown |
 | `cli.rs`, `mcp.rs`, `main.rs`, `bin_rcalc.rs`, `bin_web.rs` | front-ends |
+| `../web/` | the page of `rcalc-web`, in plain HTML, CSS and JavaScript; its texts in every language are in `lang.json` |
 
 The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
 `calc_session`. Each returns `structuredContent` alongside its text.

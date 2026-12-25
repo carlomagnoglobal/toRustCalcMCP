@@ -65,11 +65,15 @@ cargo build --release
 A modern browser-based REPL with:
 - Interactive expression evaluation
 - Command history (↑/↓ arrow keys)
-- Syntax-highlighted output
 - Full calc functionality (about 500 builtin names)
 - Responsive design for mobile/desktop
 
 Try it: open http://localhost:8888 and enter `2^256` or `sin(pi()/6)`.
+
+The page has light and dark colours (or those of the system), can use the full
+width of the screen, and is in English, French, Spanish, Portuguese, Italian,
+German and Hebrew. Help and error texts are in English. It completes names as you
+type and lists every function with its help.
 
 ## MCP usage
 
