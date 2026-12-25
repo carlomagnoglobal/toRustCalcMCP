@@ -1,7 +1,7 @@
 //! Builtin functions (~40 of them).
 
 use crate::block::{self, copy_into, Block};
-use crate::config::Mode;
+use crate::config::{Config, Mode};
 use crate::errors;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
@@ -1966,15 +1966,60 @@ fn f_base2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // hash(...): stable FNV-1a hash of the rendered arguments
+/// One step of the 32-bit FNV hash `hash()` is built from.
+fn fnv_step(h: u32, word: u32) -> u32 {
+    h.wrapping_mul(0x0100_0193) ^ word
+}
+
+fn hash_integer(h: u32, n: &BigInt) -> u32 {
+    // The type's tag, then the sign, then the magnitude in 32-bit words.
+    let (sign, mut words) = n.to_u32_digits();
+    if words.is_empty() {
+        words.push(0);
+    }
+    let h = fnv_step(
+        h.wrapping_add(2),
+        u32::from(sign == num_bigint::Sign::Minus),
+    );
+    words.into_iter().fold(h, fnv_step)
+}
+
+/// A fraction is its denominator and then its numerator.
+fn hash_number(h: u32, n: &Num) -> u32 {
+    let h = match n.is_integer() {
+        true => h,
+        false => hash_integer(h, n.denom()),
+    };
+    hash_integer(h, n.numer())
+}
+
+/// Feeds one value into `hash()`. These steps were found from what `calc`
+/// returns for strings, numbers, null and lists; other types do not match it.
+fn hash_value(h: u32, v: &Value, cfg: &Config) -> u32 {
+    let bytes = |h, text: &str| text.bytes().fold(h, |h, b| fnv_step(h, b.into()));
+    match v {
+        Value::Null => h,
+        Value::Str(s) => bytes(h, s),
+        Value::Number(n) => hash_number(h, n),
+        Value::Complex(re, im) => hash_number(hash_number(h, im), re),
+        // calc looks only at the last element of a list and then the first.
+        Value::List(items) => {
+            let h = h.wrapping_add(7);
+            match items.as_slice() {
+                [] => h,
+                [only] => hash_value(h, only, cfg),
+                [first, .., last] => hash_value(hash_value(h, last, cfg), first, cfg),
+            }
+        }
+        other => bytes(h, &other.render(cfg)),
+    }
+}
+
 fn f_hash(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("hash", a, 1, 100)?;
-    let mut h: u64 = 0xcbf29ce484222325;
-    for v in a {
-        for byte in v.render(&it.cfg).bytes() {
-            h ^= byte as u64;
-            h = h.wrapping_mul(0x100000001b3);
-        }
-    }
+    let h = a
+        .iter()
+        .fold(0x811c_9dc5_u32, |h, v| hash_value(h, v, &it.cfg));
     Ok(Value::Number(Num::from_integer(BigInt::from(h))))
 }
 

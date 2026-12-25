@@ -5104,3 +5104,22 @@ fn test_generator_state_and_new_random_forms() {
         "1\n20"
     );
 }
+
+/// Values taken from `calc` 2.15.1.0.
+#[test]
+fn test_hash_as_calc() {
+    let mut it = Interp::new();
+    for (call, value) in [
+        ("hash(\"\")", "2166136261"),
+        ("hash(\"curds n whey\")", "2376141927"),
+        ("hash(isqrt(2e1000), \"xyz\")", "2708885378"),
+        ("hash(0)", "1568378015"),
+        ("hash(-1)", "1551600397"),
+        ("hash(1/3)", "3320576207"),
+        ("hash(2+3i)", "3320576204"),
+        ("hash(list(1,2,3)) == hash(list(1,9,3))", "1"),
+        ("hash(list(list(list())))", "2166136282"),
+    ] {
+        assert_eq!(it.eval_render(call).unwrap(), value, "{call}");
+    }
+}
