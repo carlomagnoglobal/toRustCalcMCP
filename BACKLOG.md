@@ -29,7 +29,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 All 582 failures, sorted on 2026-12-24. Causes marked * were confirmed by
 running them; the rest are read off the error messages and test source.
 
-**Gaps in the port: about 310**
+**Gaps in the port: 269**
 
 | Cases | Cause | Where |
 |------:|-------|-------|
@@ -46,17 +46,17 @@ running them; the rest are read off the error messages and test source.
 | 15 | pointers to numbers and strings (`&*a`), a few pointer one-offs | `test_ptr` |
 | 6* | `param(n)` as something to assign to | `g_param`, `h_param` |
 | 6 | matrix initialisers into objects and locals | `test_objmat` |
-| ~100 | smaller sections, mostly not examined: globals in functions 9, `search` on files 6, powers of `1/0` and complex timeouts 6, error values 6, config 5, others under 5. Includes `char(-1) == char(255)`* and `matfill(B = A, x)`* | |
+| 77 | smaller sections, mostly not examined: globals in functions 9, `search` on files 6, powers of `1/0` and complex timeouts 6, error values 6, config 5, others under 5. Includes `char(-1) == char(255)`* and `matfill(B = A, x)`* | |
 
 Start with list operations, `.`, `poly` and `char`: about 45 cases, each with a
 confirmed cause.
 
-**Not gaps in the port: about 270**
+**Not gaps in the port: 313**
 
 | Cases | Why |
 |------:|-----|
 | 181 | need `random()` or RAND's digits |
-| ~94 | the upstream runner: values assigned at the top level of an earlier section are missing (mostly `mat_*`, 36) |
+| 94 | the upstream runner: values assigned at the top level of an earlier section are missing (mostly `mat_*`, 36) |
 | 22 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either; the four `aco`/`aha` versines that follow `calc help` |
 | 16 | builtins left out on purpose (`memsize name calclevel inputlevel calcpath`) and two skipped `system` cases |
 
