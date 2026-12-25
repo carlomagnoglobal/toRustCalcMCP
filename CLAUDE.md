@@ -18,9 +18,8 @@ extensions**. One engine, three binaries:
 - **`toRustCalcMCP --mcp`** — an MCP server speaking JSON-RPC 2.0 over stdio.
 - **`rcalc-web`** — a web REPL (`src/bin_web.rs`).
 
-The port has all 350 of calc's builtins plus its own extensions. With calc's
-`zrand.c` named by `RCALC_RAND_DIGITS` it passes the whole upstream test suite;
-`BACKLOG.md` lists where it still differs from calc.
+The port has all 350 of calc's builtins plus its own extensions. It
+passes the whole upstream test suite; `BACKLOG.md` lists where it still differs from calc.
 
 ---
 
@@ -61,13 +60,12 @@ Expect `id:3` to give the exact 78-digit value. Notifications get **no** reply.
 See `tests/upstream/README.md`. Each run rewrites `target/upstream_failures.tsv`.
 After a fix, regenerate the baseline with
 `UPDATE_UPSTREAM_BASELINE=1 cargo test --test upstream_regress`, then check that
-no line was dropped. Do that **without** `RCALC_RAND_DIGITS`: about 49 cases pass
-only with it.
+no line was dropped.
 
 `regress.cal` also runs whole, which finds what single cases do not:
 
 ```sh
-RCALC_RAND_DIGITS=CALC/zrand.c CALCPATH=.:CALC/cal rcalc -q -d 'read regress.cal'
+CALCPATH=.:CALC/cal rcalc -q -d 'read regress.cal'
 ```
 
 `CALC` is a checkout of calc, as `gvec.cal` is not vendored here. The script
@@ -88,7 +86,7 @@ server and web REPL are wrappers around `Interp::eval_render`.
 | `eval.rs` | tree-walking `Interp`: scopes, user functions, control flow |
 | `value.rs` | the `Value` enum and how each value prints |
 | `number.rs` | `Num = BigRational`: parsing, powers, roots, series, rounding. **Start here for precision work** |
-| `calc/` | **LGPL-2.1**, taken from calc: complex functions, logarithm, arctangent, powers, error texts; the check of a command before it runs (`syntax.rs`), what builtins say of wrong arguments (`arguments.rs`), `sort.rs` |
+| `calc/` | **LGPL-2.1**, taken from calc: complex functions, logarithm, arctangent, powers, error texts; the check of a command before it runs (`syntax.rs`), what builtins say of wrong arguments (`arguments.rs`), `sort.rs`, and the tables `rand()` starts from (`randtable.rs`) |
 | `ratio.rs`, `fixed.rs`, `special.rs` | the `Num` type and its arithmetic; sine, cosine and exponential; special functions |
 | `input.rs` | runs a source command by command: `calc/syntax.rs` checks each first. Standard input |
 | `argcheck.rs` | which numbered error arguments earn |
@@ -120,8 +118,8 @@ The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
   single values may be used with a comment naming their source. Keep the credit
   to calc's authors. The files under `tests/upstream/` keep their own
   licences: **do not edit them**.
-- **Never commit RAND's digits.** `rand()` with calc's default table reads the
-  user's own copy, or calc's `zrand.c`, named by `RCALC_RAND_DIGITS`.
+- `rand()`'s tables come from calc's `zrand.c` and stay in
+  `src/calc/randtable.rs`. Nothing else of RAND's book belongs here.
 - **Errors are `Result<_, String>`** with lowercase, readable messages. No panics
   on user input.
 - **MCP wire format is fixed:** newline-delimited JSON-RPC 2.0; `tools/call`

@@ -1088,10 +1088,16 @@ fn test_seed() {
 
 #[test]
 fn test_srand() {
-    let mut it = Interp::new();
-    // srand is an alias for seed
-    let result = it.eval_render("srand(12345)").unwrap();
-    assert_eq!(result, "12345");
+    // The state before comes back, and restores the generator.
+    assert_eq!(
+        render("x = srand(12345); s = srand(); a = rand(); x = srand(s); isrand(x); rand() == a"),
+        "1\n1"
+    );
+    // The port's own `seed(n)` seeds `rand` and `randint`.
+    assert_eq!(
+        render("x = seed(5); a = rand(); b = randint(1, 10^9); x = seed(5); a == rand(); b == randint(1, 10^9)"),
+        "1\n1"
+    );
 }
 
 #[test]
@@ -1104,13 +1110,12 @@ fn test_srandom() {
 
 #[test]
 fn test_rand() {
-    let mut it = Interp::new();
-    // Set seed to get deterministic results
-    it.eval_render("seed(1)").unwrap();
-    let result = it.eval_render("rand()").unwrap();
-    // Should produce an integer
-    let val: i64 = result.parse().unwrap_or(-1);
-    assert!(val >= i32::MIN as i64 && val <= i32::MAX as i64);
+    // As calc 2.15.1.0 starts, and after `srand(0)`.
+    assert_eq!(render("rand() == 0x1fe5b46fba7e069d"), "1");
+    assert_eq!(
+        render("x = rand(); x = srand(0); rand() == 0x1fe5b46fba7e069d"),
+        "1"
+    );
 }
 
 /// Values taken from `calc` 2.15.1.0.

@@ -1453,25 +1453,10 @@ fn f_zeta(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(special::zeta(n(a, 0)?, &eps)?))
 }
 
-/// Whether `rand`, `srand` and `randbit` are calc's: calc's `zrand.c` is named, or
-/// `srand` has been given a table.
-fn uses_calc_rand(it: &Interp) -> bool {
-    it.calc_rand.is_some() || std::env::var_os(rand::DIGITS_VARIABLE).is_some()
-}
-
-fn rand_defaults(it: &mut Interp) -> Result<Rc<rand::Defaults>, String> {
-    if it.rand_defaults.is_none() {
-        it.rand_defaults = Some(Rc::new(rand::Defaults::load()?));
-    }
-    it.rand_defaults
-        .clone()
-        .ok_or_else(|| "rand: no table".to_string())
-}
-
 /// The generator in use, starting it as `srand(0)` would.
 fn calc_rand(it: &mut Interp) -> Result<&mut rand::Generator, String> {
     if it.calc_rand.is_none() {
-        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0], rand::FIRST_RUN)?);
+        it.calc_rand = Some(rand::seeded(&[0], rand::FIRST_RUN)?);
     }
     it.calc_rand
         .as_mut()
@@ -1487,16 +1472,8 @@ fn random_bits(generator: &mut rand::Generator, count: u64) -> BigInt {
     bits
 }
 
-/// `rand([[min, ] beyond])` with calc's generator; else a 32-bit integer.
+/// calc's `rand([[min, ] beyond])`.
 fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("rand", a, 0, 2)?;
-    if !uses_calc_rand(it) {
-        if !a.is_empty() {
-            return in_range("rand", it, a);
-        }
-        let r = number::rand(&mut it.rng_seed);
-        return Ok(Value::Number(Num::from_integer(BigInt::from(r))));
-    }
     argc_range("rand", a, 0, 2)?;
     let (low, beyond) = match a.len() {
         0 => (BigInt::from(0), BigInt::from(1) << 64u32),
@@ -1518,32 +1495,6 @@ fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
     Ok(integer(low + offset))
 }
-/// `rand(beyond)` and `rand(min, beyond)` from the port's own generator: the
-/// range is `calc`'s, the numbers are not.
-fn in_range(name: &str, it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    let (low, beyond) = match a.len() {
-        1 => (BigInt::from(0), int(a, 0)?),
-        _ => (int(a, 0)?, int(a, 1)?),
-    };
-    let span = beyond - &low;
-    if !span.is_positive() || span.bits() > 1_000_000 {
-        return Err(format!("{name}: range out of bounds"));
-    }
-    // As many bits as the largest offset has, until one is in range.
-    let width = (&span - 1u32).bits();
-    let offset = loop {
-        let mut offset = BigInt::from(0);
-        for _ in 0..width.div_ceil(32) {
-            offset = (offset << 32u32) | BigInt::from(number::rand(&mut it.rng_seed) as u32);
-        }
-        offset >>= width.div_ceil(32) * 32 - width;
-        if offset < span {
-            break offset;
-        }
-    };
-    Ok(integer(low + offset))
-}
-
 /// calc's `random([[min,] beyond])`, from its Blum-Blum-Shub generator.
 fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("random", a, 0, 2)?;
@@ -1574,13 +1525,7 @@ fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("randbit: count too large".to_string());
     }
     let size = count.unsigned_abs();
-    let bits = if uses_calc_rand(it) {
-        random_bits(calc_rand(it)?, size)
-    } else {
-        (0..size).fold(BigInt::from(0), |bits, _| {
-            (bits << 1u32) | BigInt::from(number::randbit(&mut it.rng_seed))
-        })
-    };
+    let bits = random_bits(calc_rand(it)?, size);
     Ok(integer(if count > 0 { bits } else { BigInt::from(size) }))
 }
 // Set random seed
@@ -1596,11 +1541,12 @@ fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     // Any integer seeds it: the low 64 bits are taken.
     let low = int(a, 0)?.magnitude().iter_u64_digits().next().unwrap_or(0);
     it.rng_seed = low;
+    // Unlike `srand`, this always gives the same numbers for a seed.
+    it.calc_rand = Some(rand::seeded(&[low], rand::FIRST_RUN)?);
     Ok(Value::Number(Num::from_integer(BigInt::from(low as i64))))
 }
 
-/// calc's `srand([seed, table or state])`, returning the state before. An
-/// integer seed without calc's `zrand.c` seeds the port's own generator.
+/// calc's `srand([seed, table or state])`, returning the state before.
 fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("srand", a, 0, 1)?;
     let table = |items: &[Value]| {
@@ -1614,29 +1560,26 @@ fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         };
         items.iter().map(low).collect::<Result<Vec<_>, _>>()
     };
-    // The state before, where there is one: only a given table, or calc's
-    // `zrand.c`, gives calc's generator.
-    if uses_calc_rand(it) {
-        calc_rand(it)?;
-    }
-    let left = it.calc_rand.as_ref().map_or(rand::FIRST_RUN, |g| g.left());
+    let old = calc_rand(it)?.clone();
+    let left = old.left();
     let next = match a.first() {
-        None => return Ok(Value::Rand(Box::new(calc_rand(it)?.clone()))),
+        None => return Ok(Value::Rand(Box::new(old))),
         Some(Value::Rand(state)) => (**state).clone(),
         Some(Value::List(items)) => rand::Generator::new(&table(items)?, left)?,
         Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?, left)?,
-        Some(_) if !uses_calc_rand(it) => return f_seed(it, a),
         Some(_) => {
             let seed = int(a, 0)?;
             if seed.is_negative() {
                 return Err("srand: negative seeds are reserved".to_string());
             }
             let chunks = seed.magnitude().to_u64_digits();
-            rand_defaults(it)?.seeded(&chunks, left)?
+            // `randint` and `randperm` follow the seed too.
+            it.rng_seed = chunks.first().copied().unwrap_or(0);
+            rand::seeded(&chunks, left)?
         }
     };
-    let old = it.calc_rand.replace(next);
-    Ok(old.map_or(Value::Null, |state| Value::Rand(Box::new(state))))
+    it.calc_rand = Some(next);
+    Ok(Value::Rand(Box::new(old)))
 }
 /// calc's `srandom([seed or state])`, `srandom(seed, modulus or 1 to 20)` and
 /// `srandom(seed, p, q, trials)`, returning the state before.
@@ -10329,9 +10272,13 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "polygamma function (nth derivative of log-gamma)",
         ),
         ("zeta", "zeta(s)", "Riemann zeta function"),
-        ("rand", "rand([[min,] beyond])", "random 32-bit integer"),
+        (
+            "rand",
+            "rand([[min,] beyond])",
+            "random integer, 64 bits unless limited",
+        ),
         ("random", "random([[min,] beyond])", "random float [0,1)"),
-        ("randbit", "randbit()", "random bit (0 or 1)"),
+        ("randbit", "randbit([n])", "n random bits, or 1"),
         ("seed", "seed(s)", "set random seed"),
         (
             "srand",

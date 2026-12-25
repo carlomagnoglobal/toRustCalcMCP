@@ -1,0 +1,6 @@
+rand limit must > 0
+
+srand low range >= beyond range
+
+neg seeds for srand reserved for future use
+

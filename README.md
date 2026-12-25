@@ -173,21 +173,15 @@ bit tricks, system information and others).
 
 ### calc's random generator
 
-`srand(table)` with a list or matrix of 100 or more integers switches `rand`,
-`randbit` and `srand` to `calc`'s subtractive 100 shuffle generator; its output
-matches `calc`'s for the same table.
-
-`calc`'s own starting table comes from RAND's *A Million Random Digits*, which
-is not part of this project. To use it, name your own copy of the digits, or the
-`zrand.c` of calc's source, which holds the table made from them:
+`rand`, `randbit` and `srand` are calc's subtractive 100 shuffle generator, with
+calc's starting table: they give the numbers calc gives, from the start and after
+any seed. The table is in `src/calc/randtable.rs`, under calc's license.
 
 ```bash
-export RCALC_RAND_DIGITS=/path/to/zrand.c
-rcalc 'x = srand(0); rand() == 0x1fe5b46fba7e069d'   # 1 if it matches calc
+rcalc 'x = srand(0); rand() == 0x1fe5b46fba7e069d'   # 1, as in calc
 ```
 
-With calc's `zrand.c` every upstream test of `rand()` passes. Without a file,
-`rand()` is the port's own 32-bit generator, and gives other numbers.
+`srand(table)` takes a table of your own: a list or matrix of 100 or more integers.
 
 ### Differences from calc
 
@@ -214,8 +208,7 @@ With calc's `zrand.c` every upstream test of `rand()` passes. Without a file,
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
 [`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions 3,751 pass and 2 are
-skipped when `RCALC_RAND_DIGITS` names calc's `zrand.c`; without it 49 tests of
-`rand()` fail. `regress.cal` also runs whole in `rcalc` and passes.
+skipped. `regress.cal` also runs whole in `rcalc` and passes.
 
 ## In honor of calc
 

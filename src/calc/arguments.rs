@@ -460,6 +460,9 @@ pub fn explain(name: &str, a: &[Value], defined: impl Fn(&str) -> bool) -> Optio
         return (!text.starts_with("E_")).then_some(text);
     }
     let v = a.first()?;
+    if let Some(text) = random(name, a) {
+        return Some(text.to_string());
+    }
     let real = number(v).is_some();
     let list = matches!(v, Value::List(_));
     let listed = list || matches!(v, Value::Matrix(_));
@@ -494,6 +497,84 @@ pub fn explain(name: &str, a: &[Value], defined: impl Fn(&str) -> bool) -> Optio
                 Value::Str(_) => when(!listed, "Non list or matrix first argument for forall"),
                 Value::Function(..) => None,
                 _ => Some(format!("Non-string second argument for {what}")),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Seeds and moduli below this are special to `srandom`.
+fn limit() -> Num {
+    Num::from_integer((1u64 << 32).into())
+}
+
+/// What is wrong with the modulus given to `srandom`.
+fn modulus(v: &Value) -> Option<&'static str> {
+    let n = number(v)?;
+    let one = Num::from_integer(1.into());
+    if n.is_zero() {
+        Some("srandom newn == 0 reserved for future use")
+    } else if n.is_negative() {
+        Some("srandom newn must be [1,20] or >= 2^32")
+    } else if *n < limit() {
+        (*n > Num::from_integer(20.into())).then_some("srandom small newn must be [1,20]")
+    } else {
+        let quarter = (n - &one) / Num::from_integer(4.into());
+        (!quarter.is_integer()).then_some("srandom large newn must be 1 mod 4")
+    }
+}
+
+/// What the random functions say, once they have failed.
+fn random(name: &str, a: &[Value]) -> Option<&'static str> {
+    let broken = |at: usize| a.get(at).is_some_and(|v| !whole(v));
+    let when = |wrong: bool, text| wrong.then_some(text);
+    let either = |first, second| if name.ends_with('m') { second } else { first };
+    match name {
+        "rand" | "random" => match a.len() {
+            1 if broken(0) => Some(either(
+                "rand limit must be an integer",
+                "random limit must be an integer",
+            )),
+            1 => Some(either("rand limit must > 0", "random limit must > 0")),
+            _ if broken(0) || broken(1) => Some(either(
+                "rand range must be integers",
+                "random range must be integers",
+            )),
+            _ => when(
+                number(&a[0]) >= number(&a[1]),
+                "srand low range >= beyond range",
+            ),
+        },
+        "randbit" => when(broken(0), "rand bit count must be an integer"),
+        "randombit" => when(broken(0), "random bit count must be an integer"),
+        "srand" => match a.first()? {
+            Value::Number(n) if !n.is_integer() => Some("srand number seed must be an integer"),
+            Value::Number(_) => Some("neg seeds for srand reserved for future use"),
+            Value::Matrix(m) if m.data.len() < 100 => Some("matrix for srand has < 100 elements"),
+            Value::Matrix(_) => Some("matrix for srand must contain ints"),
+            _ => Some("illegal type of arg passed to srand()"),
+        },
+        "srandom" => {
+            const PLACES: [&str; 4] = [
+                "srandom seed must be an integer",
+                "srandom 2nd arg must be an integer",
+                "srandom 3rd arg must be an integer",
+                "srandom 4th arg must be an integer",
+            ];
+            let small = |at: usize| number(&a[at]).is_some_and(|n| *n < limit());
+            match a.len() {
+                1 if number(&a[0]).is_none() => Some("illegal type of arg passed to srandom()"),
+                1 if broken(0) => Some("srandom number seed must be an integer"),
+                2 if broken(0) => Some(PLACES[0]),
+                2 if broken(1) => Some("srandom Blum modulus must be an integer"),
+                3 => Some("bad arg count to srandom()"),
+                4 if (0..4).any(broken) => (0..4).find(|at| broken(*at)).map(|at| PLACES[at]),
+                2 if modulus(&a[1]).is_some() => modulus(&a[1]),
+                4 if !small(0) => Some("srandom trials count is excessive"),
+                _ => when(
+                    small(0) && number(&a[0]).is_some_and(|n| !n.is_zero()),
+                    "srandom seed must be 0 or >= 2^32",
+                ),
             }
         }
         _ => None,

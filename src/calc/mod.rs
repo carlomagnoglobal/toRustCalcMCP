@@ -7,6 +7,7 @@
 
 pub mod arguments;
 pub mod complex;
+pub mod randtable;
 pub mod sort;
 pub mod syntax;
 pub mod trans;

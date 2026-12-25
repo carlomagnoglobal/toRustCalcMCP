@@ -4,9 +4,7 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
 
 ## Where things stand
 
-- Upstream: of 3,753 cases **3,751 pass, 0 fail**, 2 are skipped (949 and 950)
-  with `RCALC_RAND_DIGITS` naming calc's `zrand.c`. Without that file 3,702 pass
-  and 49 fail, all for want of `rand()`'s default table.
+- Upstream: of 3,753 cases **3,751 pass, 0 fail**, 2 are skipped (949 and 950).
 - `regress.cal` also runs whole, in one session, and passes. calc 2.15.1.0 itself
   crashes near case 9832 of this newer file.
 - All 350 builtins of calc, its statements, config names and options are present.
@@ -61,8 +59,8 @@ bytes from beyond its string.
 
 ## Decided (2026-12-25)
 
-- `rand()` keeps reading the user's own copy of RAND's digits, which stay out of
-  the repository.
+- `rand()` starts from calc's own table, copied from `zrand.c` into
+  `src/calc/randtable.rs`; no file is needed.
 - The four inverse versines keep calc's values.
 - Arithmetic on value addresses is an error (`E_INVALID_ADDR_OP`), as in the
   latest calc.
@@ -132,6 +130,10 @@ bytes from beyond its string.
   and no longer always invert their functions.
 - `strcpy` and `strncpy` keep the first string's size and change it, as `calc`;
   strings echo up to their first NUL.
+- `rand`, `randbit` and `srand` give calc's numbers without any setup. They used
+  to need `RCALC_RAND_DIGITS`, which is no longer read. `rand()` is a 64-bit
+  number, and without a seed it is the same in each session, as in calc.
+  `srand(n)` returns the state before.
 - `rand` and `random` take a range; `seed()` and negative `randombit` work as in
   `calc`; `srandom` gets, sets and returns the generator state (it was an alias
   of `seed`).
