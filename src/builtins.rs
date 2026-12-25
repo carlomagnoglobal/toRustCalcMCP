@@ -2684,6 +2684,14 @@ fn f_count(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Join all values in a hash with a separator
 fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    // calc's join(x, y, ...) of lists.
+    if matches!(a.first(), Some(Value::List(_))) {
+        let mut joined = Vec::new();
+        for i in 0..a.len() {
+            joined.extend(list_arg("join", a, i)?.iter().cloned());
+        }
+        return Ok(Value::List(joined));
+    }
     argc("join", a, 2)?;
     let sep = match &a[1] {
         Value::Str(s) => s.clone(),
@@ -4693,9 +4701,9 @@ fn f_char(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             if !x.is_integer() {
                 return Err("char: non-integer code".to_string());
             }
-            let code = x.numer().to_u32().ok_or("char: code out of range")?;
-            let ch = char::from_u32(code).ok_or("char: invalid character code")?;
-            Ok(Value::Str(ch.to_string()))
+            // As in calc, the code is taken modulo 256.
+            let octet = x.numer().mod_floor(&BigInt::from(256)).to_u8().unwrap_or(0);
+            Ok(Value::Str(crate::octets::string(&[octet])))
         }
         Value::Str(s) => Ok(Value::Str(
             s.chars().next().map(String::from).unwrap_or_default(),
@@ -5506,16 +5514,37 @@ fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // poly: poly(coeff_list, x) evaluates sum(c[i]*x^i);
 // poly(a_n, ..., a_0, x) evaluates with a_n the highest-order coefficient
+/// The polynomial with these coefficients at the first variable, or at 0 when
+/// there is none left.
+fn poly_of(it: &mut Interp, coefficients: &[Value], variables: &[Value]) -> Result<Value, String> {
+    let zero = Value::Number(Num::zero());
+    let x = variables.first().unwrap_or(&zero).clone();
+    let rest = variables.get(1..).unwrap_or_default();
+    let mut sum = zero.clone();
+    for c in coefficients.iter().rev() {
+        let c = match c {
+            Value::List(inner) => poly_of(it, inner, rest)?,
+            c => c.clone(),
+        };
+        sum = it.binary_values(BinOp::Mul, sum, x.clone())?;
+        sum = it.binary_values(BinOp::Add, sum, c)?;
+    }
+    Ok(sum)
+}
+
 fn f_poly(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("poly", a, 1, 1024)?;
-    // calc's poly(list, x): the list holds the constant term first.
-    if let (Value::List(items), [_, x]) = (&a[0], a) {
-        let mut sum = Value::Number(Num::zero());
-        for c in items.iter().rev() {
-            sum = it.binary_values(BinOp::Mul, sum, x.clone())?;
-            sum = it.binary_values(BinOp::Add, sum, c.clone())?;
+    // calc's poly(list, x, y, ...): the list holds the constant term first,
+    // and a coefficient that is a list is a polynomial in the next variable.
+    if let Value::List(items) = &a[0] {
+        let mut variables = Vec::new();
+        for v in &a[1..] {
+            match v {
+                Value::List(values) => variables.extend(values.iter().cloned()),
+                v => variables.push(v.clone()),
+            }
         }
-        return Ok(sum);
+        return poly_of(it, items, &variables);
     }
     // poly(a_0, ..., a_n, x), with a_0 the highest-order coefficient.
     let Some((x, coefficients)) = a.split_last() else {
@@ -5960,7 +5989,8 @@ fn f_substr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_str(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("str", a, 1)?;
     Ok(Value::Str(match &a[0] {
-        Value::Str(s) => s.clone(),
+        // A string ends at its first NUL.
+        Value::Str(s) => s.split('\0').next().unwrap_or_default().to_string(),
         other => other.render(&it.cfg),
     }))
 }
@@ -6227,6 +6257,11 @@ fn f_sort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     items.sort_by(|a, b| match (a, b) {
         (Value::Number(n1), Value::Number(n2)) => n1.cmp(n2),
         (Value::Str(s1), Value::Str(s2)) => s1.cmp(s2),
+        (Value::Number(_), Value::Str(_)) => std::cmp::Ordering::Less,
+        (Value::Str(_), Value::Number(_)) => std::cmp::Ordering::Greater,
+        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+        (Value::Null, _) => std::cmp::Ordering::Less,
+        (_, Value::Null) => std::cmp::Ordering::Greater,
         _ => std::cmp::Ordering::Equal,
     });
     Ok(Value::List(items))
@@ -6243,6 +6278,11 @@ fn f_rsort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     items.sort_by(|a, b| match (a, b) {
         (Value::Number(n1), Value::Number(n2)) => n2.cmp(n1),
         (Value::Str(s1), Value::Str(s2)) => s2.cmp(s1),
+        (Value::Number(_), Value::Str(_)) => std::cmp::Ordering::Greater,
+        (Value::Str(_), Value::Number(_)) => std::cmp::Ordering::Less,
+        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+        (Value::Null, _) => std::cmp::Ordering::Greater,
+        (_, Value::Null) => std::cmp::Ordering::Less,
         _ => std::cmp::Ordering::Equal,
     });
     Ok(Value::List(items))
@@ -6377,8 +6417,18 @@ fn f_head(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return end_of_string(s, int(a, 1)?, false);
     }
     let items = list_arg("head", a, 0)?;
-    let count = int(a, 1)?.to_usize().ok_or("head: n out of range")?;
-    Ok(Value::List(items.iter().take(count).cloned().collect()))
+    Ok(end_of_list(items, int(a, 1)?, false))
+}
+
+/// The first or last `|n|` items of a list, reversed when `n < 0`.
+fn end_of_list(items: &[Value], n: BigInt, last: bool) -> Value {
+    let count = n.abs().to_usize().unwrap_or(usize::MAX).min(items.len());
+    let start = if last { items.len() - count } else { 0 };
+    let mut items = items[start..start + count].to_vec();
+    if n.is_negative() {
+        items.reverse();
+    }
+    Value::List(items)
 }
 
 /// The first or last `|n|` octets of a string, reversed when `n < 0`.
@@ -6403,9 +6453,7 @@ fn f_tail(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return end_of_string(s, int(a, 1)?, true);
     }
     let items = list_arg("tail", a, 0)?;
-    let count = int(a, 1)?.to_usize().ok_or("tail: n out of range")?;
-    let skip = items.len().saturating_sub(count);
-    Ok(Value::List(items.iter().skip(skip).cloned().collect()))
+    Ok(end_of_list(items, int(a, 1)?, true))
 }
 
 // segment(list, start [, end]): elements start..end inclusive (0-based)
@@ -6958,7 +7006,7 @@ fn f_dump(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     let mut output = String::new();
     output.push_str("=== Global Variables ===\n");
-    for (key, val) in &it.global_vars {
+    for (key, val) in it.global_vars.iter().filter(|(k, _)| *k != ".") {
         output.push_str(&format!("{} = {}\n", key, val.render(&it.cfg)));
     }
 
@@ -6969,7 +7017,7 @@ fn f_dump(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     output.push_str(&format!("obase: {}\n", it.cfg.obase));
 
     output.push_str("\n=== Statistics ===\n");
-    output.push_str(&format!("Global vars: {}\n", it.global_vars.len()));
+    output.push_str(&format!("Global vars: {}\n", it.variable_count()));
     output.push_str(&format!("Open files: {}\n", it.open_files.len()));
     output.push_str(&format!("Memory blocks: {}\n", it.named_blocks.len()));
     output.push_str(&format!("Stack depth: {}\n", it.eval_stack.len()));

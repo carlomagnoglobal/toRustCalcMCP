@@ -324,7 +324,7 @@ fn handle_tool_call(it: &mut Interp, params: &J) -> J {
                 let epsilon = crate::number::to_decimal_string(&it.cfg.epsilon, 60);
                 let text = format!(
                     "variables={} scopes={} mode={} ibase={} obase={} epsilon={}",
-                    it.global_vars.len(),
+                    it.variable_count(),
                     it.scope_stack.len(),
                     it.cfg.mode.as_str(),
                     it.cfg.ibase,
@@ -337,7 +337,7 @@ fn handle_tool_call(it: &mut Interp, params: &J) -> J {
                     ],
                     "structuredContent": {
                         "action": "state",
-                        "variables": it.global_vars.len(),
+                        "variables": it.variable_count(),
                         "scopes": it.scope_stack.len(),
                         "mode": it.cfg.mode.as_str(),
                         "ibase": it.cfg.ibase,

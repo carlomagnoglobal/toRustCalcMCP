@@ -130,6 +130,18 @@ fn content(value: &Value) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(count.into())))
 }
 
+/// Whether `name` with this many arguments changes a list: `push(x, v..)`,
+/// `pop(x)`, `append(x, v..)`, `remove(x)`, `insert(x, i, v..)`, `delete(x, i)`.
+fn list_change(name: &str, count: usize) -> bool {
+    match name {
+        "push" | "append" => count >= 2,
+        "pop" | "remove" => count == 1,
+        "insert" => count >= 3,
+        "delete" => count == 2,
+        _ => false,
+    }
+}
+
 /// Whether an argument names something a builtin can store into.
 fn writable(e: &Expr) -> bool {
     matches!(e, Expr::Var(_) | Expr::Assign(..)) || is_place(e)
@@ -430,6 +442,11 @@ impl Interp {
         });
     }
 
+    /// The number of global variables, not counting `.`.
+    pub fn variable_count(&self) -> usize {
+        self.global_vars.keys().filter(|k| *k != ".").count()
+    }
+
     pub fn eval_str(&mut self, src: &str) -> Result<Value, String> {
         Ok(self.eval_all(src)?.pop().unwrap_or(Value::Null))
     }
@@ -465,8 +482,8 @@ impl Interp {
                 Some(Flow::Return(v)) => value.map(|_| v),
                 _ => value,
             }?;
-            let shown = !is_assignment(s);
-            if shown && !matches!(value, Value::Null) {
+            // As in calc, `.` follows assignments too, but not `print`.
+            if !matches!(value, Value::Null) && !matches!(s, Expr::Print(_)) {
                 last = Some(value.clone());
             }
             each(self, s, value);
@@ -1185,6 +1202,15 @@ impl Interp {
             {
                 self.split_into(name, args)
             }
+            // calc's list functions change the list variable they are given.
+            Expr::Call(name, args)
+                if list_change(name, args.len())
+                    && args.first().is_some_and(writable)
+                    && self.get_var(name).is_none()
+                    && matches!(self.eval(&args[0])?, Value::List(_)) =>
+            {
+                self.change_list(name, args)
+            }
             // `copy(src, dst, ...)` changes a `dst` that is a variable.
             Expr::Call(name, args)
                 if name == "copy" && matches!(args.len(), 2..=5) && writable(&args[1]) =>
@@ -1222,7 +1248,7 @@ impl Interp {
             Expr::Call(name, args)
                 if name == "matfill"
                     && matches!(args.len(), 2 | 3)
-                    && (matches!(args[0], Expr::Var(_)) || is_place(&args[0]))
+                    && writable(&args[0])
                     && matches!(self.eval(&args[0])?, Value::Matrix(_)) =>
             {
                 self.matfill_into(args)
@@ -1448,6 +1474,50 @@ impl Interp {
         self.binary_values(BinOp::Add, old, step)
     }
 
+    fn change_list(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
+        let mut values = Vec::new();
+        for a in &args[1..] {
+            values.push(self.eval(a)?);
+        }
+        let place = self.resolve(&args[0])?;
+        let Value::List(items) = self.at(&place, false)? else {
+            return Err(format!("{name}: not a list"));
+        };
+        let index = |v: &Value, len: usize| {
+            let at = v.as_number()?.is_integer().then(|| v.as_number());
+            let at = at.transpose()?.and_then(|n| n.numer().to_usize());
+            at.filter(|&i| i <= len)
+                .ok_or_else(|| format!("{name}: index out of range"))
+        };
+        let taken = |v: Option<Value>| v.unwrap_or(Value::Null);
+        Ok(match name {
+            "push" => {
+                for value in values {
+                    items.insert(0, value);
+                }
+                Value::Null
+            }
+            "append" => {
+                items.extend(values);
+                Value::Null
+            }
+            "pop" => taken((!items.is_empty()).then(|| items.remove(0))),
+            "remove" => taken(items.pop()),
+            "insert" => {
+                let at = index(&values[0], items.len())?;
+                items.splice(at..at, values.into_iter().skip(1));
+                Value::Null
+            }
+            _ => {
+                let at = index(&values[0], items.len())?;
+                if at == items.len() {
+                    return Err(format!("{name}: index out of range"));
+                }
+                items.remove(at)
+            }
+        })
+    }
+
     fn split_into(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
         let parts = builtins::split_shape(name).map_or(0, |(_, parts)| parts);
         if args.len() > parts + 2 || !args[1..=parts].iter().all(writable) {
@@ -1512,7 +1582,12 @@ impl Interp {
         for a in &args[1..] {
             fill.push(self.eval(a)?);
         }
-        let place = self.resolve(&args[0])?;
+        // `matfill(B = A, x)` fills `B`.
+        let target = match &args[0] {
+            Expr::Assign(var, _) => Expr::Var(var.clone()),
+            other => other.clone(),
+        };
+        let place = self.resolve(&target)?;
         let Value::Matrix(m) = self.at(&place, false)? else {
             return Err("matfill: not a matrix".to_string());
         };

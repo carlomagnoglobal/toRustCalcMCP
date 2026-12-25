@@ -4,7 +4,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,169 of 3,753** pass in release, 582 fail, 2 are skipped.
+- Upstream: **3,208 of 3,753** pass in release, 543 fail, 2 are skipped.
 - `calc-compat-12` is merged (PR #15): blocks, pointers, more error values and
   `calc`'s `rand()`. CI passed on the PR, macOS included.
 - `calc-compat-11` is merged (PR #14): association indexing, `mod` over lists,
@@ -26,24 +26,41 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Next, in order
 
-The 632 failures, grouped by sampling each section (counts are approximate and
-from before the string and matrix work, which removed the two largest groups):
+All failures, sorted on 2026-12-24. Causes marked * were confirmed by
+running them; the rest are read off the error messages and test source.
 
-| Cases | Cause | Notes |
+**Gaps in the port: 223**
+
+| Cases | Cause | Where |
 |------:|-------|-------|
-| 35 | `goto` labels and other increment forms | `test_newop`; causes not all checked |
-| 20 | Pointers to numbers and strings (`&*a`), and a few one-offs | `test_ptr`; the `E_INVALID_ADDR_OP` cases fail in `calc` 2.15.1.0 too |
-| 20 | `ptest` and friends on large numbers | `test_prime` |
-| 10 | `param(n)` as something to assign to | `g_param`, `h_param` |
-| 10 | Matrix leftovers: rows as values (`mat_C[0]`), `quomod` into elements | `test_matrix` |
-| 165 | Need `random()` or RAND's digits | see "Needs your decision" |
-| rest | Smaller sections and unsorted | includes about 20 timeouts |
+| 32 | `(++a)++`, `(a = ..)--` and the cases that follow from them | `test_newop` |
+| 24 | `ptest` with 1 or 3 arguments, and `ptest nextcand prevcand pix isprime` on large numbers | `test_prime`, `test_bignums` |
+| 20* | `aversin avercos aexcsc ..` of complex or out-of-domain values; last digits of `crd`, `log` | precision loops |
+| 15 | pointers to numbers and strings (`&*a`), a few pointer one-offs | `test_ptr` |
+| 13* | `exp`/`ln` at `epsilon(1e-100)`: timeouts and wrong last digits | precision loops |
+| 13 | `c ? a : b = x`, `a \|\| b = x`, object initialisers | `test_commaeq` |
+| 11 | `sha1` and `hash` of non-strings (see below) | `test_sha1` |
+| 9 | `fscanf` formats `%r %[..] %* %n %3c` | `test_fileops` |
+| 6* | `param(n)` as something to assign to | `g_param`, `h_param` |
+| 6 | matrix initialisers into objects and locals | `test_objmat` |
+| 1 | `. .one`, a member of `.` | savedot tests |
+| 73 | smaller sections, mostly not examined: globals in functions 9, `search` on files 6, powers of `1/0` and complex timeouts 6, error values 6, config 5, others under 5 | |
 
-Some failures are the runner's: it evaluates a section line by line, so values
-assigned at the top level of an earlier section (`mat_X0`, about 35 cases) are
-missing.
+Two gaps the tests don't count, both in `-f` files: `.` changes once for the
+whole file, where `calc` changes it after every line*, and statements on
+separate lines still need `;`*.
 
-Also open: `calc` error values from more builtins.
+**Not gaps in the port: 320**
+
+| Cases | Why |
+|------:|-----|
+| 181 | need `random()` or RAND's digits |
+| 101 | the upstream runner: values assigned at the top level of an earlier section are missing (mostly `mat_*`, 36), and evaluating a case changes `.` (7) |
+| 22 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either; the four `aco`/`aha` versines that follow `calc help` |
+| 16 | builtins left out on purpose (`memsize name calclevel inputlevel calcpath`) and two skipped `system` cases |
+
+The runner is worth fixing first if the count matters: it needs to keep the
+top-level statements of a file, not just its declarations.
 
 ## Needs your decision
 
