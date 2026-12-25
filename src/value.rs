@@ -26,7 +26,8 @@ pub enum Value {
     Settings(Assoc),
     File(i64),                     // descriptor of an open or closed file
     Sha1(Box<crate::sha1::State>), // calc's HASH state
-    Matrix(Box<Matrix>),
+    /// Shared until one of its holders changes it.
+    Matrix(Rc<Matrix>),
     Object(Box<Object>),
     Block(Box<crate::block::Block>),
     Pointer(Box<crate::place::Place>),
@@ -163,7 +164,7 @@ impl Value {
     fn elements_mut(&mut self) -> Vec<&mut Value> {
         match self.bare_mut() {
             Value::List(items) => items.iter_mut().collect(),
-            Value::Matrix(m) => m.data.iter_mut().collect(),
+            Value::Matrix(m) => Rc::make_mut(m).data.iter_mut().collect(),
             Value::Object(o) => o.values.iter_mut().collect(),
             Value::Hash(map) => map.values_mut().collect(),
             _ => Vec::new(),

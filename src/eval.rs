@@ -9,6 +9,7 @@ use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
 use crate::place::{Access, Place, Root};
+use crate::ratio;
 use crate::scan::{self, Scanned};
 use crate::value::{guard, Atom, Value};
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -60,11 +61,17 @@ fn child<'a>(
                 .collect::<Result<Vec<_>, _>>()?;
             let at = m.offset(&positions)?;
             let used = used + take;
-            Ok((&mut m.data[at], if used == all.len() { 0 } else { used }))
+            Ok((
+                &mut Rc::make_mut(m).data[at],
+                if used == all.len() { 0 } else { used },
+            ))
         }
         (Value::Matrix(m), Access::Flat(i)) => {
             let at = usize::try_from(*i).map_err(|_| out_of_bounds())?;
-            Ok((m.data.get_mut(at).ok_or_else(out_of_bounds)?, 0))
+            Ok((
+                Rc::make_mut(m).data.get_mut(at).ok_or_else(out_of_bounds)?,
+                0,
+            ))
         }
         (Value::List(items), Access::Index(all)) => {
             let at = from_end(all[used].position()?, items.len())?;
@@ -315,7 +322,7 @@ pub struct Interp {
     pub blum: crate::blum::Blum,
     pub rng_seed: u64,                        // Seed for RNG (LCG-style)
     pub error_count: i64,                     // Number of errors occurred
-    pub error_max: i64,                       // Max errors before stopping (0 = unlimited)
+    pub error_max: i64,                       // Error values allowed; -1 for any number
     pub last_errno: i64,                      // Last error code
     pub error_messages: HashMap<i64, String>, // Error code to message mapping
     pub open_files: Vec<(String, u64)>,       // File path and current position for each fd
@@ -342,6 +349,8 @@ pub struct Interp {
     pub stop_on_error: i64,
     /// Whether `custom()` may be used, as `-C` says.
     pub allow_custom: bool,
+    /// Go on after an error, as `-c` asks.
+    pub keep_going: bool,
     pub custom_registers: Vec<Value>,
     /// Whether `protect` has been used, so that values may have a status.
     pub(crate) protecting: bool,
@@ -373,7 +382,7 @@ impl Default for Interp {
             blum: Default::default(),
             rng_seed: FIRST_SEED,
             error_count: 0,
-            error_max: 0, // 0 = unlimited
+            error_max: -1,
             last_errno: 0,
             error_messages: HashMap::new(),
             open_files: Vec::new(),
@@ -397,6 +406,7 @@ impl Default for Interp {
             },
             stop_on_error: 0,
             allow_custom: false,
+            keep_going: false,
             custom_registers: vec![Value::Number(Num::zero()); 32],
             protecting: false,
             block_guards: HashMap::new(),
@@ -477,7 +487,7 @@ fn step_error(delta: i8, prefix: bool, number: u8) -> String {
 
 fn slots(value: &mut Value) -> Option<&mut Vec<Value>> {
     match value.bare_mut() {
-        Value::Matrix(m) => Some(&mut m.data),
+        Value::Matrix(m) => Some(&mut Rc::make_mut(m).data),
         Value::Object(o) => Some(&mut o.values),
         Value::List(list) => Some(list),
         _ => None,
@@ -1037,7 +1047,11 @@ impl Interp {
             }
         };
         if position >= input.len() {
-            return Ok(Value::Null);
+            // As in calc, an empty text is not the end of a file.
+            return Ok(match source {
+                ScanSource::Text(_) => Value::Number(Num::zero()),
+                _ => Value::Null,
+            });
         }
         let (found, reached) = scan::scan(&input, position, format.as_bytes(), targets.len());
         if let ScanSource::File(slot) = source {
@@ -1048,13 +1062,8 @@ impl Interp {
             let value = match value {
                 Scanned::Text(bytes) => Value::Str(String::from_utf8_lossy(&bytes).into_owned()),
                 Scanned::Position(at) => Value::Number(Num::from_integer(at.into())),
-                Scanned::Number(text) => {
-                    let mut value = Value::Null;
-                    for statement in crate::parser::parse(&text)? {
-                        value = self.eval(&statement)?;
-                    }
-                    value
-                }
+                // A failure, such as `1/0`, is stored as an error value.
+                Scanned::Number(sum) => self.catching(|it| it.eval_copy(&sum))?,
             };
             self.store_scanned(target, value)?;
         }
@@ -1628,7 +1637,7 @@ impl Interp {
         let mut value = Value::Number(Num::zero());
         for dims in shapes.into_iter().rev() {
             let size = dims.iter().map(|&(l, h)| (h - l + 1) as usize).product();
-            value = Value::Matrix(Box::new(Matrix {
+            value = Value::Matrix(Rc::new(Matrix {
                 dims,
                 data: vec![value; size],
             }));
@@ -1712,35 +1721,40 @@ impl Interp {
         let source = crate::octets::string(&source);
         // The file's `static` names are its own.
         let mut names = Default::default();
-        let lines = crate::parser::parse_within(&source, &mut names).map_err(fail)?;
+        let whole = crate::parser::parse_within(&source, &mut names);
         self.read_stack
             .push(path.parent().map(PathBuf::from).unwrap_or_default());
-        let mut failed = None;
+        // Read line by line, a file runs up to what is wrong in it, and past
+        // that if errors do not end the program.
+        let goes_on = |it: &Self| it.stop_on_error < 0 || (it.stop_on_error == 0 && it.keep_going);
         let mut result = Ok(());
-        for line in lines {
-            let ran = self.run_statements(&line, |it, stmt, value| {
-                if let Err(e) = it.echo(stmt, &value) {
-                    failed = failed.take().or(Some(e));
+        match whole {
+            Ok(lines) if !goes_on(self) => result = self.run_file_lines(&lines),
+            _ => {
+                let mut names = Default::default();
+                let mut pending = String::new();
+                let mut rest = source.split_inclusive('\n').peekable();
+                while let Some(line) = rest.next() {
+                    pending.push_str(line);
+                    if rest.peek().is_some() && crate::lexer::unfinished(&pending) {
+                        continue;
+                    }
+                    result = crate::parser::parse_within(&pending, &mut names)
+                        .map_err(fail)
+                        .and_then(|lines| self.run_file_lines(&lines));
+                    pending.clear();
+                    match &result {
+                        Err(e) if self.halted.is_none() && goes_on(self) => {
+                            if self.console {
+                                eprintln!("error: {e}");
+                            }
+                            result = Ok(());
+                        }
+                        Err(_) => break,
+                        Ok(()) => {}
+                    }
                 }
-            });
-            // As in calc, `.` changes with each line of a file too.
-            result = ran.map(|value| {
-                if let Some(value) = value {
-                    self.global_vars.insert(".".to_string(), value);
-                }
-            });
-            // `quit` in a function ends the line that called it.
-            if result.is_err() && self.halted == Some(Halt::Line) {
-                self.halted = None;
-                result = Ok(());
             }
-            if result.is_err() || failed.is_some() {
-                break;
-            }
-        }
-        if let Some(e) = failed {
-            self.read_stack.pop();
-            return Err(e);
         }
         self.read_stack.pop();
         // `quit` ends the file it is in, and no more.
@@ -1749,6 +1763,37 @@ impl Interp {
             return Ok(());
         }
         result
+    }
+
+    /// Run statements of a file, line by line.
+    fn run_file_lines(&mut self, lines: &[Vec<Expr>]) -> Result<(), String> {
+        for line in lines {
+            let mut failed = None;
+            let ran = self.run_statements(line, |it, stmt, value| {
+                if let Err(e) = it.echo(stmt, &value) {
+                    failed = failed.take().or(Some(e));
+                }
+            });
+            match ran {
+                // As in calc, `.` changes with each line of a file too.
+                Ok(Some(value)) => {
+                    self.global_vars.insert(".".to_string(), value);
+                }
+                Ok(None) => {}
+                // `quit` in a function ends the line that called it.
+                Err(_) if self.halted == Some(Halt::Line) => self.halted = None,
+                Err(e) => return Err(e),
+            }
+            if let Some(e) = failed {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Make every `static` variable of functions null.
+    pub fn free_statics(&mut self) {
+        self.statics.values_mut().for_each(|v| *v = Value::Null);
     }
 
     /// `x = v` of an object whose type has a `_assign` function calls that,
@@ -1929,7 +1974,7 @@ impl Interp {
                     Expr::MatNew(levels) if matches!(&levels[..], [ranges] if ranges.is_empty()) => {
                         let zero = Value::Number(Num::zero());
                         let data = vec![zero; items.len().max(1)];
-                        Value::Matrix(Box::new(Matrix::vector(data)))
+                        Value::Matrix(Rc::new(Matrix::vector(data)))
                     }
                     other => self.eval(other)?,
                 };
@@ -2722,7 +2767,7 @@ impl Interp {
             [(a, b), (c, d)] if b - a == d - c => Some((b - a + 1) as usize),
             _ => None,
         };
-        for (at, slot) in m.data.iter_mut().enumerate() {
+        for (at, slot) in Rc::make_mut(m).data.iter_mut().enumerate() {
             let diagonal = fill.len() == 2 && side.is_some_and(|s| at / s == at % s);
             *slot = fill[usize::from(diagonal)].clone();
         }
@@ -2852,7 +2897,7 @@ impl Interp {
             (UnOp::Neg, Value::Number(n)) => Value::Number(-n),
             (UnOp::Neg, Value::Complex(r, i)) => Value::Complex(-r, -i),
             (UnOp::Neg, Value::Matrix(mut m)) => {
-                for slot in &mut m.data {
+                for slot in &mut Rc::make_mut(&mut m).data {
                     let old = std::mem::replace(slot, Value::Null);
                     *slot = self.unary_value(op, old)?;
                 }
@@ -2998,7 +3043,7 @@ impl Interp {
     pub fn raise(&mut self, code: i64) -> Result<Value, String> {
         self.error_count += 1;
         self.last_errno = code;
-        if self.error_max > 0 && self.error_count > self.error_max {
+        if self.error_max >= 0 && self.error_count > self.error_max {
             return Err(format!("error limit exceeded: {}", errors::name(code)));
         }
         Ok(Value::Error(code))
@@ -3106,6 +3151,21 @@ impl Interp {
             }
         }
 
+        // Real numbers need none of the work below.
+        if let (Value::Number(x), Value::Number(y)) = (&lv, &rv) {
+            match op {
+                BinOp::Add => return Ok(Value::Number(ratio::add(x, y))),
+                BinOp::Sub => return Ok(Value::Number(ratio::sub(x, y))),
+                BinOp::Mul => return Ok(Value::Number(ratio::mul(x, y))),
+                BinOp::Div if !y.is_zero() => return Ok(Value::Number(ratio::div(x, y))),
+                BinOp::IntDiv | BinOp::Mod => {
+                    let mode = self.divide_mode(op);
+                    return Ok(Value::Number(divide(op, x, y, mode)));
+                }
+                _ => {}
+            }
+        }
+
         // Extract real and imaginary parts
         let (lr, li) = match &lv {
             Value::Number(n) => (n.clone(), Num::zero()),
@@ -3120,23 +3180,23 @@ impl Interp {
 
         // Perform operation on complex numbers
         let result = match op {
-            BinOp::Add => Value::Complex(&lr + &rr, &li + &ri),
-            BinOp::Sub => Value::Complex(&lr - &rr, &li - &ri),
+            BinOp::Add => Value::Complex(ratio::add(&lr, &rr), ratio::add(&li, &ri)),
+            BinOp::Sub => Value::Complex(ratio::sub(&lr, &rr), ratio::sub(&li, &ri)),
             BinOp::Mul => {
-                // (a+bi)(c+di) = (ac-bd) + (ad+bc)i
-                let real = &lr * &rr - &li * &ri;
-                let imag = &lr * &ri + &li * &rr;
+                let (real, imag) = complex_times(&(lr, li), &(rr, ri));
                 Value::Complex(real, imag)
             }
             BinOp::Div => {
-                // (a+bi)/(c+di) = ((ac+bd) + (bc-ad)i) / (c^2 + d^2)
                 if rr.is_zero() && ri.is_zero() {
                     return Err("division by zero".into());
                 }
-                let denom = &rr * &rr + &ri * &ri;
-                let real = (&lr * &rr + &li * &ri) / &denom;
-                let imag = (&li * &rr - &lr * &ri) / &denom;
-                Value::Complex(real, imag)
+                if ri.is_zero() {
+                    Value::Complex(ratio::div(&lr, &rr), ratio::div(&li, &rr))
+                } else {
+                    let size = complex_size(&rr, &ri);
+                    let (real, imag) = complex_times(&(lr, li), &(rr, -ri));
+                    Value::Complex(ratio::div(&real, &size), ratio::div(&imag, &size))
+                }
             }
             BinOp::Pow => return self.power_of((lr, li), (rr, ri)),
             BinOp::And
@@ -3209,6 +3269,20 @@ impl Interp {
     }
 }
 
+/// (a + bi)(c + di) = (ac - bd) + (ad + bc)i
+fn complex_times(a: &(Num, Num), b: &(Num, Num)) -> (Num, Num) {
+    let times = |x: &Num, y: &Num| ratio::mul(x, y);
+    (
+        ratio::sub(&times(&a.0, &b.0), &times(&a.1, &b.1)),
+        ratio::add(&times(&a.0, &b.1), &times(&a.1, &b.0)),
+    )
+}
+
+/// The square of the distance from 0.
+fn complex_size(re: &Num, im: &Num) -> Num {
+    ratio::add(&ratio::mul(re, re), &ratio::mul(im, im))
+}
+
 /// An integer power of a complex number, exactly, by repeated squaring.
 fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
     // The limit is on the digits of the result, about `n` times the base's.
@@ -3220,8 +3294,7 @@ fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
         .to_i64()
         .filter(|n| n.unsigned_abs().saturating_mul(bits) <= 1 << 22)
         .ok_or("exponent too large for a complex base")?;
-    let times =
-        |a: &(Num, Num), b: &(Num, Num)| (&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0);
+    let times = complex_times;
     let mut square = base;
     let mut result = (Num::from_integer(1.into()), Num::zero());
     let mut left = n.unsigned_abs();
@@ -3235,8 +3308,8 @@ fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
         }
     }
     if n < 0 {
-        let size = &result.0 * &result.0 + &result.1 * &result.1;
-        result = (&result.0 / &size, -&result.1 / &size);
+        let size = complex_size(&result.0, &result.1);
+        result = (ratio::div(&result.0, &size), ratio::div(&-&result.1, &size));
     }
     Ok(result)
 }
@@ -3251,9 +3324,9 @@ fn divide(op: BinOp, x: &Num, y: &Num, mode: u8) -> Num {
         };
     }
     if op == BinOp::IntDiv {
-        number::appr(x, y, mode) / y
+        ratio::div(&number::appr(x, y, mode), y)
     } else {
-        x - number::appr(x, y, mode)
+        ratio::sub(x, &number::appr(x, y, mode))
     }
 }
 

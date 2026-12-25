@@ -116,7 +116,7 @@ fn number(n: i64) -> Value {
 }
 
 fn wrap(m: Matrix) -> Value {
-    Value::Matrix(Box::new(m))
+    Value::Matrix(Rc::new(m))
 }
 
 // ---- printing --------------------------------------------------------------

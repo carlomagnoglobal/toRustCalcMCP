@@ -2,6 +2,7 @@
 
 use crate::block::{self, copy_into, Block};
 use crate::blum::{self, Blum};
+use crate::clock;
 use crate::config::Mode;
 use crate::errors;
 use crate::eval::Interp;
@@ -917,7 +918,15 @@ fn f_euler(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Bernoulli numbers
 fn f_bernoulli(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("bernoulli", a, 1)?;
-    let n = int(a, 0)?.to_i64().ok_or("bernoulli: index too large")?;
+    let n = match &a[0] {
+        Value::Number(n) if n.is_integer() => n.to_integer(),
+        _ => return Err("E_BERN".to_string()),
+    };
+    // As in calc, those of negative index are 0.
+    if n.is_negative() {
+        return Ok(Value::Number(Num::zero()));
+    }
+    let n = n.to_i64().ok_or("bernoulli: index too large")?;
     Ok(Value::Number(number::bernoulli(n)?))
 }
 
@@ -1722,8 +1731,7 @@ fn f_time(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_systime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("systime", a, 0)?;
-    let timestamp = number::systime()?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(timestamp))))
+    Ok(Value::Number(clock::used().1))
 }
 
 fn f_ctime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -1732,11 +1740,11 @@ fn f_ctime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        return Ok(Value::Str(number::ctime(now)? + "\n"));
+        return Ok(Value::Str(clock::date(now)? + "\n"));
     }
     argc("ctime", a, 1)?;
     let timestamp = int(a, 0)?.to_i64().ok_or("ctime: timestamp out of range")?;
-    let result = number::ctime(timestamp)?;
+    let result = clock::date(timestamp)?;
     Ok(Value::Str(result))
 }
 
@@ -1795,10 +1803,7 @@ fn f_system(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("usertime", a, 0)?;
-    let elapsed = number::usertime()?;
-    Ok(Value::Number(
-        Num::from_float(elapsed).ok_or("usertime: overflow")?,
-    ))
+    Ok(Value::Number(clock::used().0))
 }
 
 // ---- Config/session, REDC & misc (upstream-parity batch B8) ----
@@ -2162,10 +2167,12 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_display(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("display", a, 0, 1)?;
     let old = it.cfg.display as i64;
-    if a.len() == 1 {
-        it.cfg.display = int(a, 0)?.to_usize().ok_or("display: out of range")?;
+    match a.first().map(|given| setting(given, 0)) {
+        Some(Some(digits)) => it.cfg.display = digits as usize,
+        Some(None) => ignored(it, "display")?,
+        None => {}
     }
-    Ok(Value::Number(Num::from_integer(BigInt::from(old))))
+    Ok(integer(BigInt::from(old)))
 }
 
 // epsilon([e]): read or set the session epsilon; returns the old value
@@ -2309,10 +2316,10 @@ fn f_rcsq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(integer((&x * &x * inverse).mod_floor(&m)))
 }
 
-// free*(): cache-release no-ops — this port computes bernoulli/euler/REDC
-// values on demand and keeps no caches, so there is nothing to free.
+// free*(): give up what is kept, which is the Bernoulli numbers alone.
 fn f_freebernoulli(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freebernoulli", a, 0)?;
+    number::free_bernoulli();
     Ok(Value::Null)
 }
 fn f_freeeuler(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2323,15 +2330,17 @@ fn f_freeredc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freeredc", a, 0)?;
     Ok(Value::Null)
 }
-fn f_freestatics(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_freestatics(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freestatics", a, 0)?;
+    it.free_statics();
     Ok(Value::Null)
 }
 
-// runtime(): CPU time used, in seconds (same source as usertime)
-fn f_runtime(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+/// `runtime()`: the processor time used, by the program and by the system.
+fn f_runtime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("runtime", a, 0)?;
-    f_usertime(it, &[])
+    let (own, system) = clock::used();
+    Ok(Value::Number(own + system))
 }
 
 // links(name): number of hard links to a file
@@ -3071,22 +3080,42 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_errcount(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("errcount", a, 0, 1)?;
     let old = it.error_count;
-    if !a.is_empty() {
-        it.error_count = int(a, 0)?
-            .try_into()
-            .map_err(|_| "errcount: out of range")?;
+    if let Some(given) = a.first() {
+        // As in calc this ends the line, where `errmax` goes on.
+        it.error_count = setting(given, 0).ok_or("errcount: needs a count")?;
     }
     Ok(integer(BigInt::from(old)))
+}
+
+/// A whole number from `least` that fits calc's settings.
+fn setting(given: &Value, least: i64) -> Option<i64> {
+    let Value::Number(n) = given else {
+        return None;
+    };
+    let whole = n.is_integer().then(|| n.to_integer().to_i64()).flatten();
+    whole.filter(|n| (least..1 << 31).contains(n))
+}
+
+/// Tell of a setting out of range, which leaves the old one.
+fn ignored(it: &Interp, name: &str) -> Result<(), String> {
+    let message = format!("{name}: value out of range, ignored");
+    if !it.console {
+        return Err(message);
+    }
+    eprintln!("{message}");
+    Ok(())
 }
 
 // Set maximum number of errors before stopping
 fn f_errmax(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("errmax", a, 0, 1)?;
-    let old_max = it.error_max;
-    if !a.is_empty() {
-        it.error_max = int(a, 0)?.to_i64().ok_or("errmax: value out of range")?;
+    let old = it.error_max;
+    match a.first().map(|given| setting(given, -1)) {
+        Some(Some(most)) => it.error_max = most,
+        Some(None) => ignored(it, "errmax")?,
+        None => {}
     }
-    Ok(Value::Number(Num::from_integer(BigInt::from(old_max))))
+    Ok(integer(BigInt::from(old)))
 }
 
 // Get last error code
@@ -3094,12 +3123,8 @@ fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("errno", a, 0, 1)?;
     // `errno(n)` sets the number and gives the one before.
     let old = it.last_errno;
-    match a.first() {
-        None => {}
-        Some(Value::Str(name)) => {
-            it.last_errno = errors::code(name).ok_or("errno: unknown error name")?;
-        }
-        Some(_) => it.last_errno = int(a, 0)?.to_i64().ok_or("errno: out of range")?,
+    if let Some(given) = a.first() {
+        it.last_errno = error_code("ERRNO", given, 4)?;
     }
     Ok(integer(BigInt::from(old)))
 }
@@ -3107,20 +3132,15 @@ fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get error message for error code
 fn f_errsym(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("errsym", a, 1)?;
-    Ok(match &a[0] {
-        Value::Str(name) => {
-            let code = errors::code(name).ok_or("errsym: unknown error name")?;
-            Value::Number(Num::from_integer(BigInt::from(code)))
-        }
-        Value::Error(code) => Value::Str(errors::name(*code)),
-        _ => {
-            let code = int(a, 0)?.to_i64().ok_or("errsym: code out of range")?;
-            // Text given to `newerror(code, text)` for a code of one's own.
-            match it.error_messages.get(&code) {
-                Some(text) if code < 20000 => Value::Str(text.clone()),
-                _ => Value::Str(errors::name(code)),
-            }
-        }
+    if let Value::Error(code) = &a[0] {
+        return Ok(Value::Str(errors::name(*code)));
+    }
+    let code = error_code("ERRSYM", &a[0], 4)?;
+    Ok(match (&a[0], it.error_messages.get(&code)) {
+        (Value::Str(_), _) => integer(BigInt::from(code)),
+        // Text given to `newerror(code, text)` for a code of one's own.
+        (_, Some(text)) if code < 20000 => Value::Str(text.clone()),
+        _ => Value::Str(errors::name(code)),
     })
 }
 
@@ -3130,15 +3150,12 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let code = match a.first() {
         None => it.last_errno,
         Some(Value::Error(code)) => *code,
-        Some(Value::Str(s)) => match errors::code(s) {
-            Some(code) => code,
-            // Any other text is raised as the message itself.
-            None => {
-                it.raise(1)?;
-                return Err(s.clone());
-            }
-        },
-        Some(_) => int(a, 0)?.to_i64().ok_or("error: code out of range")?,
+        // Where errors are messages, any text can be raised as one.
+        Some(Value::Str(s)) if !it.console && !s.starts_with("E_") => {
+            it.raise(1)?;
+            return Err(s.clone());
+        }
+        Some(given) => error_code("ERROR", given, 4)?,
     };
     // calc's error(0) clears the last error number.
     if code == 0 {
@@ -3146,6 +3163,22 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Ok(Value::Null);
     }
     it.raise(code)
+}
+
+/// The error code that a name or number gives, for the builtin `site`;
+/// `fraction` is the last part of the error for a number that is not whole.
+fn error_code(site: &str, given: &Value, fraction: u8) -> Result<i64, String> {
+    let wrong = |why: u8| format!("E_{site}_{why}");
+    match given {
+        Value::Str(name) => errors::code(name).ok_or_else(|| wrong(3)),
+        Value::Number(n) if !n.is_integer() => Err(wrong(fraction)),
+        Value::Number(n) => {
+            let code = n.to_integer().to_i64();
+            code.filter(|&c| errors::in_range(c))
+                .ok_or_else(|| wrong(2))
+        }
+        _ => Err(wrong(1)),
+    }
 }
 
 // Register a new error type
@@ -3714,7 +3747,7 @@ fn f_rename(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::zero()))
 }
 
-// Flush file buffer (no-op in our implementation, just return success)
+// Flush a file: writes go straight to it, so nothing is waiting.
 fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fflush", a, 1)?;
     let fd = fd_arg("fflush", a)?;
@@ -3723,7 +3756,6 @@ fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("fflush: invalid file descriptor".to_string());
     }
 
-    // In our implementation, we don't maintain actual file buffers, so this is a no-op
     Ok(Value::Null)
 }
 
@@ -3869,7 +3901,7 @@ fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-// Write formatted string to file (simplified - just writes the value as string)
+// Write formatted text to a file.
 fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if a.len() < 2 {
         return Err("fprintf: expects at least 2 arguments (fd, format, ...)".to_string());
@@ -4279,10 +4311,11 @@ fn live_blocks(it: &Interp) -> usize {
 fn f_blocks(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("blocks", a, 0, 1)?;
     match a.first() {
-        Some(id @ Value::Number(_)) => named_block(it, id)
+        None => Ok(integer(BigInt::from(live_blocks(it)))),
+        Some(id @ Value::Number(n)) if n.is_integer() => named_block(it, id)
             .map(|b| Value::Block(Box::new(b)))
-            .ok_or_else(|| "blocks: no such block".to_string()),
-        _ => Ok(integer(BigInt::from(live_blocks(it)))),
+            .ok_or_else(|| "E_BLOCKS_2".to_string()),
+        Some(_) => Err("E_BLOCKS_1".to_string()),
     }
 }
 
@@ -4298,11 +4331,11 @@ fn f_free(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Free all global variables
 fn f_freeglobals(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freeglobals", a, 0)?;
-    // `.` is not one of the user's globals.
-    let before = it.global_vars.len();
-    it.global_vars.retain(|name, _| name == ".");
-    let count = before - it.global_vars.len();
-    Ok(Value::Number(Num::from_integer(BigInt::from(count as i64))))
+    // As in calc the variables stay, with the null value.
+    for (_, value) in it.global_vars.iter_mut().filter(|(name, _)| *name != ".") {
+        *value = Value::Null;
+    }
+    Ok(Value::Null)
 }
 
 // Push value onto evaluation stack
@@ -4955,6 +4988,9 @@ fn f_rcdiv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Catalan number
 fn f_catalan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("catalan", a, 1)?;
+    if !matches!(&a[0], Value::Number(n) if n.is_integer()) {
+        return Err("E_CTLN".to_string());
+    }
     let n = int(a, 0)?.to_i64().ok_or("catalan: index out of range")?;
     let result = if n < 0 {
         BigInt::from(0)
@@ -5112,16 +5148,10 @@ fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let code = match a.first() {
         None => it.last_errno,
         Some(Value::Error(code)) => *code,
-        Some(Value::Str(name)) => errors::code(name).ok_or("strerror: unknown error name")?,
-        Some(_) => int(a, 0)?.to_i64().ok_or("strerror: code out of range")?,
+        Some(given) => error_code("STRERROR", given, 5)?,
     };
-    let text = match it.error_messages.get(&code) {
-        Some(message) => message.clone(),
-        None if code == 0 => "No error".to_string(),
-        None if code == 10001 => "Division by zero".to_string(),
-        None => errors::name(code),
-    };
-    Ok(Value::Str(text))
+    let own = it.error_messages.get(&code).cloned();
+    Ok(Value::Str(own.unwrap_or_else(|| errors::meaning(code))))
 }
 
 // Character for a code, or first character of a string
@@ -9037,7 +9067,7 @@ fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Resul
     ) {
         if let Some(Value::Matrix(m)) = a.first() {
             let mut out = m.clone();
-            for slot in &mut out.data {
+            for slot in &mut Rc::make_mut(&mut out).data {
                 let mut args = a.to_vec();
                 args[0] = std::mem::replace(slot, Value::Null);
                 *slot = call(it, name, f, &args)?;
@@ -9808,14 +9838,22 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         (
             "freebernoulli",
             "freebernoulli()",
-            "release bernoulli cache (no-op)",
+            "forget the Bernoulli numbers kept",
         ),
-        ("freeeuler", "freeeuler()", "release euler cache (no-op)"),
-        ("freeredc", "freeredc()", "release REDC cache (no-op)"),
+        (
+            "freeeuler",
+            "freeeuler()",
+            "accepted; no Euler numbers are kept",
+        ),
+        (
+            "freeredc",
+            "freeredc()",
+            "accepted; no REDC values are kept",
+        ),
         (
             "freestatics",
             "freestatics()",
-            "release static caches (no-op)",
+            "make the static variables of functions null",
         ),
         ("runtime", "runtime()", "CPU time used, in seconds"),
         ("links", "links(name)", "number of hard links to a file"),

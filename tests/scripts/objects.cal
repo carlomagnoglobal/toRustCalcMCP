@@ -1,0 +1,4 @@
+R = obj q6 {a}; print R;
+Q = obj q3 {x,y} = {5,6}; print Q;
+print size(obj q11 {a,b,c}), 1;
+L = list(1, obj q9 {z}); print L[[1]];

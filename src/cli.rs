@@ -327,7 +327,10 @@ pub fn run(cfg: CliConfig, args: Vec<String>) -> Result<i32, String> {
     let mut it = Interp::new();
     it.console = true;
     it.cfg.framed = true;
+    // calc's own limit; elsewhere a session has none.
+    it.error_max = 20;
     it.allow_custom = cfg.custom;
+    it.keep_going = cfg.keep_going;
     if cfg.old_settings {
         it.eval_str("config(\"all\", \"oldstd\");")?;
     }

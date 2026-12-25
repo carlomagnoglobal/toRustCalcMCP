@@ -1,0 +1,6 @@
+global a,b,c;
+a=b=c=7;
+print strscan(" 2  a+2 c", a, b), a, b;
+print strscanf("12 0x1f abc","%f %f %s",a,b,c), a, b, c;
+print strscanf("x12","%f",a);
+print strscanf("abc","%[ab]",a), a;

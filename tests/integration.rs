@@ -1188,12 +1188,9 @@ fn test_time() {
 
 #[test]
 fn test_systime() {
+    // Processor time, as in calc, and not the time of day.
     let mut it = Interp::new();
-    let result = it.eval_render("systime()").unwrap();
-    // Should produce a timestamp (integer)
-    let timestamp: i64 = result.parse().unwrap_or(0);
-    // Current Unix time should be > 1.7 billion (2024+)
-    assert!(timestamp > 1_700_000_000);
+    assert_eq!(it.eval_render("systime() < 1e6").unwrap(), "1");
 }
 
 #[test]
@@ -1613,9 +1610,10 @@ fn test_errno_initial() {
 #[test]
 fn test_errmax_set_and_get() {
     let mut it = Interp::new();
-    // set max errors to 5, returns old value (0)
+    // No limit unless one is set; `rcalc` starts with calc's 20.
     let result = it.eval_render("errmax(5)").unwrap();
-    assert_eq!(result.trim(), "0");
+    assert_eq!(result.trim(), "-1");
+    assert_eq!(rcalc(&["-q", "errmax()"], "").0, "20\n");
 }
 
 #[test]
@@ -1831,13 +1829,9 @@ fn test_freeglobals() {
     let x = it.eval_render("x").unwrap();
     assert_eq!(x.trim(), "10");
 
-    // Free globals
-    let result = it.eval_render("freeglobals()").unwrap();
-    assert_eq!(result.lines().last().unwrap(), "3");
-
-    // Try to access - should fail (undefined variable)
-    let result2 = it.eval_render("x");
-    assert!(result2.is_err());
+    // As in calc, the variables are still there, with the null value.
+    it.eval_render("freeglobals()").unwrap();
+    assert_eq!(it.eval_render("isnull(x)").unwrap().trim(), "1");
 }
 
 // Phase 6.4: Command & Script Functions
@@ -5787,5 +5781,73 @@ fn test_precision_beyond_400_digits() {
     ] {
         let got = it.eval_render(expr).unwrap();
         assert!(got.ends_with(want), "{expr}: {got}");
+    }
+}
+
+/// `tests/scripts/README.md` tells how the expected output was made.
+#[test]
+fn test_scripts_print_what_calc_prints() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scripts");
+    let mut count = 0;
+    for entry in std::fs::read_dir(folder).expect("the scripts") {
+        let path = entry.expect("a script").path();
+        if path.extension().is_none_or(|e| e != "cal") {
+            continue;
+        }
+        let script = std::fs::read_to_string(&path).expect("its text");
+        let wanted = std::fs::read_to_string(path.with_extension("out")).expect("its output");
+        let (output, _) = rcalc(&["-q", "-p", "-c"], &script);
+        assert_eq!(output, wanted, "{}", path.display());
+        count += 1;
+    }
+    assert!(count >= 8);
+}
+
+#[test]
+fn test_a_file_runs_up_to_what_is_wrong_in_it() {
+    let path = std::env::temp_dir().join(format!("rcalc_wrong_{}.cal", std::process::id()));
+    std::fs::write(&path, "print 1;\nx = 1+;\nprint 2;\n").unwrap();
+    let read = format!("read \"{}\"; print 3", path.display());
+    assert_eq!(rcalc(&["-q", &read], ""), ("1\n".to_string(), 1));
+    assert_eq!(rcalc(&["-q", "-c", &read], "").0, "1\n2\n3\n");
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn test_wrong_argument_counts_are_no_error_values() {
+    let mut it = Interp::new();
+    it.console = true;
+    for code in [
+        "iserror(abs(1,2,3))",
+        "sin()",
+        "list(1, gcd2(1))",
+        "fib(1,2)",
+    ] {
+        assert!(it.eval_render(code).is_err(), "{code}");
+    }
+    let mut it = Interp::new();
+    assert!(it.eval_render("ctime()").unwrap().contains(':'));
+    assert_eq!(it.eval_render("files()").unwrap(), "20");
+}
+
+#[test]
+fn test_dates_and_processor_time() {
+    // The day before or after, by the time zone the test runs in.
+    let mut it = Interp::new();
+    let date = it.eval_render("ctime(1700000000)").unwrap();
+    assert!(
+        date.contains(" Nov 14 ") || date.contains(" Nov 15 "),
+        "{date}"
+    );
+    assert!(date.contains(":20 2023"), "{date}");
+    assert!(it.eval_render("ctime(1e30)").unwrap_err().contains("range"));
+    // Processor time counts from the start of the program, and never back.
+    for code in ["usertime()", "systime()", "runtime()"] {
+        let check = format!("t = {code}; t >= 0 && t < 1e6 && {code} >= t");
+        assert_eq!(
+            it.eval_render(&check).unwrap().lines().last(),
+            Some("1"),
+            "{code}"
+        );
     }
 }

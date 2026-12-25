@@ -29,8 +29,9 @@ struct Ctx {
     eps: Num,
 }
 
-/// The largest real part `exp` accepts.
-const MAX_EXPONENT: i64 = 10_000;
+/// The largest real part `exp` accepts; the result has about 1.4 times as many
+/// bits before the point.
+const MAX_EXPONENT: i64 = 10_000_000;
 
 impl Ctx {
     fn round(&self, z: C) -> C {
@@ -59,12 +60,23 @@ impl Ctx {
     }
 
     fn exp(&self, z: &C) -> Result<C, String> {
-        // e^x with a huge x would take practically for ever to sum.
-        if z.0.abs() > int(MAX_EXPONENT) {
+        if z.0 > int(MAX_EXPONENT) {
             return Err("argument too large".to_string());
         }
+        // e^x is below 2^bits, which magnifies the error of the other factor.
+        let bits = (&z.0 * int(3) / int(2)).ceil().to_integer().to_i64();
+        let bits = bits.unwrap_or(i64::MIN);
+        if bits < 0
+            && Num::new(
+                BigInt::one(),
+                BigInt::one() << (bits / 3 * 2).unsigned_abs().min(1 << 24),
+            ) < self.eps
+        {
+            return Ok((Num::zero(), Num::zero()));
+        }
         let size = number::exp(&z.0, &self.eps)?;
-        let (cos, sin) = (number::cos(&z.1, &self.eps)?, number::sin(&z.1, &self.eps)?);
+        let fine = &self.eps / Num::from_integer(BigInt::one() << bits.max(0));
+        let (cos, sin) = (number::cos(&z.1, &fine)?, number::sin(&z.1, &fine)?);
         Ok(self.round((&size * cos, size * sin)))
     }
 
@@ -249,7 +261,7 @@ pub fn apply(name: &str, re: &Num, im: &Num, eps: &Num) -> Option<Result<C, Stri
 }
 
 /// Most decimal digits carried to keep a large power accurate.
-const MAX_POWER_DIGITS: f64 = 2000.0;
+const MAX_POWER_DIGITS: f64 = 100_000.0;
 
 /// The principal value of `x^y`, to the nearest multiple of `eps`, where
 /// either may be complex.

@@ -303,6 +303,7 @@ name = "torustcalcmcp"
 version = "0.9.0"
 dependencies = [
  "crc",
+ "libc",
  "md5",
  "num-bigint",
  "num-integer",

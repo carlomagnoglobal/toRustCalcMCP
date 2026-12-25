@@ -125,7 +125,8 @@ pub fn pow_int(base: &Num, exp: &BigInt) -> Result<Num, String> {
         .ok_or_else(|| "exponent too large to evaluate".to_string())?;
     let numer = base.numer().pow(e_u32);
     let denom = base.denom().pow(e_u32);
-    let result = Num::new(numer, denom);
+    // Powers of numbers without a common factor have none either.
+    let result = Num::new_raw(numer, denom);
     Ok(if neg { result.recip() } else { result })
 }
 
@@ -1144,6 +1145,50 @@ pub fn euler(n: i64) -> Result<BigInt, String> {
     Ok(even.pop().expect("starts with E_0"))
 }
 
+thread_local! {
+    /// B(2), B(4), .. as far as they have been needed.
+    static BERNOULLI: std::cell::RefCell<Vec<Num>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Forget the Bernoulli numbers kept.
+pub fn free_bernoulli() {
+    BERNOULLI.take();
+}
+
+/// The tangent numbers T(1) .. T(count); the first item is not used.
+pub fn tangent_numbers(count: usize) -> Vec<BigInt> {
+    let mut tangent = vec![BigInt::one(); count + 1];
+    for k in 2..=count {
+        tangent[k] = &tangent[k - 1] * (k - 1);
+    }
+    for k in 2..=count {
+        for j in k..=count {
+            tangent[j] = &tangent[j - 1] * (j - k) + &tangent[j] * (j - k + 2);
+        }
+    }
+    tangent
+}
+
+/// B(2) .. B(2 * count), from |B(2k)| = 2k T(k) / (4^k (4^k - 1)).
+fn bernoulli_even(count: usize) -> Vec<Num> {
+    let number = |(k, t): (usize, BigInt)| {
+        let power = BigInt::one() << (2 * k);
+        let size = Num::new(t * (2 * k), &power * (&power - 1));
+        if k % 2 == 1 {
+            size
+        } else {
+            -size
+        }
+    };
+    let tangent = tangent_numbers(count);
+    tangent
+        .into_iter()
+        .enumerate()
+        .skip(1)
+        .map(number)
+        .collect()
+}
+
 /// Bernoulli numbers: B_n (only even indices for n > 1 are non-zero)
 /// B_0 = 1, B_1 = -1/2, B_2 = 1/6, B_4 = -1/30, ...
 pub fn bernoulli(n: i64) -> Result<Num, String> {
@@ -1159,17 +1204,16 @@ pub fn bernoulli(n: i64) -> Result<Num, String> {
     if n > 1 && n % 2 == 1 {
         return Ok(Num::zero());
     }
-    // Compute via recurrence: sum_{k=0}^{n} C(n+1,k) * B_k = 0
-    let mut b = vec![Num::zero(); (n + 1) as usize];
-    b[0] = Num::one();
-    for m in 1..=n as usize {
-        let mut sum = Num::zero();
-        for (k, _) in b.iter().enumerate().take(m) {
-            sum = &sum + &(&Num::from_integer(binomial((m + 1) as i64, k as i64)) * &b[k]);
-        }
-        b[m] = -sum / Num::from_integer(binomial((m + 1) as i64, m as i64));
+    let wanted = usize::try_from(n / 2).map_err(|_| "bernoulli: index too large")?;
+    if wanted > 10_000 {
+        return Err("bernoulli: index too large".to_string());
     }
-    Ok(b[n as usize].clone())
+    BERNOULLI.with_borrow_mut(|known| {
+        if known.len() < wanted {
+            *known = bernoulli_even(wanted.max(2 * known.len()).max(16));
+        }
+        Ok(known[wanted - 1].clone())
+    })
 }
 
 /// Jacobi symbol: (a|n)
@@ -1201,24 +1245,6 @@ pub fn jacobi(a: &BigInt, n: &BigInt) -> Result<Num, String> {
             result = -result;
         }
     }
-}
-
-/// Binomial coefficient: C(n, k) = n! / (k! * (n-k)!)
-fn binomial(n: i64, k: i64) -> BigInt {
-    if k < 0 || k > n {
-        return bi(0);
-    }
-    if k == 0 || k == n {
-        return bi(1);
-    }
-    let k = if k > n - k { n - k } else { k };
-
-    let mut result = bi(1);
-    for i in 0..k {
-        result = &result * bi(n - i);
-        result = &result / bi(i + 1);
-    }
-    result
 }
 
 /// Helper function for primality checking
@@ -1339,32 +1365,6 @@ pub fn time() -> Result<i64, String> {
     }
 }
 
-/// Alias for time()
-pub fn systime() -> Result<i64, String> {
-    time()
-}
-
-/// Convert Unix timestamp to human-readable string
-pub fn ctime(timestamp: i64) -> Result<String, String> {
-    let _duration = std::time::Duration::from_secs(timestamp as u64);
-
-    // Format as a simple string: "DDD MMM DD HH:MM:SS YYYY"
-    let secs_per_day = 86400i64;
-    let _days_since_epoch = timestamp / secs_per_day;
-    let secs_today = timestamp % secs_per_day;
-    let hours = secs_today / 3600;
-    let mins = (secs_today % 3600) / 60;
-    let secs = secs_today % 60;
-
-    // Simple approximation: days from 1970-01-01
-    let year = 1970 + (timestamp / (365 * 86400));
-
-    Ok(format!(
-        "Thu Jan  1 {:02}:{:02}:{:02} {}",
-        hours, mins, secs, year
-    ))
-}
-
 /// Sleep for a given number of seconds
 pub fn sleep_fn(seconds: f64) -> Result<(), String> {
     if seconds < 0.0 {
@@ -1430,14 +1430,6 @@ pub fn access(name: &str, mode: i32) -> Result<(), String> {
             false => Ok(()),
         }
     }
-}
-
-/// Get user/system time in seconds (simplified)
-pub fn usertime() -> Result<f64, String> {
-    Ok(std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64())
 }
 
 // Phase 5.1: Character Classification Functions
@@ -1630,7 +1622,7 @@ pub fn appr(x: &Num, epsilon: &Num, mode: u8) -> Num {
     if epsilon.is_zero() {
         return x.clone();
     }
-    let q = x / epsilon;
+    let q = crate::ratio::div(x, epsilon);
     if q.is_integer() {
         return x.clone();
     }
@@ -1643,7 +1635,7 @@ pub fn appr(x: &Num, epsilon: &Num, mode: u8) -> Num {
         let above = &high - &q;
         if below != above {
             let nearest = if below < above { low } else { high };
-            return nearest * epsilon;
+            return crate::ratio::mul(&nearest, epsilon);
         }
         mode -= 16;
     }
@@ -1669,7 +1661,7 @@ pub fn appr(x: &Num, epsilon: &Num, mode: u8) -> Num {
         _ => even(!xp),
     };
     let chosen = if take_low { low } else { high };
-    chosen * epsilon
+    crate::ratio::mul(&chosen, epsilon)
 }
 
 /// The rational of smallest denominator in `[low, high]`, an interval
@@ -1893,7 +1885,7 @@ pub fn mattrace(matrix: &[Vec<Num>]) -> Result<Num, String> {
     Ok(sum)
 }
 
-/// Matrix determinant (2x2 and 3x3 only for now)
+/// The determinant of a square matrix.
 pub fn det(matrix: &[Vec<Num>]) -> Result<Num, String> {
     if matrix.is_empty() {
         return Ok(Num::from_integer(bi(0)));
@@ -2014,9 +2006,17 @@ pub fn round_to_epsilon(x: &Num, epsilon: &Num) -> Num {
     if epsilon.is_zero() {
         return x.clone();
     }
-    let scaled = x / epsilon;
-    let rounded = scaled.round();
-    rounded * epsilon
+    // Halves away from zero. In whole numbers, to spare reducing `x / epsilon`
+    // to lowest terms.
+    let over = x.numer() * epsilon.denom();
+    let under = x.denom() * epsilon.numer();
+    let whole = (over.magnitude() * 2u32 + under.magnitude()) / (under.magnitude() * 2u32);
+    let whole = BigInt::from(whole);
+    let negative = over.is_negative() != under.is_negative();
+    crate::ratio::mul(
+        &Num::from_integer(if negative { -whole } else { whole }),
+        epsilon,
+    )
 }
 
 /// floor(x) as a rational integer.

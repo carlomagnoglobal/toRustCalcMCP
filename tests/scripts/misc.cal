@@ -1,0 +1,9 @@
+print isnull(null(1)), isnull(rewind());
+mat a[0]; print size(a), matdim(a);
+print sqrt(17, 2), sqrt(1000, 7);
+print exp(-14256-2880i, 1e-30), isnum(exp(14256+2880i));
+print power(2, 0.5+3000i);
+print bernoulli(60), errsym(10000), strerror(10000);
+global g1 = 5; freeglobals(); print isnull(g1);
+define st() { static x = 5; x++; return x; }
+st(); st(); freestatics(); print st();

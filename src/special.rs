@@ -57,15 +57,6 @@ fn moderate(name: &str, x: &Num, limit: i64) -> Result<i64, String> {
 /// B(2k) / (2k)! for k = 1 .. count, from the tangent numbers. Unlike B(2k)
 /// these shrink, so they do not magnify the error of what they multiply.
 fn bernoulli_even(fixed: &Fixed, count: usize) -> Vec<BigInt> {
-    let mut tangent = vec![BigInt::one(); count + 1];
-    for k in 2..=count {
-        tangent[k] = &tangent[k - 1] * (k - 1);
-    }
-    for k in 2..=count {
-        for j in k..=count {
-            tangent[j] = &tangent[j - 1] * (j - k) + &tangent[j] * (j - k + 2);
-        }
-    }
     let mut factorial = BigInt::one();
     let number = |(k, t): (usize, BigInt)| {
         factorial *= (2 * k - 1) * (2 * k);
@@ -81,7 +72,7 @@ fn bernoulli_even(fixed: &Fixed, count: usize) -> Vec<BigInt> {
             -size
         }
     };
-    tangent
+    number::tangent_numbers(count)
         .into_iter()
         .enumerate()
         .skip(1)

@@ -964,8 +964,12 @@ impl Parser {
     fn parse_c_for(&mut self) -> Result<Expr, String> {
         self.expect(Tok::LParen)?;
         let mut clause = |end: Tok, empty: Expr| -> Result<Box<Expr>, String> {
+            let declares = |t: &Tok| matches!(t, Tok::Ident(w) if w == "local" || w == "static" || w == "global");
             let e = if self.peek() == Some(&end) {
                 empty
+            } else if self.peek().is_some_and(declares) {
+                // As in `for (local i = 0; ..)`.
+                self.parse_scoped()?
             } else {
                 self.parse_comma()?
             };
@@ -1465,6 +1469,12 @@ impl Parser {
                 Some(Tok::Backtick) => {
                     self.pos += 1;
                     Expr::Ref(Box::new(self.parse_expr()?))
+                }
+                // An object as a value, not the statement that declares one.
+                Some(Tok::Ident(w))
+                    if w == "obj" && matches!(self.toks.get(self.pos + 2), Some(Tok::LBrace)) =>
+                {
+                    self.parse_assignment()?
                 }
                 _ => self.parse_expr()?,
             });

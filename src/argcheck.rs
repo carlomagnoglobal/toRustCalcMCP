@@ -432,7 +432,6 @@ const ARITY: &[(usize, Option<usize>, &[&str])] = &[
             "calcpath",
             "calc_tty",
             "cmdbuf",
-            "ctime",
             "freebernoulli",
             "freeeuler",
             "freeglobals",

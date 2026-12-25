@@ -15,6 +15,9 @@ fn table() -> impl Iterator<Item = (i64, &'static str)> {
 
 /// `E_DIVBYZERO` for 10001; `E_<code>` for a code without a name.
 pub fn name(code: i64) -> String {
+    if code == 10000 {
+        return "E__BASE".to_string();
+    }
     table()
         .find(|&(c, _)| c == code)
         .map_or_else(|| format!("E_{code}"), |(_, name)| name.to_string())
@@ -37,11 +40,35 @@ pub fn code(name: &str) -> Option<i64> {
     if name.starts_with("E__") {
         return limit(name);
     }
-    let number = || name.strip_prefix("E_")?.parse().ok();
+    let number = || {
+        let digits = name.strip_prefix("E_")?;
+        let plain = digits.bytes().all(|b| b.is_ascii_digit());
+        digits.parse().ok().filter(|n| plain && in_range(*n))
+    };
     table()
         .find(|&(_, n)| n == name)
         .map(|(c, _)| c)
         .or_else(number)
+}
+
+/// Whether `code` can be the number of an error.
+pub fn in_range(code: i64) -> bool {
+    (0..=32767).contains(&code)
+}
+
+/// What an error means: the system's own words for its errors, else the name.
+pub fn meaning(code: i64) -> String {
+    match code {
+        0 | 10000 => "No error".to_string(),
+        1..=9999 => {
+            let text = std::io::Error::from_raw_os_error(code as i32).to_string();
+            let end = text.rfind(" (os error").unwrap_or(text.len());
+            text[..end].to_string()
+        }
+        10001 => "Division by zero".to_string(),
+        20000..=32767 => format!("Error {code} of the user's own"),
+        _ => name(code),
+    }
 }
 
 /// How an error value prints.

@@ -16,11 +16,12 @@ use crate::number::Num;
 pub fn log2_floor(x: &Num) -> i64 {
     let n = x.numer().bits() as i64 - x.denom().bits() as i64;
     // The bit counts leave it between n - 1 and n.
-    if x.abs() >= power_of_two(n) {
-        n
-    } else {
-        n - 1
-    }
+    let (over, under) = (x.numer().magnitude(), x.denom().magnitude());
+    let reached = match n >= 0 {
+        true => *over >= under << n,
+        false => over << -n >= *under,
+    };
+    n - i64::from(!reached)
 }
 
 fn power_of_two(n: i64) -> Num {
@@ -32,22 +33,35 @@ fn power_of_two(n: i64) -> Num {
     }
 }
 
-/// The nearest integer, the even one of two.
-fn nearest(x: &Num) -> BigInt {
-    let twice = x * Num::from_integer(2.into());
-    let (floor, rest) = (x.floor().to_integer(), twice.floor().to_integer());
-    if rest.is_even() {
-        return floor; // below a half
+/// The integer nearest to `over / under`, the even one of two; `under` is
+/// positive. In whole numbers, as a `Num` would be reduced to lowest terms.
+fn nearest_ratio(over: BigInt, under: &BigInt) -> BigInt {
+    let (floor, rest) = over.div_mod_floor(under);
+    let twice: BigInt = rest << 1;
+    let up = match twice.cmp(under) {
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => floor.is_odd(),
+        std::cmp::Ordering::Greater => true,
+    };
+    floor + i64::from(up)
+}
+
+/// The integer nearest to `x * 2^by`, the even one of two.
+fn nearest_shifted(x: &Num, by: i64) -> BigInt {
+    match by >= 0 {
+        true => nearest_ratio(x.numer() << by, x.denom()),
+        false => nearest_ratio(x.numer().clone(), &(x.denom() << -by)),
     }
-    if twice.is_integer() && floor.is_even() {
-        return floor;
-    }
-    floor + 1
 }
 
 /// The multiple of `epsilon` nearest to `x`, the even one of two.
 pub fn to_multiple(x: &Num, epsilon: &Num) -> Num {
-    Num::from_integer(nearest(&(x / epsilon))) * epsilon
+    let (over, under) = (x.numer() * epsilon.denom(), x.denom() * epsilon.numer());
+    let nearest = match under.is_negative() {
+        true => nearest_ratio(-over, &-under),
+        false => nearest_ratio(over, &under),
+    };
+    crate::ratio::mul(&Num::from_integer(nearest), epsilon)
 }
 
 /// Divide by 2^by, towards zero.
@@ -78,7 +92,7 @@ fn plan(x: &Num, bits: i64) -> Option<Plan> {
     let small = (root(needed) + 1).max(-size);
     let halvings = size + small;
     let carried = bits + halvings + i64::from(small.ilog2()) + 1;
-    let x = nearest(&(x * power_of_two(carried - halvings)));
+    let x = nearest_shifted(x, carried - halvings);
     (!x.is_zero()).then_some(Plan {
         halvings,
         carried,

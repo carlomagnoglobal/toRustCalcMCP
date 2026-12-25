@@ -1,18 +1,107 @@
 //! calc's `fscanf` formats.
 
+use crate::parser::{BinOp, Expr};
+
 /// One assigned conversion.
 #[derive(Debug, PartialEq)]
 pub enum Scanned {
     Text(Vec<u8>),
-    /// The text of a number, to be worked out by the caller.
-    Number(String),
+    /// The sum that makes up a number, to be worked out by the caller.
+    Number(Expr),
     /// `%n`: the position reached in the input.
     Position(usize),
 }
 
-/// What may appear in a number: calc reads sums, ratios and imaginary parts.
-fn in_number(c: u8) -> bool {
-    c.is_ascii_digit() || b".+-*/ei".contains(&c)
+/// Read operands joined by the operators in `signs`, from the left.
+fn joined(
+    input: &[u8],
+    at: &mut usize,
+    signs: &[(u8, BinOp)],
+    operand: &dyn Fn(&[u8], &mut usize) -> Expr,
+) -> Expr {
+    let mut value = operand(input, at);
+    while let Some((_, op)) = signs.iter().find(|(c, _)| input.get(*at) == Some(c)) {
+        *at += 1;
+        value = Expr::Binary(*op, Box::new(value), Box::new(operand(input, at)));
+    }
+    value
+}
+
+/// What `%f` reads: a sum of products of numbers.
+fn sum(input: &[u8], at: &mut usize) -> Expr {
+    joined(
+        input,
+        at,
+        &[(b'+', BinOp::Add), (b'-', BinOp::Sub)],
+        &product,
+    )
+}
+
+fn product(input: &[u8], at: &mut usize) -> Expr {
+    joined(
+        input,
+        at,
+        &[(b'*', BinOp::Mul), (b'/', BinOp::Div)],
+        &factor,
+    )
+}
+
+/// The largest power of ten in a number read; past it calc gives `E_BIGEXP`.
+const MAX_EXPONENT: u64 = 1_000_000;
+
+/// A number with its sign, exponent and `i`, each of them optional: as in
+/// calc, one without digits is 0.
+fn factor(input: &[u8], at: &mut usize) -> Expr {
+    let sign = |at: &mut usize| {
+        let found = input.get(*at).filter(|c| b"+-".contains(c));
+        *at += usize::from(found.is_some());
+        found == Some(&b'-')
+    };
+    let negative = sign(at);
+    let (mut digits, mut point) = (String::new(), false);
+    while let Some(&c) = input.get(*at).filter(|c| c.is_ascii_digit() || **c == b'.') {
+        *at += 1;
+        // Only the first point counts, and a zero in front would make an integer octal.
+        if c == b'0' && digits.is_empty() {
+            continue;
+        }
+        if c != b'.' || !std::mem::replace(&mut point, true) {
+            digits.push(char::from(c));
+        }
+    }
+    let mut exponent = 0u64;
+    if input.get(*at).is_some_and(|c| b"eE".contains(c)) {
+        *at += 1;
+        let down = sign(at);
+        while let Some(c) = input.get(*at).filter(|c| c.is_ascii_digit()) {
+            *at += 1;
+            exponent = exponent
+                .saturating_mul(10)
+                .saturating_add((c - b'0').into());
+        }
+        digits.push_str(&format!("e{}{exponent}", if down { "-" } else { "" }));
+    }
+    let imaginary = input.get(*at).is_some_and(|c| b"iI".contains(c));
+    *at += usize::from(imaginary);
+    let mantissa = digits.split('e').next().unwrap_or_default();
+    if !mantissa.bytes().any(|c| (b'1'..=b'9').contains(&c)) {
+        return Expr::Number("0".to_string());
+    }
+    if exponent > MAX_EXPONENT {
+        let name = Expr::Str("E_BIGEXP".to_string());
+        return Expr::Call("error".to_string(), vec![name]);
+    }
+    if imaginary {
+        digits.push('i');
+    }
+    let value = Expr::Number(digits);
+    match negative {
+        true => {
+            let zero = Expr::Number("0".to_string());
+            Expr::Binary(BinOp::Sub, Box::new(zero), Box::new(value))
+        }
+        false => value,
+    }
 }
 
 /// Read at most `wanted` values from `input` at `at`, returning them and the
@@ -94,11 +183,10 @@ pub fn scan(input: &[u8], mut at: usize, format: &[u8], wanted: usize) -> (Vec<S
             }
             _ => {
                 skip_space(&mut at);
-                let word = take(&mut at, usize::MAX, &in_number);
-                if word.is_empty() {
+                if at >= input.len() {
                     break;
                 }
-                Scanned::Number(String::from_utf8_lossy(&word).into_owned())
+                Scanned::Number(sum(input, &mut at))
             }
         };
         // `%n` is stored even when skipping is asked for.
