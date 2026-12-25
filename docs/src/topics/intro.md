@@ -1,60 +1,34 @@
-INTRODUCTION TO RCALC
+# Introduction
 
-rcalc is a Rust port of the arbitrary-precision calculator calc. It performs
-exact arithmetic on integers and rational numbers, with support for complex
-numbers, transcendental functions, user-defined functions, lists, strings,
-matrices, and more.
+```text
+rcalc is a Rust port of calc, the arbitrary-precision calculator by David I.
+Bell and Landon Curt Noll. It runs calc's language and adds functions of its
+own. Integers and fractions are exact; only irrational results are rounded, to
+within epsilon.
 
-GETTING STARTED
-
-  rcalc [options] [expression...]
-
-To start interactively:
-
-  rcalc
-  > 2 + 3
-  5
+  > 2^100
+  1267650600228229401496703205376
+  > 1/3 * 3
+  1
   > sqrt(2)
-  ~1.41421356237309504881
-  > quit
+  1.4142135623730950488
+  > x = 6; x * 7
+  42
 
-BASIC ARITHMETIC
+An assignment prints nothing. A dot is the last value shown:
 
-Integer arithmetic is exact (no rounding):
+  > 12 * 12
+  144
+  > . + 1
+  145
 
-  1 / 3 + 1 / 6           = 1/2 (exactly, in frac mode)
-  2 ^ 256                 = exact 78-digit number
-  1 / 3 * 3               = 1 (exactly)
+A number that had to be cut short is printed with a leading ~:
 
-VARIABLES AND ASSIGNMENT
+  > 2/3
+  ~0.66666666666666666667
 
-Assign values to variables:
+Leave with quit, exit or Ctrl-D.
 
-  x = 10
-  y = 20
-  x + y                   = 30
-
-BUILTIN FUNCTIONS
-
-Call built-in functions:
-
-  sin(pi()/6)             = ~0.5
-  abs(-5)                 = 5
-  list(1,2,3)             = [1, 2, 3]
-
-For a complete list: help builtin
-
-MODES
-
-Real mode (default):      shows decimals with ~ for inexact
-Fractional mode (-m frac): shows exact rationals (e.g., 1/2)
-Integer mode (-m int):     truncates to integer
-
-QUITTING
-
-  quit
-  exit
-  Ctrl+D (EOF)
-
-For more topics:  help <topic>
-Examples:         help usage   help define   help operator
+help TOPIC shows a topic, help NAME a builtin function, and show builtin lists
+every builtin. Start with: help usage, help statement, help operator.
+```

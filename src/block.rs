@@ -269,7 +269,7 @@ pub fn copy_into(src: &Value, dst: &mut Value, rest: &[Value]) -> Result<(), Str
     };
     let to = match dst {
         Value::List(items) => items,
-        Value::Matrix(m) => &mut m.data,
+        Value::Matrix(m) => &mut Rc::make_mut(m).data,
         _ => return Err("E_COPY_12".to_string()),
     };
     let count = take(from.len())?;

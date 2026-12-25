@@ -1,31 +1,16 @@
-ASSOCIATIVE ARRAYS (HASHES)
+# Associations
 
-Key-value mappings.
+```text
+An association finds a value by one or more keys of any type.
 
-CREATING HASHES
+  > a = assoc(); a["pi"] = 3; a[2, "x"] = "two"
+  > print a["pi"], a[2, "x"], size(a), isnull(a["none"])
+  3 two 2 1
+  > a
+    assoc (2 elements):
+    ["pi"] = 3
+    [2,"x"] = "two"
 
-Use assoc() with alternating keys and values:
-
-  h = assoc("name", "Alice", "age", 30)
-
-Retrieve values:
-
-  h["name"]               = "Alice"
-  h["age"]                = 30
-
-OPERATIONS
-
-  indices(h)              List all keys
-  count(h)                Number of key-value pairs
-  insert(h, key, value)   Add or update key (mutates h)
-  delete(h, key)          Remove key (mutates h)
-  join(h, sep)            Join values with separator
-
-Example:
-
-  h = assoc("x", 1, "y", 2)
-  indices(h)              = ["x", "y"]
-  insert(h, "z", 3)       # h now has 3 key-value pairs
-  delete(h, "y")          # h now has 2 key-value pairs
-  count(h)                = 2
-  join(h, ", ")           = "1, 3"
+a[[n]] is the element at position n, in calc's own order, and indices(a, n) its
+keys. delete(a, key) removes one, and search(a, value) finds a position.
+```

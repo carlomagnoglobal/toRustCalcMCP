@@ -1,0 +1,18 @@
+global a,b;
+a=b=7; print strscanf("x12","%f",a), a;
+a=b=7; print strscanf("x12","%f %s",a,b), a, b;
+a=b=7; print strscanf(" x","%f",a), a;
+a=b=7; print strscanf("","%f",a), a;
+a=b=7; print strscanf("+","%f",a), a;
+a=b=7; print strscanf("5 x","%f %f",a,b), a, b;
+a=b=7; print strscanf("-x","%f%s",a,b), a, b;
+a=b=7; print strscanf(".x","%f%s",a,b), a, b;
+a=b=7; print strscanf("1e+x","%f%s",a,b), a, b;
+a=b=7; print strscanf("i","%f%s",a,b), a, b;
+a=b=7; print strscanf("3/x","%f%s",a,b), a, b;
+a=b=7; print strscanf("3+4i","%f%s",a,b), a, b;
+a=b=7; print strscanf("012 .5e1","%f %f",a,b), a, b;
+a=b=7; print strscanf("1.2.3 5.","%f %f",a,b), a, b;
+a=b=7; print strscanf("-2*-3+1/4-1i 2e-3i","%f %f",a,b), a, b;
+a=b=7; print strscanf("1e2000000 0e9999999","%f %f",a,b), a, b;
+a=b=7; print strscanf("5 6 7","%*f %f %f",a,b), a, b;

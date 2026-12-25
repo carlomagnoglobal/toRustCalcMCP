@@ -18,9 +18,9 @@ extensions**. One engine, three binaries:
 - **`toRustCalcMCP --mcp`** — an MCP server speaking JSON-RPC 2.0 over stdio.
 - **`rcalc-web`** — a web REPL (`src/bin_web.rs`).
 
-The port registers 343 of upstream's 350 builtins plus its own extensions. It
-does not yet pass the whole upstream test suite: see `BACKLOG.md` for the current
-count and why the rest fail.
+The port has all 350 of calc's builtins plus its own extensions. With calc's
+`zrand.c` named by `RCALC_RAND_DIGITS` it passes the whole upstream test suite;
+`BACKLOG.md` lists where it still differs from calc.
 
 ---
 
@@ -61,8 +61,19 @@ Expect `id:3` to give the exact 78-digit value. Notifications get **no** reply.
 See `tests/upstream/README.md`. Each run rewrites `target/upstream_failures.tsv`.
 After a fix, regenerate the baseline with
 `UPDATE_UPSTREAM_BASELINE=1 cargo test --test upstream_regress`, then check that
-no line was dropped. Cases 5350, 5366 and 5367 match a random bit by chance:
-leave them out of `passing.txt`.
+no line was dropped. Do that **without** `RCALC_RAND_DIGITS`: about 49 cases pass
+only with it.
+
+`regress.cal` also runs whole, which finds what single cases do not:
+
+```sh
+RCALC_RAND_DIGITS=CALC/zrand.c CALCPATH=.:CALC/cal rcalc -q -d 'read regress.cal'
+```
+
+`CALC` is a checkout of calc, as `gvec.cal` is not vendored here. The script
+writes files, so run it in a copy of `tests/upstream/cal`. `tests/scripts/` holds
+scripts whose expected output came from calc itself; add to it when you match a
+detail of calc.
 
 ---
 
@@ -77,11 +88,14 @@ server and web REPL are wrappers around `Interp::eval_render`.
 | `eval.rs` | tree-walking `Interp`: scopes, user functions, control flow |
 | `value.rs` | the `Value` enum and how each value prints |
 | `number.rs` | `Num = BigRational`: parsing, powers, roots, series, rounding. **Start here for precision work** |
-| `complex.rs` | functions of complex arguments and results |
+| `calc/` | **LGPL-2.1**, taken from calc: complex functions, logarithm, arctangent, powers, error texts |
+| `ratio.rs`, `fixed.rs`, `special.rs` | the `Num` type and its arithmetic; sine, cosine and exponential; special functions |
+| `names.rs`, `argcheck.rs` | what calc checks before running a line; which numbered error arguments earn |
 | `builtins.rs` | the builtins, their registration and `catalog()` |
 | `matrix.rs`, `block.rs`, `place.rs` | `mat`/`obj`, `blk()`, assignable places and pointers |
 | `octets.rs`, `scan.rs` | calc's strings and `fscanf` formats |
-| `errors.rs` (`errnames.txt`), `rand.rs` | calc's error values; calc's `rand()` |
+| `errors.rs` (`errnames.txt`), `rand.rs`, `blum.rs` | calc's error values; calc's `rand()` and `random()` |
+| `sha1.rs`, `assoc.rs`, `clock.rs`, `custom.rs`, `show.rs` | hash states; associations; times; `custom()`; `show` |
 | `config.rs`, `help.rs` | session settings; help topics |
 | `cli.rs`, `mcp.rs`, `main.rs`, `bin_rcalc.rs`, `bin_web.rs` | front-ends |
 
@@ -98,15 +112,15 @@ The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
 - **calc is the reference.** Check behaviour against an installed `calc`
   (`calc -q -p`, `calc help NAME`). Where it rounds less accurately than it
   could, the port follows it (complex inverse sines and cosines, for example).
-- **Licence: this port is MIT; calc is LGPL-2.1.** calc's source may be read to
-  learn how it behaves. Write the Rust from that understanding: do not copy or
-  translate calc's code or help text. Values calc needs for identical results may
-  be used, with a comment naming their source. Porting code itself needs the
-  owner's decision first, as such a file would stay under LGPL-2.1. Keep the
-  credit to calc's authors. The files under `tests/upstream/` keep their own
+- **Licence: this port is MIT; calc is LGPL-2.1.** The owner allows copying from
+  calc where compatibility needs it. Whatever is copied or translated goes in its
+  own file under `src/calc/`, with calc's copyright notice, where it came from
+  and that it was changed. Everything else stays free of calc's code and text;
+  single values may be used with a comment naming their source. Keep the credit
+  to calc's authors. The files under `tests/upstream/` keep their own
   licences: **do not edit them**.
 - **Never commit RAND's digits.** `rand()` with calc's default table reads the
-  user's own copy, named by `RCALC_RAND_DIGITS`.
+  user's own copy, or calc's `zrand.c`, named by `RCALC_RAND_DIGITS`.
 - **Errors are `Result<_, String>`** with lowercase, readable messages. No panics
   on user input.
 - **MCP wire format is fixed:** newline-delimited JSON-RPC 2.0; `tools/call`

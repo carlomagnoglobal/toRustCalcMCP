@@ -51,6 +51,11 @@ impl Mode {
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    /// Whether a list, matrix or association prints between line breaks, as
+    /// calc has it; only the command line does.
+    pub framed: bool,
+    /// How many elements of a list, matrix or association print.
+    pub maxprint: usize,
     pub epsilon: Num,
     pub display: usize,
     pub mode: Mode,
@@ -76,6 +81,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            framed: false,
+            maxprint: 16,
             // Exact 1/10^20 (not Num::from_float, which yields a messy binary
             // rational p/2^k and makes round_to_epsilon snap clean values like
             // cos(0)=1 to nearby non-clean multiples, printing "~-0" etc.).

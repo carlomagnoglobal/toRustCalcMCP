@@ -38,9 +38,9 @@ Use arrow keys for command history. Ctrl+L to clear.
 > 2 + 3
 5
 > 1/3 + 1/6
-~0.5
+0.5
 > sqrt(2)
-~1.41421356237309504881
+1.4142135623730950488
 > quit
 ```
 
@@ -53,7 +53,7 @@ Use arrow keys for command history. Ctrl+L to clear.
 ### Exact rationals:
 ```bash
 ./target/release/toRustCalcMCP -m frac '1/3 * 3'
-# Output: 1 (exactly, not 0.999...)
+# Output: 1
 ```
 
 ### Pipe mode:
@@ -76,7 +76,7 @@ echo -e '10 + 5\n20 * 3\nsqrt(2)' | ./target/release/toRustCalcMCP -p
 ✅ **Exact arithmetic** — `1/3 * 3 = 1` exactly, no rounding  
 ✅ **Big numbers** — `2^256` computed to the last digit  
 ✅ **Complex numbers** — `sqrt(-1) = i`  
-✅ **351 builtins** — math, strings, lists, file I/O, and more  
+✅ **All 350 builtins of calc and about 150 more** — math, strings, lists, file I/O, and more  
 ✅ **User functions** — `define f(x) = x^2`  
 ✅ **MCP server** — JSON-RPC 2.0 for AI integration  
 
@@ -93,7 +93,7 @@ echo -e '10 + 5\n20 * 3\nsqrt(2)' | ./target/release/toRustCalcMCP -p
 | Basic math | `./target/release/toRustCalcMCP '10 + 5'` |
 | Fractions | `./target/release/toRustCalcMCP -m frac '1/3 + 1/6'` |
 | Functions | `./target/release/toRustCalcMCP 'sin(pi()/6)'` |
-| Lists | `./target/release/toRustCalcMCP 'list(1,2,3) \| sort'` |
+| Lists | `./target/release/toRustCalcMCP 'sort(list(3,1,2))'` |
 | Help | `./target/release/toRustCalcMCP` then `help` |
 | Version | `./target/release/toRustCalcMCP -v` |
 

@@ -1,15 +1,18 @@
 //! Builtin functions (~40 of them).
 
 use crate::block::{self, copy_into, Block};
-use crate::config::{Config, Mode};
+use crate::blum::{self, Blum};
+use crate::clock;
+use crate::config::Mode;
 use crate::errors;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::parser::BinOp;
 use crate::rand;
+use crate::special;
 use crate::value::Value;
-use crate::value::{Assoc, Atom};
+use crate::value::{Assoc, Atom, Itself};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -72,6 +75,9 @@ fn imag_part(v: &Value) -> Result<Num, String> {
 // Absolute value
 fn f_abs(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("abs", a, 1, 2)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
     if let Value::Complex(re, im) = &a[0] {
         let eps = match a.get(1) {
             Some(_) => n(a, 1)?.abs(),
@@ -88,6 +94,12 @@ fn f_abs(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Sign: -1, 0, or 1
 fn f_sgn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("sgn", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
+    if let Value::Complex(re, im) = &a[0] {
+        return Ok(complex_or_real(re.signum(), im.signum()));
+    }
     let x = n(a, 0)?;
     let r = if x.is_positive() {
         Num::from_integer(BigInt::from(1))
@@ -102,6 +114,9 @@ fn f_sgn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer part (truncate toward zero)
 fn f_int(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("int", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
     Ok(match &a[0] {
         Value::Complex(re, im) => {
             let (re, im) = (number::trunc(re), number::trunc(im));
@@ -132,33 +147,82 @@ fn f_frac(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Floor
 fn f_floor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("floor", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
+    if let Value::Complex(..) = &a[0] {
+        return appr_value(&a[0], &Num::one(), 0);
+    }
     Ok(Value::Number(number::floor(n(a, 0)?)))
 }
 
 // Ceiling
 fn f_ceil(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ceil", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
+    if let Value::Complex(..) = &a[0] {
+        return appr_value(&a[0], &Num::one(), 1);
+    }
     Ok(Value::Number(number::ceil(n(a, 0)?)))
 }
 
 // Round to nearest integer
 fn f_round(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("round", a, 1, 3)?;
-    let places = match a.len() {
-        1 => 0,
-        _ => int(a, 1)?.to_i64().ok_or("round: places out of range")?,
+    round_places(it, "round", a, 10)
+}
+
+/// `round` and `bround`: to a number of places in `base`, or with 32 in the
+/// rounding mode to a number of significant figures.
+fn round_places(it: &Interp, name: &str, a: &[Value], base: u32) -> Result<Value, String> {
+    let places = match a.get(1) {
+        None | Some(Value::Null) => 0,
+        Some(_) => int(a, 1)?
+            .to_i32()
+            .filter(|places| places.abs() <= 1 << 24)
+            .ok_or_else(|| format!("{name}: places out of range"))?,
     };
-    if places.unsigned_abs() > 100_000 {
-        return Err("round: places out of range".to_string());
+    let mode = match a.get(2) {
+        None | Some(Value::Null) => config_mode(it, "round"),
+        Some(_) => u8::try_from(int(a, 2)?.mod_floor(&BigInt::from(64)))
+            .map_err(|_| format!("{name}: bad mode"))?,
+    };
+    let round = |x: &Num| -> Result<Num, String> {
+        let mut places = places;
+        if mode & 32 != 0 {
+            if x.is_zero() {
+                return Ok(Num::zero());
+            }
+            let before_point = number::ilog_int(x, &BigInt::from(base))? + Num::one();
+            places -= before_point.to_i32().unwrap_or(0);
+        }
+        let unit = Num::from_integer(BigInt::from(base)).pow(-places);
+        Ok(number::appr(x, &unit, mode & 31))
+    };
+    fn each(x: &Value, round: &dyn Fn(&Num) -> Result<Num, String>) -> Result<Value, String> {
+        Ok(match x {
+            Value::Number(x) => Value::Number(round(x)?),
+            Value::Complex(re, im) => complex_or_real(round(re)?, round(im)?),
+            Value::List(items) => Value::List(
+                items
+                    .iter()
+                    .map(|v| each(v, round))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Null => Value::Null,
+            _ => return Err("not a number".to_string()),
+        })
     }
-    let mode = mode_arg("round", a, 2, config_mode(it, "round"))?;
-    let scale = Num::from_integer(BigInt::from(10).pow(places.unsigned_abs() as u32));
-    let unit = if places < 0 {
-        scale
-    } else {
-        Num::one() / scale
-    };
-    appr_value(&a[0], &unit, mode)
+    each(&a[0], &round)
+}
+
+fn complex_or_real(re: Num, im: Num) -> Value {
+    match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
+    }
 }
 
 // Minimum
@@ -167,13 +231,15 @@ fn f_round(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Average
 fn f_avg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("avg", a, 1, 100)?;
+    if a.is_empty() {
+        return Ok(Value::Null);
+    }
+    argc_range("avg", a, 1, 1024)?;
     // Lists count element by element; a matrix is one value.
     fn gather<'a>(a: &'a [Value], out: &mut Vec<&'a Value>) {
         for v in a {
             match v {
                 Value::List(items) => gather(items, out),
-                Value::Null => {}
                 v => out.push(v),
             }
         }
@@ -181,7 +247,9 @@ fn f_avg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let mut all = Vec::new();
     gather(a, &mut all);
     let count = Value::Number(Num::from_integer(BigInt::from(all.len())));
-    let mut all = all.into_iter();
+    let all = all.into_iter();
+    // calc counts null values, but does not add them.
+    let mut all = all.filter(|v| !matches!(v, Value::Null));
     let Some(first) = all.next() else {
         return Ok(Value::Null);
     };
@@ -231,8 +299,29 @@ fn f_lcm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Modulo
+/// A function of real numbers on both parts of a complex one.
+fn each_part(
+    it: &mut Interp,
+    f: BuiltinFn,
+    re: &Num,
+    im: &Num,
+    rest: &[Value],
+) -> Result<Value, String> {
+    let mut parts = [re.clone(), im.clone()];
+    for part in &mut parts {
+        let mut args = vec![Value::Number(part.clone())];
+        args.extend_from_slice(rest);
+        *part = f(it, &args)?.as_number()?.clone();
+    }
+    let [re, im] = parts;
+    Ok(complex_or_real(re, im))
+}
+
 fn f_mod(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("mod", a, 2, 3)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return each_part(it, f_mod, re, im, &a[1..]);
+    }
     let x = n(a, 0)?;
     let y = n(a, 1)?;
     // calc: x - appr(x, y, rnd), so by default the result has the sign of y.
@@ -256,15 +345,16 @@ fn f_sqrt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Some(Value::Null) | None => it.epsilon(),
         Some(_) => n(a, 1)?.clone(),
     };
-    if !eps.is_positive() || eps >= Num::one() {
-        return Err("sqrt: eps must be between 0 and 1".to_string());
+    if eps.is_zero() {
+        return Err("sqrt: eps must not be zero".to_string());
     }
     let z = match a.get(2) {
         Some(_) => int(a, 2)?,
         None => BigInt::from(config_number(it, "sqrt")),
     };
     let z = z.mod_floor(&BigInt::from(128)).to_u8().unwrap_or(0);
-    let fine = &eps * &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let small = eps.abs().min(Num::one());
+    let fine = &small * &small / Num::from_integer(BigInt::from(10).pow(10));
     let (mut re, mut im, exact) = square_root(&x, &y, &fine)?;
     if z & 64 != 0 {
         (re, im) = (-re, -im);
@@ -303,44 +393,26 @@ fn square_root(x: &Num, y: &Num, fine: &Num) -> Result<(Num, Num, bool), String>
     }
     let (size, first) = part(&(x * x + y * y))?;
     let two = Num::from_integer(BigInt::from(2));
-    let (re, second) = part(&((&size + x) / &two).abs())?;
-    let (im, third) = part(&((&size - x) / &two).abs())?;
+    // The larger part by a root, and from it the other, as a difference of
+    // near equals would lose its digits.
+    let (large, second) = part(&((&size + x.abs()) / &two))?;
+    let other = y.abs() / (&large * &two);
+    let (re, im) = match x.is_negative() {
+        true => (other, large),
+        false => (large, other),
+    };
     let im = if y.is_negative() { -im } else { im };
-    Ok((re, im, first && second && third))
+    Ok((re, im, first && second))
 }
 
 // Nth root
 fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("root", a, 2, 3)?;
-    if let Value::Complex(..) = &a[0] {
-        // The principal root, as a power.
-        let degree = int(a, 1)?;
-        if !degree.is_positive() {
-            return Err("root: n must be positive".to_string());
-        }
-        let eps = match a.len() {
-            3 => n(a, 2)?.abs(),
-            _ => it.epsilon(),
-        };
-        if eps.is_zero() {
-            return Err("root: eps must not be zero".to_string());
-        }
-        let exponent = Value::Number(Num::new(BigInt::from(1), degree));
-        let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
-        let saved = std::mem::replace(&mut it.cfg.epsilon, fine);
-        let power = it.binary_values(BinOp::Pow, a[0].clone(), exponent);
-        it.cfg.epsilon = saved;
-        let round = |x: &Num| number::round_to_epsilon(x, &eps);
-        return Ok(match power? {
-            Value::Complex(re, im) if !round(&im).is_zero() => {
-                Value::Complex(round(&re), round(&im))
-            }
-            Value::Complex(re, _) | Value::Number(re) => Value::Number(round(&re)),
-            other => other,
-        });
+    let z = parts("root", &a[0])?;
+    let degree = int(a, 1)?;
+    if !degree.is_positive() {
+        return Err("root: n must be positive".to_string());
     }
-    let x = n(a, 0)?;
-    let degree = int(a, 1)?.to_i64().ok_or("root: n out of range")?;
     let eps = match a.len() {
         3 => n(a, 2)?.abs(),
         _ => it.epsilon(),
@@ -348,19 +420,24 @@ fn f_root(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if eps.is_zero() {
         return Err("root: eps must not be zero".to_string());
     }
-    if degree < 0 {
-        return Err("root: n must be positive".to_string());
+    let mode = config_mode(it, "triground");
+    crate::calc::complex::root(&z, &degree, &eps, mode).map(from_parts)
+}
+
+/// A number as its real and imaginary parts.
+fn parts(name: &str, v: &Value) -> Result<(Num, Num), String> {
+    match v {
+        Value::Number(n) => Ok((n.clone(), Num::zero())),
+        Value::Complex(re, im) => Ok((re.clone(), im.clone())),
+        _ => Err(format!("{name}: not a number")),
     }
-    if !x.is_negative() || degree < 2 {
-        return Ok(Value::Number(number::root(x, degree, &eps)?));
+}
+
+fn from_parts((re, im): (Num, Num)) -> Value {
+    match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
     }
-    // The principal root, at an angle of pi/n.
-    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
-    let size = number::root(&-x, degree, &fine)?;
-    let angle = number::pi_to(&fine) / Num::from_integer(BigInt::from(degree));
-    let re = number::round_to_epsilon(&(&size * number::cos(&angle, &fine)?), &eps);
-    let im = number::round_to_epsilon(&(&size * number::sin(&angle, &fine)?), &eps);
-    Ok(Value::Complex(re, im))
 }
 
 // Cube root
@@ -399,13 +476,22 @@ fn f_im(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Argument (phase angle) of a complex number
 fn f_arg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("arg", a, 1)?;
+    argc_range("arg", a, 1, 2)?;
+    let eps = match a.len() {
+        2 => n(a, 1)?.abs(),
+        _ => it.epsilon(),
+    };
+    if eps.is_zero() {
+        return Err("arg: eps must not be zero".to_string());
+    }
     let r = real_part(&a[0])?;
     let i = imag_part(&a[0])?;
-    if r.is_zero() && i.is_zero() {
-        return Ok(Value::Number(Num::zero()));
+    if i.is_zero() {
+        return Ok(Value::Number(match r.is_negative() {
+            true => number::round_to_epsilon(&number::pi_to(&eps), &eps),
+            false => Num::zero(),
+        }));
     }
-    let eps = it.epsilon();
     Ok(Value::Number(number::atan2(&i, &r, &eps)?))
 }
 
@@ -620,19 +706,16 @@ fn f_gcdrem(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("gcdrem", a, 2)?;
     let x = int(a, 0)?;
     let y = int(a, 1)?;
+    if y.is_zero() {
+        return Ok(integer(BigInt::one()));
+    }
     Ok(Value::Number(Num::from_integer(number::gcdrem(&x, &y))))
 }
 
 // bround(x, places): round to binary places
-fn f_bround(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("bround", a, 1, 2)?;
-    let x = n(a, 0)?;
-    let places = if a.len() == 2 {
-        int(a, 1)?.to_i64().ok_or("bround: places out of range")?
-    } else {
-        0
-    };
-    Ok(Value::Number(number::bround(x, places)))
+fn f_bround(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("bround", a, 1, 3)?;
+    round_places(it, "bround", a, 2)
 }
 
 // btrunc(x, places): truncate to binary places
@@ -816,7 +899,15 @@ fn f_euler(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Bernoulli numbers
 fn f_bernoulli(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("bernoulli", a, 1)?;
-    let n = int(a, 0)?.to_i64().ok_or("bernoulli: index too large")?;
+    let n = match &a[0] {
+        Value::Number(n) if n.is_integer() => n.to_integer(),
+        _ => return Err("E_BERN".to_string()),
+    };
+    // As in calc, those of negative index are 0.
+    if n.is_negative() {
+        return Ok(Value::Number(Num::zero()));
+    }
+    let n = n.to_i64().ok_or("bernoulli: index too large")?;
     Ok(Value::Number(number::bernoulli(n)?))
 }
 
@@ -920,23 +1011,27 @@ fn f_ln(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Log base 10
 fn f_log(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("log", a, 1)?;
-    let x = n(a, 0)?;
-    if x.is_negative() || x.is_zero() {
-        return Err("log of non-positive number".to_string());
+    if let Value::Number(x) = &a[0] {
+        // Powers of ten are exact.
+        if x.is_integer() && x >= &Num::one() {
+            let digits = x.numer().to_string();
+            if digits.trim_end_matches('0') == "1" {
+                return Ok(integer(BigInt::from(digits.len() - 1)));
+            }
+        }
     }
-    let eps = it.epsilon();
-    Ok(Value::Number(number::logn(
-        x,
-        &Num::from_integer(BigInt::from(10)),
-        &eps,
-    )?))
+    log_ratio(it, "log", &a[0], &integer(BigInt::from(10)))
 }
 
-// Log base 2
-/// ln(x) / ln(base), complex when either logarithm is, rounded to eps.
+/// ln(x) / ln(base), complex when either logarithm is. As in calc, both are
+/// rounded to eps and the quotient is not.
 fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Value, String> {
     let eps = it.epsilon();
-    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    if let (Some(x), Some(base)) = (power_of_two(x), power_of_two(base)) {
+        if base != 0 {
+            return Ok(Value::Number(Num::new(x.into(), base.into())));
+        }
+    }
     let ln = |value: &Value| -> Result<(Num, Num), String> {
         let (re, im) = match value {
             Value::Number(x) => (x.clone(), Num::zero()),
@@ -944,34 +1039,14 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
             _ => return Err(format!("{name}: expects a number")),
         };
         if re.is_zero() && im.is_zero() {
-            return Err(format!("{name} of zero"));
+            return Err(format!("{name}: logarithm of zero"));
         }
-        let ln = |re: &Num, im: &Num| {
-            crate::complex::apply("ln", re, im, &fine)
-                .ok_or_else(|| format!("{name}: no logarithm"))?
-        };
-        if !im.is_zero() {
-            return ln(&re, &im);
+        if im.is_zero() && re.is_positive() {
+            return Ok((number::ln(&re, &eps)?, im));
         }
-        // For a real x, split off a power of two, so that huge and tiny
-        // values are quick and powers of two are exact.
-        let size = re.abs();
-        let mut twos = size.numer().bits() as i64 - size.denom().bits() as i64;
-        let power = Num::from_integer(BigInt::from(1) << twos.unsigned_abs() as usize);
-        let mut rest = if twos < 0 { size * power } else { size / power };
-        if rest < Num::one() {
-            rest *= Num::from_integer(BigInt::from(2));
-            twos -= 1;
-        }
-        let mut real = number::ln(&rest, &fine)?;
-        real += number::ln(&Num::from_integer(BigInt::from(2)), &fine)?
-            * Num::from_integer(BigInt::from(twos));
-        let angle = if re.is_negative() {
-            number::pi_to(&fine)
-        } else {
-            Num::zero()
-        };
-        Ok((real, angle))
+        let two = Num::from_integer(2.into());
+        let size = number::ln(&(&re * &re + &im * &im), &(&eps * &two))? / two;
+        Ok((size, number::atan2(&im, &re, &eps)?))
     };
     let (a, b) = ln(x)?;
     let (c, d) = ln(base)?;
@@ -979,8 +1054,8 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
     if size.is_zero() {
         return Err(format!("{name}: base must not be 1"));
     }
-    let re = number::round_to_epsilon(&((&a * &c + &b * &d) / &size), &eps);
-    let im = number::round_to_epsilon(&((&b * &c - &a * &d) / &size), &eps);
+    let re = (&a * &c + &b * &d) / &size;
+    let im = (&b * &c - &a * &d) / &size;
     Ok(if im.is_zero() {
         Value::Number(re)
     } else {
@@ -988,6 +1063,17 @@ fn log_ratio(it: &mut Interp, name: &str, x: &Value, base: &Value) -> Result<Val
     })
 }
 
+/// The `n` for which a number is 2^n.
+fn power_of_two(value: &Value) -> Option<i64> {
+    let Value::Number(x) = value else { return None };
+    let bits = |n: &BigInt| {
+        let size = n.bits() as i64 - 1;
+        (n.is_positive() && n.trailing_zeros() == Some(size as u64)).then_some(size)
+    };
+    Some(bits(x.numer())? - bits(x.denom())?)
+}
+
+// Log base 2
 fn f_log2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("log2", a, 1)?;
     let two = integer(BigInt::from(2));
@@ -1003,15 +1089,30 @@ fn f_logn(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer log base 10
 fn f_ilog10(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog10", a, 1)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return ilog_complex(re, im, &BigInt::from(10));
+    }
     Ok(Value::Number(number::ilog_int(
         n(a, 0)?,
         &BigInt::from(10),
     )?))
 }
 
+/// calc takes the larger logarithm of the two parts.
+fn ilog_complex(re: &Num, im: &Num, base: &BigInt) -> Result<Value, String> {
+    let parts = [re, im].into_iter().filter(|part| !part.is_zero());
+    let logs = parts.map(|part| number::ilog_int(part, base));
+    let logs = logs.collect::<Result<Vec<Num>, String>>()?;
+    let largest = logs.into_iter().max().ok_or("ilog: logarithm of zero")?;
+    Ok(Value::Number(largest))
+}
+
 // Integer log base 2
 fn f_ilog2(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog2", a, 1)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return ilog_complex(re, im, &BigInt::from(2));
+    }
     Ok(Value::Number(number::ilog_int(n(a, 0)?, &BigInt::from(2))?))
 }
 
@@ -1029,7 +1130,12 @@ fn f_ilog(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer log base n
 fn f_ilogn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ilog", a, 2)?;
-    Ok(Value::Number(number::ilog_int(n(a, 0)?, &int(a, 1)?)?))
+    // Only the size of the base counts.
+    let base = int(a, 1)?.abs();
+    if let Value::Complex(re, im) = &a[0] {
+        return ilog_complex(re, im, &base);
+    }
+    Ok(Value::Number(number::ilog_int(n(a, 0)?, &base)?))
 }
 
 // Sine
@@ -1220,7 +1326,10 @@ fn f_cis(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("cis", a, 1)?;
     let eps = it.epsilon();
     let (real, imag) = number::cis(n(a, 0)?, &eps)?;
-    Ok(Value::Complex(real, imag))
+    Ok(match imag.is_zero() {
+        true => Value::Number(real),
+        false => Value::Complex(real, imag),
+    })
 }
 
 // Complex conjugate
@@ -1247,14 +1356,14 @@ fn f_hypot(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_erf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("erf", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::erf(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::erf(n(a, 0)?, &eps)?))
 }
 
 // Complementary error function
 fn f_erfc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("erfc", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::erfc(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::erfc(n(a, 0)?, &eps)?))
 }
 
 // Gudermannian function
@@ -1268,49 +1377,53 @@ fn f_gd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_agd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("agd", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::agd(n(a, 0)?, &eps)?))
+    let (re, im) = number::agd(n(a, 0)?, &eps)?;
+    Ok(match im.is_zero() {
+        true => Value::Number(re),
+        false => Value::Complex(re, im),
+    })
 }
 
 // Bessel J0
 fn f_j0(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("j0", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::j0(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_j(0, n(a, 0)?, &eps)?))
 }
 
 // Bessel J1
 fn f_j1(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("j1", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::j1(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_j(1, n(a, 0)?, &eps)?))
 }
 
 // Bessel function Y0
 fn f_y0(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("y0", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::y0(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_y(0, n(a, 0)?, &eps)?))
 }
 
 // Bessel function Y1
 fn f_y1(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("y1", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::y1(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_y(1, n(a, 0)?, &eps)?))
 }
 
 // Gamma function
 fn f_gamma(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("gamma", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::gamma(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::gamma(n(a, 0)?, &eps)?))
 }
 
 // Log-gamma function
 fn f_lgamma(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("lgamma", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::lgamma(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::lgamma(n(a, 0)?, &eps)?))
 }
 
 // Polygamma function
@@ -1318,17 +1431,17 @@ fn f_polygamma(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("polygamma", a, 2)?;
     let order = int(a, 0)?.to_i64().ok_or("polygamma: order out of range")?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::polygamma(order, n(a, 1)?, &eps)?))
+    Ok(Value::Number(special::polygamma(order, n(a, 1)?, &eps)?))
 }
 
 // Riemann zeta function
 fn f_zeta(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("zeta", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::zeta(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::zeta(n(a, 0)?, &eps)?))
 }
 
-/// Whether `rand`, `srand` and `randbit` are calc's: a digits file is named, or
+/// Whether `rand`, `srand` and `randbit` are calc's: calc's `zrand.c` is named, or
 /// `srand` has been given a table.
 fn uses_calc_rand(it: &Interp) -> bool {
     it.calc_rand.is_some() || std::env::var_os(rand::DIGITS_VARIABLE).is_some()
@@ -1346,7 +1459,7 @@ fn rand_defaults(it: &mut Interp) -> Result<Rc<rand::Defaults>, String> {
 /// The generator in use, starting it as `srand(0)` would.
 fn calc_rand(it: &mut Interp) -> Result<&mut rand::Generator, String> {
     if it.calc_rand.is_none() {
-        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0])?);
+        it.calc_rand = Some(rand_defaults(it)?.seeded(&[0], rand::FIRST_RUN)?);
     }
     it.calc_rand
         .as_mut()
@@ -1419,17 +1532,23 @@ fn in_range(name: &str, it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(integer(low + offset))
 }
 
-// Random float [0, 1), or an integer in a range
+/// calc's `random([[min,] beyond])`, from its Blum-Blum-Shub generator.
 fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("random", a, 0, 2)?;
-    if !a.is_empty() {
-        return in_range("random", it, a);
+    let (low, beyond) = match a.len() {
+        0 => return Ok(integer(it.blum.bits(64))),
+        1 => (BigInt::from(0), int(a, 0)?),
+        _ => (int(a, 0)?, int(a, 1)?),
+    };
+    let span = beyond - &low;
+    if !span.is_positive() || span.bits() > MAX_RANDOM_BITS {
+        return Err("random: range out of bounds".to_string());
     }
-    let r = number::random(&mut it.rng_seed);
-    Num::from_float(r)
-        .ok_or_else(|| "random: non-finite result".to_string())
-        .map(Value::Number)
+    Ok(integer(low + it.blum.below(&span)))
 }
+
+/// More random bits than this at once are refused.
+const MAX_RANDOM_BITS: u64 = 1_000_000;
 
 // Random bit
 fn f_randbit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -1469,7 +1588,7 @@ fn f_seed(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 /// calc's `srand([seed, table or state])`, returning the state before. An
-/// integer seed without a digits file seeds the port's own generator.
+/// integer seed without calc's `zrand.c` seeds the port's own generator.
 fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("srand", a, 0, 1)?;
     let table = |items: &[Value]| {
@@ -1483,11 +1602,17 @@ fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         };
         items.iter().map(low).collect::<Result<Vec<_>, _>>()
     };
+    // The state before, where there is one: only a given table, or calc's
+    // `zrand.c`, gives calc's generator.
+    if uses_calc_rand(it) {
+        calc_rand(it)?;
+    }
+    let left = it.calc_rand.as_ref().map_or(rand::FIRST_RUN, |g| g.left());
     let next = match a.first() {
         None => return Ok(Value::Rand(Box::new(calc_rand(it)?.clone()))),
         Some(Value::Rand(state)) => (**state).clone(),
-        Some(Value::List(items)) => rand::Generator::new(&table(items)?)?,
-        Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?)?,
+        Some(Value::List(items)) => rand::Generator::new(&table(items)?, left)?,
+        Some(Value::Matrix(m)) => rand::Generator::new(&table(&m.data)?, left)?,
         Some(_) if !uses_calc_rand(it) => return f_seed(it, a),
         Some(_) => {
             let seed = int(a, 0)?;
@@ -1495,33 +1620,64 @@ fn f_srand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 return Err("srand: negative seeds are reserved".to_string());
             }
             let chunks = seed.magnitude().to_u64_digits();
-            rand_defaults(it)?.seeded(&chunks)?
+            rand_defaults(it)?.seeded(&chunks, left)?
         }
     };
-    // Without a digits file there may be no state before this one.
-    if uses_calc_rand(it) {
-        calc_rand(it)?;
-    }
     let old = it.calc_rand.replace(next);
     Ok(old.map_or(Value::Null, |state| Value::Rand(Box::new(state))))
 }
-/// `srandom([seed or state])`, returning the state before. It works on the
-/// port's own generator, so the numbers are not `calc`'s.
+/// calc's `srandom([seed or state])`, `srandom(seed, modulus or 1 to 20)` and
+/// `srandom(seed, p, q, trials)`, returning the state before.
 fn f_srandom(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("srandom", a, 0, 1)?;
-    let before = Value::Random(it.rng_seed);
-    match a.first() {
-        None => {}
-        Some(Value::Random(state)) => it.rng_seed = *state,
-        Some(_) => {
-            let seed = int(a, 0)?;
-            // Zero gives the state the program started with.
-            it.rng_seed = match seed.magnitude().iter_u64_digits().next() {
-                None => crate::eval::FIRST_SEED,
-                Some(low) => low,
-            };
-        }
+    argc_range("srandom", a, 0, 4)?;
+    if a.len() == 3 {
+        return Err("srandom: takes 0, 1, 2 or 4 arguments".to_string());
     }
+    let before = Value::Random(Box::new(it.blum.clone()));
+    if let [Value::Random(state)] = a {
+        it.blum = (**state).clone();
+        return Ok(before);
+    }
+    if a.is_empty() {
+        return Ok(before);
+    }
+    let limit = BigInt::from(1u64 << 32);
+    let seed = int(a, 0)?;
+    if !seed.is_zero() && seed < limit {
+        return Err("srandom: the seed must be 0 or at least 2^32".to_string());
+    }
+    let mut next = match a.len() {
+        1 if seed.is_zero() => Blum::default(),
+        1 => it.blum.clone(),
+        2 => {
+            let modulus = int(a, 1)?;
+            if modulus < limit {
+                let at = modulus
+                    .to_usize()
+                    .filter(|k| (1..=blum::PREDEFINED).contains(k));
+                Blum::numbered(at.ok_or("srandom: a small modulus must be from 1 to 20")?)
+            } else if &modulus % 4u32 != BigInt::from(1) {
+                return Err("srandom: the modulus must be 1 mod 4".to_string());
+            } else {
+                Blum::with_modulus(modulus.magnitude().clone())
+            }
+        }
+        _ => {
+            let trials = int(a, 3)?.to_i64().filter(|t| t.abs() < 1 << 24);
+            let trials = trials.ok_or("srandom: too many trials")?;
+            // Both primes are 3 mod 4.
+            let prime = |from: BigInt| {
+                let skip = BigInt::from(0);
+                number::nextcand(&from, trials, &skip, &BigInt::from(3), &BigInt::from(4))
+            };
+            let modulus = prime(int(a, 1)?)? * prime(int(a, 2)?)?;
+            Blum::with_modulus(modulus.magnitude().clone())
+        }
+    };
+    if !seed.is_zero() {
+        next.reseed(seed.magnitude());
+    }
+    it.blum = next;
     Ok(before)
 }
 
@@ -1556,15 +1712,21 @@ fn f_time(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_systime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("systime", a, 0)?;
-    let timestamp = number::systime()?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(timestamp))))
+    Ok(Value::Number(clock::used().1))
 }
 
 fn f_ctime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    // calc's form, for the time now, ends in a new line.
+    if a.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        return Ok(Value::Str((clock::date(now)? + "\n").into()));
+    }
     argc("ctime", a, 1)?;
     let timestamp = int(a, 0)?.to_i64().ok_or("ctime: timestamp out of range")?;
-    let result = number::ctime(timestamp)?;
-    Ok(Value::Str(result))
+    let result = clock::date(timestamp)?;
+    Ok(Value::Str(result.into()))
 }
 
 /// `sleep([seconds])`, returning null as calc.
@@ -1588,7 +1750,7 @@ fn f_getenv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("getenv: argument must be a string".to_string()),
     };
     // An unset variable gives null.
-    Ok(number::getenv(&name).map_or(Value::Null, Value::Str))
+    Ok(number::getenv(&name).map_or(Value::Null, Value::text))
 }
 
 /// `putenv("name=value")` or `putenv(name, value)`; 0 on success.
@@ -1607,8 +1769,11 @@ fn f_putenv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(integer(BigInt::from(0)))
 }
 
-fn f_system(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_system(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("system", a, 1)?;
+    if !it.allowed.execute {
+        return Err("system: not allowed by -m".to_string());
+    }
     let cmd = match &a[0] {
         Value::Str(s) => s.clone(),
         _ => return Err("system: argument must be a string".to_string()),
@@ -1619,70 +1784,67 @@ fn f_system(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_usertime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("usertime", a, 0)?;
-    let elapsed = number::usertime()?;
-    Ok(Value::Number(
-        Num::from_float(elapsed).ok_or("usertime: overflow")?,
-    ))
+    Ok(Value::Number(clock::used().0))
 }
 
 // ---- Config/session, REDC & misc (upstream-parity batch B8) ----
 
 // config(name [, value]): read or set a named config item; returns the old value
 /// The settings `config("all")` saves and restores.
-const CONFIG_ITEMS: [&str; 53] = [
+pub const CONFIG_ITEMS: [&str; 53] = [
     "mode",
     "mode2",
     "display",
     "epsilon",
     "ibase",
     "obase",
-    "tilde",
-    "tilde_space",
-    "leadzero",
-    "fullzero",
-    "outround",
-    "fraction_space",
-    "complex_space",
-    "mod",
-    "quo",
-    "quomod",
-    "round",
-    "appr",
-    "cfappr",
-    "cfsim",
-    "sqrt",
-    "triground",
+    "trace",
     "maxprint",
-    "maxscan",
     "mul2",
     "sq2",
     "pow2",
     "redc2",
+    "tilde",
+    "tilde_space",
+    "fraction_space",
+    "complex_space",
     "tab",
-    "trace",
-    "baseb",
+    "quomod",
+    "quo",
+    "mod",
+    "sqrt",
+    "appr",
+    "cfappr",
+    "cfsim",
+    "outround",
+    "round",
+    "triground",
+    "leadzero",
+    "fullzero",
+    "maxscan",
+    "prompt",
+    "more",
     "blkmaxprint",
     "blkverbose",
-    "allow_custom",
-    "compile_custom",
-    "hz",
-    "windows",
-    "cygwin",
-    "verbose_quit",
-    "redecl_warn",
-    "dupvar_warn",
+    "blkbase",
+    "blkfmt",
     "resource_debug",
     "lib_debug",
     "calc_debug",
     "user_debug",
-    "basename",
-    "blkbase",
-    "blkfmt",
+    "verbose_quit",
     "ctrl_d",
-    "more",
-    "prompt",
     "program",
+    "basename",
+    "windows",
+    "cygwin",
+    "compile_custom",
+    "allow_custom",
     "version",
+    "baseb",
+    "redecl_warn",
+    "dupvar_warn",
+    "hz",
 ];
 
 /// calc's settings kept as plain numbers, with their defaults. `mod`, `quo`,
@@ -1733,6 +1895,58 @@ const CONFIG_STRINGS: [(&str, &str); 8] = [
     ("version", "2.15.1.0"),
 ];
 
+/// The settings that are on or off.
+const CONFIG_FLAGS: [&str; 5] = [
+    "tab",
+    "blkverbose",
+    "verbose_quit",
+    "redecl_warn",
+    "dupvar_warn",
+];
+
+/// Those a program can only read.
+const CONFIG_FIXED: [&str; 9] = [
+    "program",
+    "basename",
+    "windows",
+    "cygwin",
+    "compile_custom",
+    "allow_custom",
+    "version",
+    "baseb",
+    "hz",
+];
+
+/// calc's names for the values of the settings that take one of a few words;
+/// the first of each row is the one it reports.
+const CONFIG_WORDS: [(&str, &[&str]); 12] = [
+    ("blkbase", &["hexadecimal", "hex", "default"]),
+    ("blkbase", &["octal", "oct"]),
+    ("blkbase", &["character", "char"]),
+    ("blkbase", &["binary", "bin"]),
+    ("blkbase", &["raw", "none"]),
+    ("blkfmt", &["lines", "line"]),
+    ("blkfmt", &["strings", "string", "str"]),
+    ("blkfmt", &["od_style", "odstyle", "od"]),
+    ("blkfmt", &["hd_style", "hdstyle", "hd", "default"]),
+    ("ctrl_d", &["virgin_eof", "virgineof", "virgin", "default"]),
+    ("ctrl_d", &["never_eof", "nevereof", "never"]),
+    ("ctrl_d", &["empty_eof", "emptyeof", "empty"]),
+];
+
+/// Whether a setting is turned on, by a number or one of calc's words.
+fn truth(name: &str, value: &Value) -> Result<bool, String> {
+    match value {
+        Value::Number(x) => Ok(!x.is_zero()),
+        Value::Str(s) => match s.as_str() {
+            "true" | "t" | "on" | "yes" | "y" | "set" | "1" => Ok(true),
+            "false" | "f" | "off" | "no" | "n" | "unset" | "0" => Ok(false),
+            _ => Err(format!("config: {name} is on or off")),
+        },
+        _ => Err(format!("config: {name} is on or off")),
+    }
+}
+
 /// The value of a numeric setting.
 pub fn config_number(it: &Interp, name: &str) -> i64 {
     let preset = CONFIG_NUMBERS.iter().find(|(item, _)| *item == name);
@@ -1748,8 +1962,15 @@ pub fn config_mode(it: &Interp, name: &str) -> u8 {
 fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
     let name = str_arg("config", a, 0)?.to_string();
-    if name == "all" {
-        return config_all(it, a);
+    // calc's older or other spellings.
+    let name = match name.as_str() {
+        "all" => return config_all(it, a),
+        "maxerr" => "maxscan".to_string(),
+        "ctrl-d" => "ctrl_d".to_string(),
+        _ => name,
+    };
+    if a.len() == 2 && CONFIG_FIXED.contains(&name.as_str()) {
+        return Err(format!("config: {name} can only be read"));
     }
     let flag = |on: bool| Value::boolean(on);
     let old = match name.as_str() {
@@ -1760,8 +1981,14 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "fraction_space" => flag(it.cfg.fraction_space),
         "complex_space" => flag(it.cfg.complex_space),
         "outround" => Value::Number(Num::from_integer(BigInt::from(it.cfg.outround))),
-        "mode" => Value::Str(it.cfg.mode.calc_name().to_string()),
-        "mode2" => Value::Str(it.cfg.mode2.map_or("off", |m| m.calc_name()).to_string()),
+        "mode" => Value::Str(it.cfg.mode.calc_name().to_string().into()),
+        "mode2" => Value::Str(
+            it.cfg
+                .mode2
+                .map_or("off", |m| m.calc_name())
+                .to_string()
+                .into(),
+        ),
         "display" => Value::Number(Num::from_integer(BigInt::from(it.cfg.display as i64))),
         "epsilon" => Value::Number(it.cfg.epsilon.clone()),
         "ibase" => Value::Number(Num::from_integer(BigInt::from(it.cfg.ibase as i64))),
@@ -1769,10 +1996,26 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ if CONFIG_NUMBERS.iter().any(|(item, _)| *item == name) => {
             let old = config_number(it, &name);
             if let Some(value) = a.get(1) {
-                let value = match value {
-                    Value::Str(s) => i64::from(matches!(s.as_str(), "on" | "yes" | "true")),
-                    _ => int(a, 1)?.to_i64().ok_or("config: value out of range")?,
+                let value = match CONFIG_FLAGS.contains(&name.as_str()) {
+                    true => i64::from(truth(&name, value)?),
+                    false => int(a, 1)?.to_i64().ok_or("config: value out of range")?,
                 };
+                let value = match name.as_str() {
+                    // Zero asks for calc's own threshold.
+                    "mul2" | "sq2" | "pow2" | "redc2" if value == 0 => {
+                        let preset = CONFIG_NUMBERS.iter().find(|(item, _)| *item == name);
+                        preset.map_or(0, |(_, value)| *value)
+                    }
+                    "mul2" | "sq2" if value < 2 => {
+                        return Err(format!("config: bad value for {name}"))
+                    }
+                    "trace" | "resource_debug" | "lib_debug" | "calc_debug" | "user_debug" => value,
+                    _ if value < 0 => return Err(format!("config: bad value for {name}")),
+                    _ => value,
+                };
+                if name == "maxprint" {
+                    it.cfg.maxprint = usize::try_from(value).unwrap_or(usize::MAX);
+                }
                 it.debug_levels.insert(name, value);
             }
             return Ok(Value::Number(Num::from_integer(BigInt::from(old))));
@@ -1781,9 +2024,16 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             let preset = CONFIG_STRINGS.iter().find(|(item, _)| *item == name);
             let preset = preset.map_or("", |(_, value)| *value);
             let old = it.config_strings.get(&name).map_or(preset, String::as_str);
-            let old = Value::Str(old.to_string());
+            let old = Value::Str(old.to_string().into());
             if a.len() == 2 {
-                let value = str_arg("config", a, 1)?.to_string();
+                let mut value = str_arg("config", a, 1)?.to_string();
+                if CONFIG_WORDS.iter().any(|(item, _)| *item == name) {
+                    let row = CONFIG_WORDS
+                        .iter()
+                        .find(|(item, words)| *item == name && words.contains(&value.as_str()));
+                    let (_, words) = row.ok_or_else(|| format!("config: bad value for {name}"))?;
+                    value = words[0].to_string();
+                }
                 it.config_strings.insert(name, value);
             }
             return Ok(old);
@@ -1832,10 +2082,7 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             }
             "tilde" | "tilde_space" | "leadzero" | "fullzero" | "fraction_space"
             | "complex_space" => {
-                let on = match &a[1] {
-                    Value::Str(s) => matches!(s.as_str(), "on" | "yes" | "true" | "1"),
-                    _ => !n(a, 1)?.is_zero(),
-                };
+                let on = truth(&name, &a[1])?;
                 let setting = match name.as_str() {
                     "tilde" => &mut it.cfg.tilde,
                     "tilde_space" => &mut it.cfg.tilde_space,
@@ -1860,12 +2107,12 @@ fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let mut old = Assoc::new();
     for item in CONFIG_ITEMS {
-        let value = f_config(it, &[Value::Str(item.to_string())])?;
+        let value = f_config(it, &[Value::Str(item.to_string().into())])?;
         old.insert(vec![Atom::Str(item.to_string())], value);
     }
     // The two named sets of calc: the start-up one with these changes.
     if let Some(Value::Str(name)) = a.get(1) {
-        let text = |s: &str| Value::Str(s.to_string());
+        let text = |s: &str| Value::Str(s.to_string().into());
         let number = |n: i64| Value::Number(Num::from_integer(n.into()));
         let changes = match name.as_str() {
             "newstd" => vec![("tab", number(1))],
@@ -1878,7 +2125,10 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             ],
             _ => return Err(format!("config: unknown configuration {name}")),
         };
-        it.cfg = crate::config::Config::default();
+        it.cfg = crate::config::Config {
+            framed: it.cfg.framed,
+            ..Default::default()
+        };
         it.debug_levels.clear();
         it.config_strings.clear();
         for (item, value) in changes {
@@ -1889,8 +2139,11 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             return Err("config: \"all\" takes a saved configuration".to_string());
         };
         for item in CONFIG_ITEMS {
-            if let Some(value) = saved.get(&vec![Atom::Str(item.to_string())]) {
-                f_config(it, &[Value::Str(item.to_string()), value.clone()])?;
+            if CONFIG_FIXED.contains(&item) {
+                continue;
+            }
+            if let Some(value) = saved.get(&[Atom::Str(item.to_string())]) {
+                f_config(it, &[Value::Str(item.to_string().into()), value.clone()])?;
             }
         }
     }
@@ -1901,10 +2154,12 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_display(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("display", a, 0, 1)?;
     let old = it.cfg.display as i64;
-    if a.len() == 1 {
-        it.cfg.display = int(a, 0)?.to_usize().ok_or("display: out of range")?;
+    match a.first().map(|given| setting(given, 0)) {
+        Some(Some(digits)) => it.cfg.display = digits as usize,
+        Some(None) => ignored(it, "display")?,
+        None => {}
     }
-    Ok(Value::Number(Num::from_integer(BigInt::from(old))))
+    Ok(integer(BigInt::from(old)))
 }
 
 // epsilon([e]): read or set the session epsilon; returns the old value
@@ -1965,185 +2220,93 @@ fn f_base2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(old))
 }
 
-// hash(...): stable FNV-1a hash of the rendered arguments
-/// One step of the 32-bit FNV hash `hash()` is built from.
-fn fnv_step(h: u32, word: u32) -> u32 {
-    h.wrapping_mul(0x0100_0193) ^ word
-}
-
-fn hash_integer(h: u32, n: &BigInt) -> u32 {
-    // The type's tag, then the sign, then the magnitude in 32-bit words.
-    let (sign, mut words) = n.to_u32_digits();
-    if words.is_empty() {
-        words.push(0);
-    }
-    let h = fnv_step(
-        h.wrapping_add(2),
-        u32::from(sign == num_bigint::Sign::Minus),
-    );
-    words.into_iter().fold(h, fnv_step)
-}
-
-/// A fraction is its denominator and then its numerator.
-fn hash_number(h: u32, n: &Num) -> u32 {
-    let h = match n.is_integer() {
-        true => h,
-        false => hash_integer(h, n.denom()),
-    };
-    hash_integer(h, n.numer())
-}
-
-/// Feeds one value into `hash()`. These steps were found from what `calc`
-/// returns for strings, numbers, null and lists; other types do not match it.
-fn hash_value(h: u32, v: &Value, cfg: &Config) -> u32 {
-    let bytes = |h, text: &str| text.bytes().fold(h, |h, b| fnv_step(h, b.into()));
-    match v {
-        Value::Null => h,
-        Value::Str(s) => bytes(h, s),
-        Value::Number(n) => hash_number(h, n),
-        Value::Complex(re, im) => hash_number(hash_number(h, im), re),
-        // calc looks only at the last element of a list and then the first.
-        Value::List(items) => {
-            let h = h.wrapping_add(7);
-            match items.as_slice() {
-                [] => h,
-                [only] => hash_value(h, only, cfg),
-                [first, .., last] => hash_value(hash_value(h, last, cfg), first, cfg),
-            }
-        }
-        other => bytes(h, &other.render(cfg)),
-    }
-}
-
-fn f_hash(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+/// `hash(x, ...)`: calc's quick hash of its arguments.
+fn f_hash(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("hash", a, 1, 1024)?;
-    let h = a
-        .iter()
-        .fold(0x811c_9dc5_u32, |h, v| hash_value(h, v, &it.cfg));
+    let unknown = |v: &Value| {
+        let pointer = matches!(v, Value::Pointer(_) | Value::Literal(_));
+        pointer || matches!(v, Value::Error(_) | Value::Function(..))
+    };
+    if a.iter().any(unknown) {
+        return Err("hash: this type has no hash".to_string());
+    }
+    let h = a.iter().fold(crate::assoc::BASIS, crate::assoc::hash);
     Ok(Value::Number(Num::from_integer(BigInt::from(h))))
 }
 
 // scan(): read one line from stdin, split into whitespace tokens (numbers parsed)
-fn f_scan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_scan(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("scan", a, 0, 1)?;
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("scan: read error: {}", e))?;
+    let line = it.read_terminal("scan", "")?.unwrap_or_default();
     let vals: Vec<Value> = line
         .split_whitespace()
         .map(|tok| match number::parse_number(tok) {
             Some(v) => Value::Number(v),
-            None => Value::Str(tok.to_string()),
+            None => Value::Str(tok.to_string().into()),
         })
         .collect();
     Ok(Value::List(vals))
 }
 
 // scanf(fmt): read one line from stdin and scan values per the format
-fn f_scanf(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_scanf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("scanf", a, 1, 2)?;
     let fmt = str_arg("scanf", a, 0)?.to_string();
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("scanf: read error: {}", e))?;
+    let line = it.read_terminal("scanf", "")?.unwrap_or_default();
     Ok(Value::List(scan_str(&line, &fmt)?))
 }
 
-// REDC (Montgomery) residue arithmetic. R = 2^bitlen(m).
-fn redc_r(m: &BigInt) -> BigInt {
-    BigInt::from(1) << m.bits()
+/// The odd modulus of a REDC call, and the powers of two that go with it: `R`
+/// modulo `m`, and its inverse. As in calc, `R` is 2 to the number of bits in
+/// the 32-bit words that `m` fills.
+fn redc_modulus(name: &str, a: &[Value], at: usize) -> Result<(BigInt, BigInt, BigInt), String> {
+    let m = int(a, at)?;
+    if !m.is_positive() || (&m % BigInt::from(2)).is_zero() {
+        return Err(format!("{name}: modulus must be a positive odd integer"));
+    }
+    let r = (BigInt::one() << (m.bits().div_ceil(32) * 32)).mod_floor(&m);
+    let inverse = r.extended_gcd(&m).x.mod_floor(&m);
+    Ok((m, r, inverse))
 }
 
 // rcin(x, m): convert into REDC form: x*R mod m
 fn f_rcin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcin", a, 2)?;
-    let x = int(a, 0)?;
-    let m = int(a, 1)?;
-    if m <= BigInt::from(0) || (&m % BigInt::from(2)).is_zero() {
-        return Err("rcin: modulus must be a positive odd integer".to_string());
-    }
-    let r = redc_r(&m);
-    Ok(Value::Number(Num::from_integer(normalize_mod(
-        &(x * r),
-        &m,
-    ))))
+    let (m, r, _) = redc_modulus("rcin", a, 1)?;
+    Ok(integer((int(a, 0)? * r).mod_floor(&m)))
 }
 
 // rcout(x, m): convert out of REDC form: x*R^-1 mod m
-fn f_rcout(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rcout(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcout", a, 2)?;
-    let x = int(a, 0)?;
-    let m = int(a, 1)?;
-    if m <= BigInt::from(0) || (&m % BigInt::from(2)).is_zero() {
-        return Err("rcout: modulus must be a positive odd integer".to_string());
-    }
-    let r = redc_r(&m);
-    // R^-1 mod m via the existing extended-Euclid builtin
-    let rinv = match f_rcinv(
-        it,
-        &[
-            Value::Number(Num::from_integer(normalize_mod(&r, &m))),
-            Value::Number(Num::from_integer(m.clone())),
-        ],
-    )? {
-        Value::Number(v) => v.numer().clone(),
-        _ => unreachable!(),
-    };
-    Ok(Value::Number(Num::from_integer(normalize_mod(
-        &(x * rinv),
-        &m,
-    ))))
+    let (m, _, inverse) = redc_modulus("rcout", a, 1)?;
+    Ok(integer((int(a, 0)? * inverse).mod_floor(&m)))
 }
 
 // rcpow(x, k, m): x^k within the REDC domain
-fn f_rcpow(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rcpow(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcpow", a, 3)?;
-    let x = int(a, 0)?;
-    let k = int(a, 1)?.to_u64().ok_or("rcpow: exponent out of range")?;
-    let m = int(a, 2)?;
-    if m <= BigInt::from(0) || (&m % BigInt::from(2)).is_zero() {
-        return Err("rcpow: modulus must be a positive odd integer".to_string());
+    let (m, r, inverse) = redc_modulus("rcpow", a, 2)?;
+    let (x, power) = (int(a, 0)?, int(a, 1)?);
+    if power.is_negative() {
+        return Err("rcpow: negative power".to_string());
     }
-    // convert out, exponentiate mod m, convert back in
-    let plain = match f_rcout(
-        it,
-        &[
-            Value::Number(Num::from_integer(x)),
-            Value::Number(Num::from_integer(m.clone())),
-        ],
-    )? {
-        Value::Number(v) => v.numer().clone(),
-        _ => unreachable!(),
-    };
-    let powered = plain.modpow(&BigInt::from(k), &m);
-    f_rcin(
-        it,
-        &[
-            Value::Number(Num::from_integer(powered)),
-            Value::Number(Num::from_integer(m)),
-        ],
-    )
+    let plain = (x * inverse).mod_floor(&m);
+    Ok(integer((plain.modpow(&power, &m) * r).mod_floor(&m)))
 }
 
 // rcsq(x, m): x^2 within the REDC domain
-fn f_rcsq(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rcsq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcsq", a, 2)?;
+    let (m, _, inverse) = redc_modulus("rcsq", a, 1)?;
     let x = int(a, 0)?;
-    let m = int(a, 1)?;
-    let args = [
-        Value::Number(Num::from_integer(x)),
-        Value::Number(Num::from_integer(BigInt::from(2))),
-        Value::Number(Num::from_integer(m)),
-    ];
-    f_rcpow(it, &args)
+    Ok(integer((&x * &x * inverse).mod_floor(&m)))
 }
 
-// free*(): cache-release no-ops — this port computes bernoulli/euler/REDC
-// values on demand and keeps no caches, so there is nothing to free.
+// free*(): give up what is kept, which is the Bernoulli numbers alone.
 fn f_freebernoulli(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freebernoulli", a, 0)?;
+    number::free_bernoulli();
     Ok(Value::Null)
 }
 fn f_freeeuler(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2154,15 +2317,17 @@ fn f_freeredc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freeredc", a, 0)?;
     Ok(Value::Null)
 }
-fn f_freestatics(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_freestatics(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freestatics", a, 0)?;
+    it.free_statics();
     Ok(Value::Null)
 }
 
-// runtime(): CPU time used, in seconds (same source as usertime)
-fn f_runtime(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+/// `runtime()`: the processor time used, by the program and by the system.
+fn f_runtime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("runtime", a, 0)?;
-    f_usertime(it, &[])
+    let (own, system) = clock::used();
+    Ok(Value::Number(own + system))
 }
 
 // links(name): number of hard links to a file
@@ -2306,7 +2471,7 @@ fn f_toupper(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("toupper: argument must be a string".to_string()),
     };
-    Ok(Value::Str(number::toupper(&s)))
+    Ok(Value::Str(number::toupper(&s).into()))
 }
 
 fn f_tolower(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2315,7 +2480,7 @@ fn f_tolower(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("tolower: argument must be a string".to_string()),
     };
-    Ok(Value::Str(number::tolower(&s)))
+    Ok(Value::Str(number::tolower(&s).into()))
 }
 
 fn f_strrev(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2324,7 +2489,7 @@ fn f_strrev(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("strrev: argument must be a string".to_string()),
     };
-    Ok(Value::Str(number::strrev(&s)))
+    Ok(Value::Str(number::strrev(&s).into()))
 }
 
 // Phase 5.2: Advanced Modular Arithmetic Functions
@@ -2341,7 +2506,11 @@ fn f_pmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("pmod: negative power".to_string());
     }
     if m.is_zero() {
-        return Err("pmod: modulus by zero".to_string());
+        // Nothing to reduce by: the power itself.
+        let power = power
+            .to_u32()
+            .filter(|p| u64::from(*p) * x.bits() < 1 << 28);
+        return Ok(integer(x.pow(power.ok_or("pmod: power too large")?)));
     }
     Ok(integer(x.modpow(&power, &m)))
 }
@@ -2359,6 +2528,9 @@ fn f_quomod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_quo(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("quo", a, 2, 3)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return each_part(it, f_quo, re, im, &a[1..]);
+    }
     let x = n(a, 0)?;
     let y = n(a, 1)?;
     // By default the quotient is rounded toward zero; x / 0 gives 0, as calc.
@@ -2366,7 +2538,7 @@ fn f_quo(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(if y.is_zero() {
         Num::zero()
     } else {
-        number::appr(&(x / y), &Num::one(), mode)
+        number::appr(x, y, mode) / y
     }))
 }
 
@@ -2424,12 +2596,12 @@ fn integer(value: BigInt) -> Value {
 
 fn f_appr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("appr", a, 1, 3)?;
-    let epsilon = if a.len() > 1 {
+    let epsilon = if a.len() > 1 && a[1] != Value::Null {
         n(a, 1)?.clone()
     } else {
         it.epsilon()
     };
-    let mode = if a.len() > 2 {
+    let mode = if a.len() > 2 && a[2] != Value::Null {
         // Only the five lowest bits matter.
         let z = int(a, 2)?;
         u8::try_from(z.mod_floor(&BigInt::from(32))).map_err(|_| "appr: bad mode")?
@@ -2458,6 +2630,7 @@ fn appr_value(x: &Value, epsilon: &Num, mode: u8) -> Result<Value, String> {
                 .map(|v| appr_value(v, epsilon, mode))
                 .collect::<Result<_, _>>()?,
         ),
+        Value::Null => Value::Null,
         _ => return Err("not a number".to_string()),
     })
 }
@@ -2827,7 +3000,7 @@ fn f_delete(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("delete: first argument must be a hash".to_string());
     };
     let mut new_map = map.clone();
-    new_map.remove(&vec![Atom::from_value(&a[1])?]);
+    new_map.remove(&[Atom::from_value(&a[1])?]);
     Ok(Value::Hash(new_map))
 }
 
@@ -2866,7 +3039,9 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         }
         return Ok(Value::List(joined));
     }
-    argc("join", a, 2)?;
+    if a.len() != 2 {
+        return Err("join: arguments must be lists".to_string());
+    }
     let sep = match &a[1] {
         Value::Str(s) => s.clone(),
         _ => return Err("join: separator must be a string".to_string()),
@@ -2876,11 +3051,11 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             let values: Vec<String> = map
                 .values()
                 .map(|val| match val {
-                    Value::Str(s) => s.clone(),
+                    Value::Str(s) => s.to_string(),
                     _ => val.render(&crate::config::Config::default()),
                 })
                 .collect();
-            Ok(Value::Str(values.join(&sep)))
+            Ok(Value::Str(values.join(&sep).into()))
         }
         _ => Err("join: first argument must be a hash".to_string()),
     }
@@ -2892,22 +3067,42 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_errcount(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("errcount", a, 0, 1)?;
     let old = it.error_count;
-    if !a.is_empty() {
-        it.error_count = int(a, 0)?
-            .try_into()
-            .map_err(|_| "errcount: out of range")?;
+    if let Some(given) = a.first() {
+        // As in calc this ends the line, where `errmax` goes on.
+        it.error_count = setting(given, 0).ok_or("errcount: needs a count")?;
     }
     Ok(integer(BigInt::from(old)))
+}
+
+/// A whole number from `least` that fits calc's settings.
+fn setting(given: &Value, least: i64) -> Option<i64> {
+    let Value::Number(n) = given else {
+        return None;
+    };
+    let whole = n.is_integer().then(|| n.to_integer().to_i64()).flatten();
+    whole.filter(|n| (least..1 << 31).contains(n))
+}
+
+/// Tell of a setting out of range, which leaves the old one.
+fn ignored(it: &Interp, name: &str) -> Result<(), String> {
+    let message = format!("{name}: value out of range, ignored");
+    if !it.console {
+        return Err(message);
+    }
+    eprintln!("{message}");
+    Ok(())
 }
 
 // Set maximum number of errors before stopping
 fn f_errmax(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("errmax", a, 0, 1)?;
-    let old_max = it.error_max;
-    if !a.is_empty() {
-        it.error_max = int(a, 0)?.to_i64().ok_or("errmax: value out of range")?;
+    let old = it.error_max;
+    match a.first().map(|given| setting(given, -1)) {
+        Some(Some(most)) => it.error_max = most,
+        Some(None) => ignored(it, "errmax")?,
+        None => {}
     }
-    Ok(Value::Number(Num::from_integer(BigInt::from(old_max))))
+    Ok(integer(BigInt::from(old)))
 }
 
 // Get last error code
@@ -2915,12 +3110,8 @@ fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("errno", a, 0, 1)?;
     // `errno(n)` sets the number and gives the one before.
     let old = it.last_errno;
-    match a.first() {
-        None => {}
-        Some(Value::Str(name)) => {
-            it.last_errno = errors::code(name).ok_or("errno: unknown error name")?;
-        }
-        Some(_) => it.last_errno = int(a, 0)?.to_i64().ok_or("errno: out of range")?,
+    if let Some(given) = a.first() {
+        it.last_errno = error_code("ERRNO", given, 4)?;
     }
     Ok(integer(BigInt::from(old)))
 }
@@ -2928,20 +3119,15 @@ fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get error message for error code
 fn f_errsym(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("errsym", a, 1)?;
-    Ok(match &a[0] {
-        Value::Str(name) => {
-            let code = errors::code(name).ok_or("errsym: unknown error name")?;
-            Value::Number(Num::from_integer(BigInt::from(code)))
-        }
-        Value::Error(code) => Value::Str(errors::name(*code)),
-        _ => {
-            let code = int(a, 0)?.to_i64().ok_or("errsym: code out of range")?;
-            // Text given to `newerror(code, text)` for a code of one's own.
-            match it.error_messages.get(&code) {
-                Some(text) if code < 20000 => Value::Str(text.clone()),
-                _ => Value::Str(errors::name(code)),
-            }
-        }
+    if let Value::Error(code) = &a[0] {
+        return Ok(Value::Str(errors::name(*code).into()));
+    }
+    let code = error_code("ERRSYM", &a[0], 4)?;
+    Ok(match (&a[0], it.error_messages.get(&code)) {
+        (Value::Str(_), _) => integer(BigInt::from(code)),
+        // Text given to `newerror(code, text)` for a code of one's own.
+        (_, Some(text)) if code < 20000 => Value::Str(text.clone().into()),
+        _ => Value::Str(errors::name(code).into()),
     })
 }
 
@@ -2951,15 +3137,12 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let code = match a.first() {
         None => it.last_errno,
         Some(Value::Error(code)) => *code,
-        Some(Value::Str(s)) => match errors::code(s) {
-            Some(code) => code,
-            // Any other text is raised as the message itself.
-            None => {
-                it.raise(1)?;
-                return Err(s.clone());
-            }
-        },
-        Some(_) => int(a, 0)?.to_i64().ok_or("error: code out of range")?,
+        // Where errors are messages, any text can be raised as one.
+        Some(Value::Str(s)) if !it.console && !s.starts_with("E_") => {
+            it.raise(1)?;
+            return Err(s.to_string());
+        }
+        Some(given) => error_code("ERROR", given, 4)?,
     };
     // calc's error(0) clears the last error number.
     if code == 0 {
@@ -2969,14 +3152,32 @@ fn f_error(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     it.raise(code)
 }
 
+/// The error code that a name or number gives, for the builtin `site`;
+/// `fraction` is the last part of the error for a number that is not whole.
+fn error_code(site: &str, given: &Value, fraction: u8) -> Result<i64, String> {
+    let wrong = |why: u8| format!("E_{site}_{why}");
+    match given {
+        Value::Str(name) => errors::code(name).ok_or_else(|| wrong(3)),
+        Value::Number(n) if !n.is_integer() => Err(wrong(fraction)),
+        Value::Number(n) => {
+            let code = n.to_integer().to_i64();
+            code.filter(|&c| errors::in_range(c))
+                .ok_or_else(|| wrong(2))
+        }
+        _ => Err(wrong(1)),
+    }
+}
+
 // Register a new error type
 fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("newerror", a, 0, 2)?;
     // calc's message for a missing or empty one.
-    let unnamed = [Value::Str("???".to_string())];
+    let unnamed = [Value::Str("???".to_string().into())];
     let a = match a {
         [] => &unnamed[..],
         [Value::Str(s)] if s.is_empty() => &unnamed[..],
+        [Value::Str(_)] => a,
+        [_] => &unnamed[..],
         _ => a,
     };
     // calc's form takes only the message and picks the next free code.
@@ -2984,7 +3185,7 @@ fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         // The same message keeps the code it was first given.
         1 => {
             let known = |(c, m): (&i64, &String)| {
-                (*c >= 20000 && matches!(&a[0], Value::Str(s) if s == m)).then_some(*c)
+                (*c >= 20000 && matches!(&a[0], Value::Str(s) if **s == *m)).then_some(*c)
             };
             let next = it.error_messages.keys().max().map_or(20000, |c| c + 1);
             it.error_messages
@@ -2998,7 +3199,7 @@ fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("newerror: message must be a string".to_string()),
     };
-    it.error_messages.insert(code, msg);
+    it.error_messages.insert(code, msg.to_string());
     // calc's one-argument form gives the error value itself, and counts it.
     match a.len() {
         1 => it.raise(code),
@@ -3028,13 +3229,17 @@ use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 
 /// Open `path` as calc's `fopen` mode asks (`r`, `w` or `a`, each optionally
 /// with `+`; `b` is ignored), creating or truncating as the mode requires.
-fn open_with_mode(name: &str, path: &str, mode: &str) -> Result<FileMode, String> {
+fn open_with_mode(it: &Interp, name: &str, path: &str, mode: &str) -> Result<FileMode, String> {
     let bad = || format!("{name}: mode must be r, w or a, optionally with + and b");
     let letters: String = mode.chars().filter(|&c| c != 'b').collect();
     let (kind, plus) = match letters.strip_suffix('+') {
         Some(kind) => (kind, true),
         None => (letters.as_str(), false),
     };
+    let (read, write) = (plus || kind == "r", plus || kind != "r");
+    if (read && !it.allowed.read) || (write && !it.allowed.write) {
+        return Err(format!("{name}: opening {path} is not allowed by -m"));
+    }
     let mut options = OpenOptions::new();
     match kind {
         "r" => options.read(true).write(plus),
@@ -3046,8 +3251,8 @@ fn open_with_mode(name: &str, path: &str, mode: &str) -> Result<FileMode, String
         .open(path)
         .map_err(|e| format!("{name}: cannot open {path}: {e}"))?;
     Ok(FileMode {
-        read: plus || kind == "r",
-        write: plus || kind != "r",
+        read,
+        write,
         append: kind == "a",
     })
 }
@@ -3073,6 +3278,7 @@ fn write_file(name: &str, it: &mut Interp, fd: i64, bytes: &[u8]) -> Result<(), 
             file.stream_position()
         })
         .map_err(|e| format!("{name}: cannot write to {path}: {e}"))?;
+    it.pushed.remove(&idx);
     it.open_files[idx].1 = end;
     Ok(())
 }
@@ -3102,10 +3308,14 @@ fn fd_index(name: &str, it: &Interp, fd: i64) -> Result<usize, String> {
 // ferror(fd): 1 if the descriptor's file is in an error state (unreadable), else 0
 fn f_ferror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ferror", a, 1)?;
+    if it.wants_errors() && !matches!(a[0], Value::File(_)) {
+        return Err("E_FERROR_1".to_string());
+    }
     let fd = fd_arg("ferror", a)?;
     let ok = match fd_index("ferror", it, fd) {
         Ok(idx) => std::fs::metadata(&it.open_files[idx].0).is_ok(),
-        Err(_) => false,
+        // The three standard streams are always in order.
+        Err(_) => (0..3).contains(&fd),
     };
     Ok(Value::boolean(!ok))
 }
@@ -3123,43 +3333,48 @@ fn f_fputstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fgetstr", a, 1)?;
-    let fd = fd_arg("fgetstr", a)?;
-    let idx = fd_index("fgetstr", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetstr: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("");
-    if rest.is_empty() {
+    // A string ends at a NUL, which fputstr writes, or at end of file.
+    read_until("fgetstr", it, a, 0, false)
+}
+
+/// What comes next in an open file: first what `ungetc` put back.
+fn reader(name: &str, it: &Interp, idx: usize) -> Result<impl std::io::BufRead, String> {
+    let (path, at) = &it.open_files[idx];
+    let back = it.pushed_back(idx).to_vec();
+    let mut file = File::open(path).map_err(|e| format!("{name}: cannot read {path}: {e}"))?;
+    file.seek(SeekFrom::Start(at + back.len() as u64))
+        .map_err(|e| format!("{name}: {e}"))?;
+    Ok(std::io::Cursor::new(back).chain(std::io::BufReader::new(file)))
+}
+
+/// The octets of the file `a[0]` up to `end`, which is kept if asked for;
+/// null at the end of the file.
+fn read_until(
+    name: &str,
+    it: &mut Interp,
+    a: &[Value],
+    end: u8,
+    keep: bool,
+) -> Result<Value, String> {
+    argc(name, a, 1)?;
+    let fd = fd_arg(name, a)?;
+    let idx = fd_index(name, it, fd)?;
+    let mut text = Vec::new();
+    reader(name, it, idx)?
+        .read_until(end, &mut text)
+        .map_err(|e| format!("{name}: {e}"))?;
+    if text.is_empty() {
         return Ok(Value::Null);
     }
-    // A string ends at a NUL, which fputstr writes, or at end of file.
-    let (line, advance) = match rest.find('\0') {
-        Some(nl) => (&rest[..nl], nl + 1),
-        None => (rest, rest.len()),
-    };
-    it.open_files[idx].1 = pos + advance as u64;
-    Ok(Value::Str(line.to_string()))
+    it.advance(idx, text.len());
+    if !keep && text.last() == Some(&end) {
+        text.pop();
+    }
+    Ok(Value::text(String::from_utf8_lossy(&text)))
 }
 
 fn f_fgetline(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fgetline", a, 1)?;
-    let fd = fd_arg("fgetline", a)?;
-    let idx = fd_index("fgetline", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetline: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("");
-    if rest.is_empty() {
-        return Ok(Value::Null);
-    }
-    // The next line, without its newline.
-    let (line, advance) = match rest.find('\n') {
-        Some(nl) => (&rest[..nl], nl + 1),
-        None => (rest, rest.len()),
-    };
-    it.open_files[idx].1 = pos + advance as u64;
-    Ok(Value::Str(line.to_string()))
+    read_until("fgetline", it, a, b'\n', false)
 }
 
 // fgetfield(fd): next whitespace-delimited token, advancing the position
@@ -3167,20 +3382,21 @@ fn f_fgetfield(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfield", a, 1)?;
     let fd = fd_arg("fgetfield", a)?;
     let idx = fd_index("fgetfield", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetfield: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("");
-    let skipped = rest.len() - rest.trim_start().len();
-    let token_area = &rest[skipped..];
-    if token_area.is_empty() {
+    let (mut used, mut field) = (0, Vec::new());
+    for octet in reader("fgetfield", it, idx)?.bytes() {
+        let octet = octet.map_err(|e| format!("fgetfield: {e}"))?;
+        match octet.is_ascii_whitespace() {
+            true if !field.is_empty() => break,
+            true => {}
+            false => field.push(octet),
+        }
+        used += 1;
+    }
+    if field.is_empty() {
         return Ok(Value::Null);
     }
-    let token_len = token_area
-        .find(char::is_whitespace)
-        .unwrap_or(token_area.len());
-    it.open_files[idx].1 = pos + (skipped + token_len) as u64;
-    Ok(Value::Str(token_area[..token_len].to_string()))
+    it.advance(idx, used);
+    Ok(Value::text(String::from_utf8_lossy(&field)))
 }
 
 // fgetfile(fd): everything from the current position to EOF
@@ -3188,12 +3404,15 @@ fn f_fgetfile(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfile", a, 1)?;
     let fd = fd_arg("fgetfile", a)?;
     let idx = fd_index("fgetfile", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("fgetfile: cannot read {}: {}", path, e))?;
-    let rest = content.get(pos as usize..).unwrap_or("").to_string();
-    it.open_files[idx].1 = content.len() as u64;
-    Ok(Value::Str(rest))
+    let mut rest = Vec::new();
+    reader("fgetfile", it, idx)?
+        .read_to_end(&mut rest)
+        .map_err(|e| format!("fgetfile: {e}"))?;
+    if rest.is_empty() {
+        return Ok(Value::Null);
+    }
+    it.advance(idx, rest.len());
+    Ok(Value::text(String::from_utf8_lossy(&rest)))
 }
 
 // fpathopen(name, mode [, searchpath]): open name, searching a ':'-separated
@@ -3217,7 +3436,7 @@ fn f_fpathopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             }
         }
     }
-    f_fopen(it, &[Value::Str(candidate), Value::Str(mode)])
+    f_fopen(it, &[Value::Str(candidate.into()), Value::Str(mode.into())])
 }
 
 // freopen(fd, mode [, name]): reuse a descriptor for a (new) file
@@ -3231,7 +3450,7 @@ fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     } else {
         it.open_files[idx].0.clone()
     };
-    it.file_modes[idx] = open_with_mode("freopen", &name, &mode)?;
+    it.file_modes[idx] = open_with_mode(it, "freopen", &name, &mode)?;
     it.open_files[idx] = (name, 0);
     // As in calc, success gives nothing.
     Ok(Value::Null)
@@ -3240,22 +3459,16 @@ fn f_freopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // files([fd]): list of open descriptors, or the filename of one descriptor
 fn f_files(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("files", a, 0, 1)?;
+    // The number of files that calc can have open.
     if a.is_empty() {
-        let fds: Vec<Value> = (0..it.open_files.len())
-            .filter(|&i| !it.open_files[i].0.is_empty())
-            .map(|i| Value::File(i as i64 + 3))
-            .collect();
-        return Ok(Value::List(fds));
+        return Ok(integer(BigInt::from(20)));
     }
     let fd = fd_arg("files", a)?;
-    // 0, 1 and 2 are the standard streams.
-    if (0..3).contains(&fd) {
-        return Ok(Value::File(fd));
-    }
-    match fd_index("files", it, fd) {
-        Ok(_) => Ok(Value::File(fd)),
-        Err(_) => Ok(Value::Null),
-    }
+    // Any file that has been opened, though it may be closed by now.
+    Ok(match (0..it.next_fd).contains(&fd) {
+        true => Value::File(fd),
+        false => Value::Null,
+    })
 }
 
 // isatty(fd): 1 if the descriptor is a terminal (only possible for std fds)
@@ -3278,14 +3491,45 @@ fn f_ungetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("ungetc", a, 1, 2)?;
     let fd = fd_arg("ungetc", a)?;
     let idx = fd_index("ungetc", it, fd)?;
-    if it.open_files[idx].1 > 0 {
-        it.open_files[idx].1 -= 1;
+    // The port's own: without a character the last one read is put back.
+    let octet = a.get(1).map(|v| octet_of("UNGETC", v)).transpose()?;
+    // As in calc, not before anything has been read.
+    let at = it.open_files[idx].1;
+    if at == 0 {
+        return Err("E_UNGETC_3".to_string());
     }
-    Ok(Value::Number(Num::zero()))
+    if let Some(octet) = octet {
+        let mut back = vec![octet];
+        back.extend(it.pushed_back(idx));
+        it.pushed.insert(idx, (at - 1, back));
+    }
+    it.open_files[idx].1 = at - 1;
+    Ok(Value::Null)
+}
+
+/// The first octet of a string, or the last of a whole number.
+fn octet_of(site: &str, given: &Value) -> Result<u8, String> {
+    match given {
+        Value::Str(text) => Ok(text.bytes().next().unwrap_or(0)),
+        Value::Number(n) if n.is_integer() => {
+            let last = n.numer().magnitude() % 256u32;
+            Ok(last.to_u8().unwrap_or(0))
+        }
+        _ => Err(format!("E_{site}_2")),
+    }
+}
+
+/// Whether `-m` lets a builtin change files.
+fn may_write(it: &Interp, name: &str) -> Result<(), String> {
+    match it.allowed.write {
+        true => Ok(()),
+        false => Err(format!("{name}: not allowed by -m")),
+    }
 }
 
 // cp(src, dst): copy a file, returns bytes copied
-fn f_cp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_cp(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "cp")?;
     argc("cp", a, 2)?;
     let src = str_arg("cp", a, 0)?;
     let dst = str_arg("cp", a, 1)?;
@@ -3296,7 +3540,7 @@ fn f_cp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fopen(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fopen", a, 2)?;
     let filename = str_arg("fopen", a, 0)?.to_string();
-    let mode = open_with_mode("fopen", &filename, str_arg("fopen", a, 1)?)?;
+    let mode = open_with_mode(it, "fopen", &filename, str_arg("fopen", a, 1)?)?;
 
     let fd = it.next_fd;
     it.open_files.push((filename, 0)); // path, position
@@ -3325,50 +3569,19 @@ fn f_fclose(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Read a line from a file
 fn f_fgets(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fgets", a, 1)?;
-    let fd = fd_arg("fgets", a)?;
-    let idx = fd_index("fgets", it, fd)?;
-    let (path, pos) = it.open_files[idx].clone();
-    let line = File::open(&path)
-        .and_then(|mut file| {
-            file.seek(SeekFrom::Start(pos))?;
-            let mut line = Vec::new();
-            std::io::BufReader::new(file).read_until(b'\n', &mut line)?;
-            Ok(line)
-        })
-        .map_err(|e| format!("fgets: cannot read {path}: {e}"))?;
-    if line.is_empty() {
-        return Ok(Value::Null);
-    }
-    it.open_files[idx].1 = pos + line.len() as u64;
-    Ok(Value::Str(String::from_utf8_lossy(&line).into_owned()))
+    read_until("fgets", it, a, b'\n', true)
 }
 
 // Read a character from a file
 fn f_fgetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetc", a, 1)?;
     let fd = fd_arg("fgetc", a)?;
-
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fgetc: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fgetc: file not open".to_string());
-    }
-
-    let (path, pos) = it.open_files[idx].clone();
-    let mut file = File::open(&path).map_err(|e| format!("fgetc: cannot read {}: {}", path, e))?;
-
-    file.seek(SeekFrom::Start(pos))
-        .map_err(|e| format!("fgetc: seek error: {}", e))?;
-
-    let mut buf = [0; 1];
-    match file.read_exact(&mut buf) {
-        Ok(_) => {
-            it.open_files[idx].1 = pos + 1;
-            Ok(Value::Str(char::from(buf[0]).to_string()))
+    let idx = fd_index("fgetc", it, fd)?;
+    let mut octet = [0; 1];
+    match reader("fgetc", it, idx)?.read_exact(&mut octet) {
+        Ok(()) => {
+            it.advance(idx, 1);
+            Ok(Value::text(char::from(octet[0]).to_string()))
         }
         Err(_) => Ok(Value::Null),
     }
@@ -3392,10 +3605,12 @@ fn f_fputs(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fputc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fputc", a, 2)?;
     let fd = fd_arg("fputc", a)?;
-    let ch = int(a, 1)?.to_i64().ok_or("fputc: character out of range")?;
-    let byte = (ch & 0xFF) as u8;
+    let byte = match &a[1] {
+        Value::Null => 0,
+        given => octet_of("FPUTC", given)?,
+    };
     write_file("fputc", it, fd, &[byte])?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(byte as i64))))
+    Ok(Value::Null)
 }
 
 // Seek to position in file
@@ -3468,7 +3683,8 @@ fn f_eof(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Remove (delete) a file
 // calc's rm(["-f",] name, ...)
-fn f_rm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rm(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "rm")?;
     let force = matches!(a.first(), Some(Value::Str(s)) if s == "-f");
     let names = &a[usize::from(force)..];
     if names.is_empty() {
@@ -3488,7 +3704,8 @@ fn f_rm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-fn f_remove(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_remove(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "remove")?;
     argc("remove", a, 1)?;
     let filename = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -3502,7 +3719,8 @@ fn f_remove(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Rename a file
-fn f_rename(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rename(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "rename")?;
     argc("rename", a, 2)?;
     let old_name = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -3519,22 +3737,37 @@ fn f_rename(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::zero()))
 }
 
-// Flush file buffer (no-op in our implementation, just return success)
+// Flush a file: writes go straight to it, so nothing is waiting.
 fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fflush", a, 1)?;
+    argc_range("fflush", a, 0, 1)?;
+    if a.is_empty() {
+        return Ok(Value::Null);
+    }
     let fd = fd_arg("fflush", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
         return Err("fflush: invalid file descriptor".to_string());
     }
 
-    // In our implementation, we don't maintain actual file buffers, so this is a no-op
     Ok(Value::Null)
 }
 
 // Rewind file to beginning
 fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("rewind", a, 1)?;
+    // Without arguments every open file, and otherwise each one given.
+    if a.is_empty() {
+        it.pushed.clear();
+        for file in &mut it.open_files {
+            file.1 = 0;
+        }
+        return Ok(Value::Null);
+    }
+    if a.len() > 1 {
+        for file in a {
+            f_rewind(it, std::slice::from_ref(file))?;
+        }
+        return Ok(Value::Null);
+    }
     let fd = fd_arg("rewind", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
@@ -3546,6 +3779,7 @@ fn f_rewind(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         return Err("rewind: file not open".to_string());
     }
 
+    it.pushed.remove(&idx);
     it.open_files[idx].1 = 0; // Reset position to 0
     Ok(Value::Null)
 }
@@ -3563,31 +3797,14 @@ fn f_fread(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let fd = fd_arg("fread", a)?;
     let size = int(a, 1)?.to_usize().ok_or("fread: size out of range")?;
 
-    if fd < 3 || (fd as usize) >= it.next_fd as usize {
-        return Err("fread: invalid file descriptor".to_string());
-    }
-
-    let idx = (fd - 3) as usize;
-    if idx >= it.open_files.len() {
-        return Err("fread: file not open".to_string());
-    }
-
-    let (path, pos) = it.open_files[idx].clone();
-    let mut file = File::open(&path).map_err(|e| format!("fread: cannot read {}: {}", path, e))?;
-
-    file.seek(SeekFrom::Start(pos))
-        .map_err(|e| format!("fread: seek error: {}", e))?;
-
-    let mut buf = vec![0; size];
-    match file.read(&mut buf) {
-        Ok(n) => {
-            it.open_files[idx].1 = pos + n as u64;
-            // Return the bytes as a string
-            let data_str = String::from_utf8_lossy(&buf[..n]).to_string();
-            Ok(Value::Str(data_str))
-        }
-        Err(e) => Err(format!("fread: read error: {}", e)),
-    }
+    let idx = fd_index("fread", it, fd)?;
+    let mut data = Vec::new();
+    reader("fread", it, idx)?
+        .take(size as u64)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("fread: {e}"))?;
+    it.advance(idx, data.len());
+    Ok(Value::text(String::from_utf8_lossy(&data)))
 }
 
 // Write bytes to file
@@ -3652,17 +3869,16 @@ fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             new as u64
         }
         _ => {
-            return Err(
-                "fseek: whence must be 0 (SEEK_SET), 1 (SEEK_CUR), or 2 (SEEK_END)".to_string(),
-            )
+            return Err("E_FSEEK_2".to_string());
         }
     };
 
+    it.pushed.remove(&idx);
     it.open_files[idx].1 = new_pos;
     Ok(Value::Null)
 }
 
-// Write formatted string to file (simplified - just writes the value as string)
+// Write formatted text to a file.
 fn f_fprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if a.len() < 2 {
         return Err("fprintf: expects at least 2 arguments (fd, format, ...)".to_string());
@@ -3798,14 +4014,14 @@ fn f_fscan(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                     }
                     if input_idx > start {
                         let str_val = String::from_utf8_lossy(&remaining_bytes[start..input_idx]).to_string();
-                        results.push(Value::Str(str_val));
+                        results.push(Value::Str(str_val.into()));
                     }
                 }
                 'c'
                     // Read single character
                     if input_idx < remaining_bytes.len() => {
                         let ch = (remaining_bytes[input_idx] as char).to_string();
-                        results.push(Value::Str(ch));
+                        results.push(Value::Str(ch.into()));
                         input_idx += 1;
                     }
                 _ => {}
@@ -3858,7 +4074,7 @@ fn f_fsize(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fsize", a, 1)?;
     let filename = match &a[0] {
         Value::Str(s) => s.clone(),
-        Value::File(fd) => it.open_files[fd_index("fsize", it, *fd)?].0.clone(),
+        Value::File(fd) => it.open_files[fd_index("fsize", it, *fd)?].0.clone().into(),
         _ => return Err("fsize: filename must be a string".to_string()),
     };
 
@@ -3903,7 +4119,8 @@ fn f_isdir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Create directory
-fn f_mkdir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_mkdir(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "mkdir")?;
     argc("mkdir", a, 1)?;
     let path = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -3939,7 +4156,7 @@ fn size_arg(name: &str, a: &[Value], at: usize, preset: usize) -> Result<usize, 
 fn named_block(it: &Interp, key: &Value) -> Option<Block> {
     let found = match key {
         Value::Str(name) => {
-            let named = |b: &&Block| b.named.as_ref().is_some_and(|n| &*n.1 == name);
+            let named = |b: &&Block| b.named.as_ref().is_some_and(|n| *n.1 == ***name);
             it.named_blocks.iter().find(named)
         }
         Value::Number(n) if n.is_integer() => it.named_blocks.get(n.numer().to_usize()?),
@@ -3988,7 +4205,7 @@ pub(crate) fn write_into(it: &mut Interp, name: &str, a: &[Value]) -> Result<Val
         let on = a.len() < 3 || !int(a, 2)?.is_zero();
         let octet = octets.get_mut(at / 8).ok_or("setbit: bit out of range")?;
         *octet = (*octet & !(1 << (at % 8))) | (u8::from(on) << (at % 8));
-        return Ok(Value::Str(crate::octets::string(&octets)));
+        return Ok(Value::Str(crate::octets::string(&octets).into()));
     }
     let arg = |at: usize| a.get(at).cloned().unwrap_or(Value::Null);
     let (src, mut dst, rest) = match name {
@@ -4071,16 +4288,18 @@ fn live_blocks(it: &Interp) -> usize {
 fn f_blocks(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("blocks", a, 0, 1)?;
     match a.first() {
-        Some(id @ Value::Number(_)) => named_block(it, id)
+        None => Ok(integer(BigInt::from(live_blocks(it)))),
+        Some(id @ Value::Number(n)) if n.is_integer() => named_block(it, id)
             .map(|b| Value::Block(Box::new(b)))
-            .ok_or_else(|| "blocks: no such block".to_string()),
-        _ => Ok(integer(BigInt::from(live_blocks(it)))),
+            .ok_or_else(|| "E_BLOCKS_2".to_string()),
+        Some(_) => Err("E_BLOCKS_1".to_string()),
     }
 }
 
 /// Free every named block, returning how many there were.
 fn f_free(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("free", a, 0)?;
+    // `free(x, ..)` of variables has cleared them before this.
+    let _ = a;
     let count = live_blocks(it);
     it.named_blocks.iter().for_each(Block::free);
     Ok(integer(BigInt::from(count)))
@@ -4089,11 +4308,11 @@ fn f_free(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Free all global variables
 fn f_freeglobals(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("freeglobals", a, 0)?;
-    // `.` is not one of the user's globals.
-    let before = it.global_vars.len();
-    it.global_vars.retain(|name, _| name == ".");
-    let count = before - it.global_vars.len();
-    Ok(Value::Number(Num::from_integer(BigInt::from(count as i64))))
+    // As in calc the variables stay, with the null value.
+    for (_, value) in it.global_vars.iter_mut().filter(|(name, _)| *name != ".") {
+        *value = Value::Null;
+    }
+    Ok(Value::Null)
 }
 
 // Push value onto evaluation stack
@@ -4107,6 +4326,9 @@ fn f_push(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Pop value from evaluation stack
 fn f_pop(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if a.len() == 1 {
+        return Err("E_POP".to_string());
+    }
     argc("pop", a, 0)?;
     match it.eval_stack.pop() {
         Some(val) => Ok(val),
@@ -4160,18 +4382,23 @@ fn f_memread(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let data = bytes
         .get(at..at.saturating_add(size))
         .ok_or("memread: read extends beyond the block")?;
-    Ok(Value::Str(String::from_utf8_lossy(data).into_owned()))
+    Ok(Value::Str(
+        String::from_utf8_lossy(data).into_owned().into(),
+    ))
 }
 
 // Phase 6.4: Command & Script Functions
 
 // Get command-line argument
 fn f_argv(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("argv", a, 1)?;
+    argc_range("argv", a, 0, 1)?;
+    if a.is_empty() {
+        return Ok(integer(it.argv_vec.len().into()));
+    }
     let n = int(a, 0)?.to_usize().ok_or("argv: index out of range")?;
 
     if n < it.argv_vec.len() {
-        Ok(Value::Str(it.argv_vec[n].clone()))
+        Ok(Value::Str(it.argv_vec[n].clone().into()))
     } else {
         Ok(Value::Null)
     }
@@ -4180,11 +4407,14 @@ fn f_argv(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get current command buffer
 fn f_cmdbuf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("cmdbuf", a, 0)?;
-    Ok(Value::Str(it.current_cmd.clone()))
+    Ok(Value::Str(it.current_cmd.clone().into()))
 }
 
 // Execute shell command
-fn f_command(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_command(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if !it.allowed.execute {
+        return Err("command: not allowed by -m".to_string());
+    }
     argc("command", a, 1)?;
     let cmd = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -4252,14 +4482,8 @@ fn f_coversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Exsecant: sec(x) - 1
 fn f_exsecant(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("exsecant", a, 1)?;
-    let x = n(a, 0)?;
-    let cos_x = number::cos(x, &it.cfg.epsilon)?;
-    if cos_x.is_zero() {
-        return Err("exsecant: division by zero".to_string());
-    }
-    let sec_x = Num::from_integer(BigInt::from(1)) / &cos_x;
-    let result = sec_x - &Num::from_integer(BigInt::from(1));
-    Ok(Value::Number(result))
+    let value = number::sec(n(a, 0)?, &it.cfg.epsilon)?;
+    Ok(Value::Number(value - Num::one()))
 }
 
 // Chord: 2 * sin(x/2)
@@ -4454,14 +4678,8 @@ fn f_acrd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Excosecant: csc(x) - 1
 fn f_excosec(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("excosec", a, 1)?;
-    let x = n(a, 0)?;
-    let sin_x = number::sin(x, &it.cfg.epsilon)?;
-    if sin_x.is_zero() {
-        return Err("excosec: division by zero".to_string());
-    }
-    let csc_x = Num::from_integer(BigInt::from(1)) / &sin_x;
-    let result = csc_x - &Num::from_integer(BigInt::from(1));
-    Ok(Value::Number(result))
+    let value = number::csc(n(a, 0)?, &it.cfg.epsilon)?;
+    Ok(Value::Number(value - Num::one()))
 }
 
 // Excosecant alternative spelling
@@ -4503,28 +4721,40 @@ fn f_havercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 use crc::{Crc, CRC_32_CKSUM};
 use md5;
-use sha1::{Digest, Sha1};
 
 // SHA-1 hash, with calc's state model: sha1() is the initial state,
 // sha1(h, x, ...) feeds a state, sha1(x, ...) feeds a new one, and sha1(h)
 // gives the number.
-fn f_sha1(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_sha1(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let (mut state, data) = match a.first() {
-        Some(Value::Sha1(state)) if a.len() == 1 => {
-            return Ok(integer(crate::value::sha1_digest(state)));
-        }
+        Some(Value::Sha1(state)) if a.len() == 1 => return state.finish().map(integer),
         Some(Value::Sha1(state)) => (state.clone(), &a[1..]),
-        _ => (Box::new(Sha1::new()), a),
+        _ => (Box::default(), a),
     };
     for value in data {
         match value {
-            Value::Str(s) => state.update(s.as_bytes()),
-            // calc hashes other types from its internal encoding, so a
-            // digest of them here would not agree with calc's.
-            _ => return Err("sha1: only strings can be hashed".to_string()),
+            Value::File(fd) => {
+                let facts = file_facts(it, *fd)?;
+                state.file(facts);
+            }
+            value => state.value(value)?,
         }
     }
     Ok(Value::Sha1(state))
+}
+
+/// The size, position, device and inode of an open file.
+fn file_facts(it: &Interp, fd: i64) -> Result<[u64; 4], String> {
+    let (path, position) = &it.open_files[fd_index("sha1", it, fd)?];
+    let about = std::fs::metadata(path).map_err(|e| format!("sha1: cannot stat {path}: {e}"))?;
+    #[cfg(unix)]
+    let (device, inode) = {
+        use std::os::unix::fs::MetadataExt;
+        (about.dev(), about.ino())
+    };
+    #[cfg(not(unix))]
+    let (device, inode) = (0, 0);
+    Ok([about.len(), *position, device, inode])
 }
 
 // MD5 hash
@@ -4539,7 +4769,7 @@ fn f_md5(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     // Convert to hex string
     let hex_string = format!("{:x}", digest);
-    Ok(Value::Str(hex_string))
+    Ok(Value::Str(hex_string.into()))
 }
 
 // CRC32 checksum
@@ -4621,17 +4851,8 @@ fn f_rcsub(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Multiply in residue class: (a * b) mod m
 fn f_rcmul(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rcmul", a, 3)?;
-    let a_val = int(a, 0)?;
-    let b_val = int(a, 1)?;
-    let m = int(a, 2)?;
-
-    if m.is_zero() {
-        return Err("rcmul: modulus cannot be zero".to_string());
-    }
-
-    let prod = &a_val * &b_val;
-    let result = normalize_mod(&prod, &m);
-    Ok(Value::Number(Num::from_integer(result)))
+    let (m, _, inverse) = redc_modulus("rcmul", a, 2)?;
+    Ok(integer((int(a, 0)? * int(a, 1)? * inverse).mod_floor(&m)))
 }
 
 // Modular inverse using extended Euclidean algorithm
@@ -4746,6 +4967,9 @@ fn f_rcdiv(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Catalan number
 fn f_catalan(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("catalan", a, 1)?;
+    if !matches!(&a[0], Value::Number(n) if n.is_integer()) {
+        return Err("E_CTLN".to_string());
+    }
     let n = int(a, 0)?.to_i64().ok_or("catalan: index out of range")?;
     let result = if n < 0 {
         BigInt::from(0)
@@ -4808,7 +5032,7 @@ fn f_strcat(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 .unwrap_or_default(),
         );
     }
-    Ok(Value::Str(out))
+    Ok(Value::Str(out.into()))
 }
 
 // String compare: -1 / 0 / 1
@@ -4872,7 +5096,7 @@ fn f_strcpy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let s2 = str_arg("strcpy", a, 1)?;
     let (_, length) = copy_over(s1, s2, 0);
     let (into, _) = copy_over(s1, s2, length.saturating_add(1));
-    Ok(Value::Str(crate::octets::string(&into)))
+    Ok(Value::Str(crate::octets::string(&into).into()))
 }
 
 // strncpy(s1, s2, n): as strcpy for at most n octets, all NUL after s2 ends
@@ -4882,7 +5106,7 @@ fn f_strncpy(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let s2 = str_arg("strncpy", a, 1)?;
     let n_chars = int(a, 2)?.to_usize().ok_or("strncpy: n out of range")?;
     let (into, _) = copy_over(s1, s2, n_chars);
-    Ok(Value::Str(crate::octets::string(&into)))
+    Ok(Value::Str(crate::octets::string(&into).into()))
 }
 
 // Position of needle in haystack, 1-based; 0 if absent (calc semantics)
@@ -4903,16 +5127,12 @@ fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let code = match a.first() {
         None => it.last_errno,
         Some(Value::Error(code)) => *code,
-        Some(Value::Str(name)) => errors::code(name).ok_or("strerror: unknown error name")?,
-        Some(_) => int(a, 0)?.to_i64().ok_or("strerror: code out of range")?,
+        Some(given) => error_code("STRERROR", given, 5)?,
     };
-    let text = match it.error_messages.get(&code) {
-        Some(message) => message.clone(),
-        None if code == 0 => "No error".to_string(),
-        None if code == 10001 => "Division by zero".to_string(),
-        None => errors::name(code),
-    };
-    Ok(Value::Str(text))
+    let own = it.error_messages.get(&code).cloned();
+    Ok(Value::Str(
+        own.unwrap_or_else(|| errors::meaning(code)).into(),
+    ))
 }
 
 // Character for a code, or first character of a string
@@ -4925,10 +5145,14 @@ fn f_char(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             }
             // As in calc, the code is taken modulo 256.
             let octet = x.numer().mod_floor(&BigInt::from(256)).to_u8().unwrap_or(0);
-            Ok(Value::Str(crate::octets::string(&[octet])))
+            Ok(Value::Str(crate::octets::string(&[octet]).into()))
         }
         Value::Str(s) => Ok(Value::Str(
-            s.chars().next().map(String::from).unwrap_or_default(),
+            s.chars()
+                .next()
+                .map(String::from)
+                .unwrap_or_default()
+                .into(),
         )),
         _ => Err("char: argument must be a number or string".to_string()),
     }
@@ -5030,12 +5254,12 @@ fn scan_str(input: &str, fmt: &str) -> Result<Vec<Value>, String> {
                     while i < bytes.len() && !(bytes[i] as char).is_whitespace() {
                         i += 1;
                     }
-                    results.push(Value::Str(input[start..i].to_string()));
+                    results.push(Value::Str(input[start..i].to_string().into()));
                 }
                 'c' => {
                     if i < bytes.len() {
                         let ch = input[i..].chars().next().unwrap();
-                        results.push(Value::Str(ch.to_string()));
+                        results.push(Value::Str(ch.to_string().into()));
                         i += ch.len_utf8();
                     }
                 }
@@ -5096,7 +5320,8 @@ fn f_isspace(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get type of value
 fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("typeof", a, 1)?;
-    let type_str = match &a[0] {
+    let type_str = match a[0].bare_ref() {
+        Value::Guarded(_) => "guarded", // never outermost here
         Value::Number(_) => "number",
         Value::Complex(_, _) => "complex",
         Value::Str(_) => "string",
@@ -5105,7 +5330,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::Settings(_) => "config",
         Value::Block(_) => "block",
-        Value::Pointer(_) => "pointer",
+        Value::Pointer(_) | Value::Literal(_) => "pointer",
         Value::Rand(_) => "rand",
         Value::Random(_) => "random",
         Value::File(_) => "file",
@@ -5115,7 +5340,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Null => "null",
         Value::Error(_) => "error",
     };
-    Ok(Value::Str(type_str.to_string()))
+    Ok(Value::Str(type_str.to_string().into()))
 }
 
 // Check for NaN (not applicable for rationals, but return 0)
@@ -5354,15 +5579,11 @@ fn f_isobjtype(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 fn f_isptr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isptr", a, 1)?;
-    // 1 for a pointer to an octet, 2 for one to a value, as calc.
+    // 1 for a pointer to an octet, 2 for one to a value, 3 for one to a string
+    // and 4 for one to a number, as calc.
     let kind = match &a[0] {
-        Value::Pointer(place) => {
-            let mut container = (**place).clone();
-            container.path.pop();
-            let in_block =
-                !place.path.is_empty() && matches!(it.load(&container, false), Ok(Value::Block(_)));
-            2 - i64::from(in_block)
-        }
+        Value::Pointer(place) => 2 - i64::from(it.is_octet(place)),
+        Value::Literal(address) => 3 + i64::from(matches!(address, Itself::Number(_))),
         _ => 0,
     };
     Ok(integer(BigInt::from(kind)))
@@ -5399,9 +5620,6 @@ fn convert_angle(
         Some(Value::Number(e)) if e.is_positive() => e.clone(),
         Some(_) => return Err(format!("{name}: eps must be a positive number")),
     };
-    if eps < Num::new(1.into(), BigInt::from(10).pow(2000)) {
-        return Err(format!("{name}: eps below 1e-2000 is not supported"));
-    }
     let mut scale = Num::new(BigInt::from(numerator), BigInt::from(denominator));
     if power != 0 {
         let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
@@ -5694,17 +5912,15 @@ fn prime_count_up_to(n: u64) -> u64 {
 // mmin(x, m): residue of x mod m with minimal absolute value
 fn f_mmin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("mmin", a, 2)?;
-    let x = int(a, 0)?;
-    let m = int(a, 1)?.abs();
+    let (x, m) = (n(a, 0)?, n(a, 1)?.abs());
     if m.is_zero() {
-        return Ok(Value::Number(Num::from_integer(x)));
+        return Ok(Value::Number(x.clone()));
     }
-    let mut r = normalize_mod(&x, &m);
-    let twice = &r * BigInt::from(2);
-    if twice > m {
+    let mut r = x - &m * (x / &m).floor();
+    if &r + &r > m {
         r -= &m;
     }
-    Ok(Value::Number(Num::from_integer(r)))
+    Ok(Value::Number(r))
 }
 
 // minv(a, m): modular inverse (same math as rcinv)
@@ -5716,13 +5932,11 @@ fn f_minv(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // meq(a, b, m): 1 if a ≡ b (mod m)
 fn f_meq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("meq", a, 3)?;
-    let x = int(a, 0)?;
-    let y = int(a, 1)?;
-    let m = int(a, 2)?;
-    if m.is_zero() {
-        return Ok(Value::boolean(x == y));
-    }
-    Ok(Value::boolean(((x - y) % m).is_zero()))
+    let (difference, m) = (n(a, 0)? - n(a, 1)?, n(a, 2)?);
+    Ok(Value::boolean(match m.is_zero() {
+        true => difference.is_zero(),
+        false => (difference / m).is_integer(),
+    }))
 }
 
 // mne(a, b, m): 1 if a ≢ b (mod m)
@@ -5737,11 +5951,6 @@ fn f_mne(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // power(x, y [, eps]): x^y; non-integer exponents via exp(y ln x) to epsilon
 fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("power", a, 2, 3)?;
-    let parts = |v: &Value| match v {
-        Value::Number(n) => Ok((n.clone(), Num::zero())),
-        Value::Complex(r, i) => Ok((r.clone(), i.clone())),
-        _ => Err("power: not a number".to_string()),
-    };
     let eps = match a.get(2) {
         Some(_) => n(a, 2)?.abs(),
         None => it.epsilon(),
@@ -5749,23 +5958,9 @@ fn f_power(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if eps.is_zero() {
         return Err("power: eps must not be zero".to_string());
     }
-    let (x, y) = (parts(&a[0])?, parts(&a[1])?);
-    let saved = std::mem::replace(&mut it.cfg.epsilon, eps.clone());
-    let result = it.power_of(x, y);
-    it.cfg.epsilon = saved;
-    let round = |x: &Num| number::round_to_epsilon(x, &eps);
-    Ok(match result? {
-        Value::Number(v) => Value::Number(round(&v)),
-        Value::Complex(r, i) => {
-            let (r, i) = (round(&r), round(&i));
-            if i.is_zero() {
-                Value::Number(r)
-            } else {
-                Value::Complex(r, i)
-            }
-        }
-        other => other,
-    })
+    let (x, y) = (parts("power", &a[0])?, parts("power", &a[1])?);
+    let mode = config_mode(it, "triground");
+    crate::calc::complex::power(&x, &y, &eps, mode).map(from_parts)
 }
 
 // poly: poly(coeff_list, x) evaluates sum(c[i]*x^i);
@@ -5827,8 +6022,8 @@ fn f_polar(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     } else {
         it.epsilon()
     };
-    let re = r * &number::cos(theta, &eps)?;
-    let im = r * &number::sin(theta, &eps)?;
+    let mode = config_mode(it, "triground");
+    let (re, im) = crate::calc::complex::polar(r, theta, &eps, mode)?;
     if im.is_zero() {
         Ok(Value::Number(re))
     } else {
@@ -5844,43 +6039,23 @@ fn f_dp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_ssq(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("ssq", a, 1, usize::MAX)?;
-    if a.iter()
-        .any(|v| matches!(v, Value::Complex(..) | Value::Matrix(_)))
-    {
-        // Summed from the first square: a matrix cannot be added to zero.
-        let mut sum = None;
-        for v in a {
-            let square = it.binary_values(BinOp::Mul, v.clone(), v.clone())?;
-            sum = Some(match sum {
-                Some(sum) => it.binary_values(BinOp::Add, sum, square)?,
-                None => square,
-            });
-        }
-        return sum.ok_or_else(|| "ssq: nothing to sum".to_string());
-    }
-    fn add_sq(acc: &mut Num, v: &Value) -> Result<(), String> {
-        match v {
-            Value::Number(x) => {
-                *acc = &*acc + &(x * x);
-                Ok(())
-            }
-            Value::List(items) => {
-                for item in items {
-                    add_sq(acc, item)?;
+    fn add(it: &mut Interp, sum: Value, values: &[Value]) -> Result<Value, String> {
+        values.iter().try_fold(sum, |sum, v| match v {
+            Value::List(items) => add(it, sum, items),
+            Value::Null => Ok(sum),
+            // calc's error for squaring anything else.
+            Value::Str(_) | Value::Hash(_) | Value::File(_) => Err("E_SQUARE".to_string()),
+            v => {
+                let square = it.binary_values(BinOp::Mul, v.clone(), v.clone())?;
+                match sum {
+                    Value::Null => Ok(square),
+                    sum => it.binary_values(BinOp::Add, sum, square),
                 }
-                Ok(())
             }
-            Value::Matrix(m) => m.data.iter().try_for_each(|item| add_sq(acc, item)),
-            Value::Complex(..) => Err("ssq: complex".to_string()),
-            _ => Err("ssq: arguments must be numbers or lists".to_string()),
-        }
+        })
     }
-    let mut acc = Num::zero();
-    for v in a {
-        add_sq(&mut acc, v)?;
-    }
-    Ok(Value::Number(acc))
+    argc_range("ssq", a, 1, usize::MAX)?;
+    add(it, Value::Null, a)
 }
 
 // setbit(x, n [, v]): set (v=1, default) or clear (v=0) bit n of integer x
@@ -5908,28 +6083,18 @@ fn f_setbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // randombit([n]): integer made of n random bits (default 1)
 fn f_randombit(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("randombit", a, 0, 1)?;
-    let bits = if a.is_empty() {
-        1
-    } else {
-        let count = int(a, 0)?;
-        // A negative count skips that many bits and returns how many.
-        if count.is_negative() {
-            let skip = count.magnitude().to_u64().filter(|&n| n <= 100_000);
-            for _ in 0..skip.ok_or("randombit: n too large")? {
-                number::randbit(&mut it.rng_seed);
-            }
-            return Ok(integer(-count));
-        }
-        count.to_u64().ok_or("randombit: n out of range")?
+    let count = match a.len() {
+        0 => BigInt::from(1),
+        _ => int(a, 0)?,
     };
-    if bits > 100_000 {
-        return Err("randombit: n too large".to_string());
+    let size = count.magnitude().to_u64().filter(|&n| n <= MAX_RANDOM_BITS);
+    let size = size.ok_or("randombit: count too large")?;
+    // A negative count skips that many bits and returns how many.
+    if count.is_negative() {
+        it.blum.skip(size);
+        return Ok(integer(-count));
     }
-    let mut acc = BigInt::from(0);
-    for _ in 0..bits {
-        acc = (acc << 1) | BigInt::from(number::randbit(&mut it.rng_seed));
-    }
-    Ok(Value::Number(Num::from_integer(acc)))
+    Ok(integer(it.blum.bits(size)))
 }
 
 // Simple primality test (trial division for small primes, then test a few bases)
@@ -5967,15 +6132,18 @@ fn f_or(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(&x | &y)))
 }
 
-fn f_xor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Err("xor: expects at least 1 argument".to_string());
+fn f_xor(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let first = a.first().ok_or("xor: expects at least 1 argument")?;
+    let kind = std::mem::discriminant(first);
+    if a.iter().any(|v| std::mem::discriminant(v) != kind) {
+        return Err("E_XOR_1".to_string());
     }
-    let mut out = int(a, 0)?;
-    for at in 1..a.len() {
-        out ^= int(a, at)?;
+    if !matches!(first, Value::Number(_) | Value::Str(_)) {
+        return Err("E_XOR_2".to_string());
     }
-    Ok(integer(out))
+    a[1..].iter().try_fold(first.clone(), |out, v| {
+        it.binary_values(BinOp::BitXor, out, v.clone())
+    })
 }
 
 // Bitwise complement (two's complement for negative numbers)
@@ -6143,6 +6311,7 @@ fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         | Value::Complex(..)
         | Value::Sha1(_)
         | Value::Pointer(_)
+        | Value::Literal(_)
         | Value::Rand(_) => 1,
         Value::Str(s) => crate::octets::bytes(s).len(),
         Value::List(items) => items.len(),
@@ -6261,8 +6430,8 @@ fn f_str(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("str", a, 1)?;
     Ok(Value::Str(match &a[0] {
         // A string ends at its first NUL.
-        Value::Str(s) => s.split('\0').next().unwrap_or_default().to_string(),
-        other => other.render(&it.cfg),
+        Value::Str(s) => s.split('\0').next().unwrap_or_default().to_string().into(),
+        other => other.render(&it.cfg).into(),
     }))
 }
 
@@ -6282,7 +6451,7 @@ fn f_replace(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("replace: third argument must be string".to_string()),
     };
 
-    Ok(Value::Str(s.replace(&old, &new)))
+    Ok(Value::Str(s.replace(old.as_str(), &new).into()))
 }
 
 // Split string by separator into list
@@ -6298,9 +6467,13 @@ fn f_split(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     let parts: Vec<Value> = if sep.is_empty() {
-        s.chars().map(|c| Value::Str(c.to_string())).collect()
+        s.chars()
+            .map(|c| Value::Str(c.to_string().into()))
+            .collect()
     } else {
-        s.split(&sep).map(|p| Value::Str(p.to_string())).collect()
+        s.split(sep.as_str())
+            .map(|p| Value::Str(p.to_string().into()))
+            .collect()
     };
     Ok(Value::List(parts))
 }
@@ -6312,7 +6485,7 @@ fn f_ltrim(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("ltrim: argument must be string".to_string()),
     };
-    Ok(Value::Str(s.trim_start().to_string()))
+    Ok(Value::Str(s.trim_start().to_string().into()))
 }
 
 // Trim whitespace from right
@@ -6322,7 +6495,7 @@ fn f_rtrim(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("rtrim: argument must be string".to_string()),
     };
-    Ok(Value::Str(s.trim_end().to_string()))
+    Ok(Value::Str(s.trim_end().to_string().into()))
 }
 
 // Trim whitespace from both sides
@@ -6332,7 +6505,7 @@ fn f_trim(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Str(s) => s.clone(),
         _ => return Err("trim: argument must be string".to_string()),
     };
-    Ok(Value::Str(s.trim().to_string()))
+    Ok(Value::Str(s.trim().to_string().into()))
 }
 
 // Repeat string n times
@@ -6344,7 +6517,7 @@ fn f_repeat(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
     let n = int(a, 1)?.to_usize().ok_or("repeat: count out of range")?;
 
-    Ok(Value::Str(s.repeat(n)))
+    Ok(Value::Str(s.repeat(n).into()))
 }
 
 // Check if string starts with prefix
@@ -6360,7 +6533,7 @@ fn f_startswith(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     Ok(Value::Number(Num::from_integer(BigInt::from(
-        if s.starts_with(&prefix) { 1 } else { 0 },
+        if s.starts_with(prefix.as_str()) { 1 } else { 0 },
     ))))
 }
 
@@ -6377,7 +6550,7 @@ fn f_endswith(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     Ok(Value::Number(Num::from_integer(BigInt::from(
-        if s.ends_with(&suffix) { 1 } else { 0 },
+        if s.ends_with(suffix.as_str()) { 1 } else { 0 },
     ))))
 }
 
@@ -6408,7 +6581,7 @@ fn f_lpad(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Ok(Value::Str(s))
     } else {
         let padding = fill.to_string().repeat(width - s.len());
-        Ok(Value::Str(format!("{}{}", padding, s)))
+        Ok(Value::Str(format!("{}{}", padding, s).into()))
     }
 }
 
@@ -6439,7 +6612,7 @@ fn f_rpad(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Ok(Value::Str(s))
     } else {
         let padding = fill.to_string().repeat(width - s.len());
-        Ok(Value::Str(format!("{}{}", s, padding)))
+        Ok(Value::Str(format!("{}{}", s, padding).into()))
     }
 }
 
@@ -6465,7 +6638,7 @@ fn f_chr(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let code = int(a, 0)?.to_u32().ok_or("chr: code out of range")?;
 
     match char::from_u32(code) {
-        Some(c) => Ok(Value::Str(c.to_string())),
+        Some(c) => Ok(Value::Str(c.to_string().into())),
         None => Err(format!("chr: invalid Unicode code point: {}", code)),
     }
 }
@@ -6488,7 +6661,7 @@ fn f_swapcase(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             }
         })
         .collect::<String>();
-    Ok(Value::Str(swapped))
+    Ok(Value::Str(swapped.into()))
 }
 
 // Title case string
@@ -6512,7 +6685,7 @@ fn f_title(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             result.push_str(&c.to_lowercase().to_string());
         }
     }
-    Ok(Value::Str(result))
+    Ok(Value::Str(result.into()))
 }
 
 // Phase 8: List Operations
@@ -6525,7 +6698,7 @@ fn f_sort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("sort: argument must be list".to_string()),
     };
 
-    items.sort_by(|a, b| match (a, b) {
+    items.sort_by(|a, b| match (a.bare_ref(), b.bare_ref()) {
         (Value::Number(n1), Value::Number(n2)) => n1.cmp(n2),
         (Value::Str(s1), Value::Str(s2)) => s1.cmp(s2),
         (Value::Number(_), Value::Str(_)) => std::cmp::Ordering::Less,
@@ -6536,6 +6709,12 @@ fn f_sort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => std::cmp::Ordering::Equal,
     });
     Ok(Value::List(items))
+}
+
+/// `protect` and its arguments are handled where the variable is known.
+fn f_protect(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("protect", a, 1, 3)?;
+    Err("E_PROTECT_1".to_string())
 }
 
 // Sort list in descending order
@@ -6607,7 +6786,7 @@ fn of_strings(name: &str, a: &[Value]) -> Option<Value> {
     let strings: Option<Vec<&String>> = a
         .iter()
         .map(|v| match v {
-            Value::Str(s) => Some(s),
+            Value::Str(s) => Some(&**s),
             _ => None,
         })
         .collect();
@@ -6617,7 +6796,7 @@ fn of_strings(name: &str, a: &[Value]) -> Option<Value> {
         "max" => strings.into_iter().max()?.clone(),
         _ => strings.into_iter().map(String::as_str).collect(),
     };
-    Some(Value::Str(out))
+    Some(Value::Str(out.into()))
 }
 
 /// The numbers among the arguments, looking inside lists, as calc.
@@ -6646,13 +6825,19 @@ fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Sum all numeric elements in list
-fn f_sum_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_sum_list(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    fn add(it: &mut Interp, sum: Value, values: &[Value]) -> Result<Value, String> {
+        values.iter().try_fold(sum, |sum, v| match (sum, v) {
+            (sum, Value::List(items)) => add(it, sum, items),
+            (sum, Value::Null) => Ok(sum),
+            (Value::Null, v) => Ok(v.clone()),
+            (sum, v) => it.binary_values(BinOp::Add, sum, v.clone()),
+        })
+    }
     if let Some(result) = of_strings("sum", a) {
         return Ok(result);
     }
-    let mut all = Vec::new();
-    numbers("sum", a, &mut all)?;
-    Ok(Value::Number(all.into_iter().sum()))
+    add(it, Value::Null, a)
 }
 
 // Multiply all numeric elements in list
@@ -6714,7 +6899,7 @@ fn end_of_string(s: &str, n: BigInt, last: bool) -> Result<Value, String> {
     if n.is_negative() {
         octets.reverse();
     }
-    Ok(Value::Str(crate::octets::string(&octets)))
+    Ok(Value::Str(crate::octets::string(&octets).into()))
 }
 
 // tail(list, n): last n elements
@@ -6739,9 +6924,9 @@ fn f_segment(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             return Err("segment: not a list".to_string());
         };
         let part = part.iter().map(crate::block::octet);
-        return Ok(Value::Str(crate::octets::string(
-            &part.collect::<Result<Vec<_>, _>>()?,
-        )));
+        return Ok(Value::Str(
+            crate::octets::string(&part.collect::<Result<Vec<_>, _>>()?).into(),
+        ));
     }
     let items = list_arg("segment", a, 0)?;
     // segment(x, n [, m]): elements n to m, reversed when n > m.
@@ -6999,31 +7184,20 @@ fn cmp_values(x: &Value, y: &Value) -> Result<i64, String> {
 // values, so the swapped pair is returned as a list)
 fn f_swap(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("swap", a, 2)?;
-    Ok(Value::List(vec![a[1].clone(), a[0].clone()]))
+    // Two variables are exchanged before the call gets here.
+    Err("E_SWAP_3".to_string())
 }
 
 // test(x): 1 if x is "true" (nonzero / nonempty), else 0
-fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_test(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("test", a, 1)?;
-    Ok(Value::boolean(match &a[0] {
-        Value::Number(v) => !v.is_zero(),
-        Value::Complex(r, i) => !(r.is_zero() && i.is_zero()),
-        Value::Str(s) => !s.is_empty(),
-        Value::List(l) => !l.is_empty(),
-        Value::Hash(h) => !h.is_empty(),
-        Value::Settings(_) => true,
-        Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
-        Value::Pointer(_) | Value::Rand(_) | Value::Random(_) => true,
-        Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
-        Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
-        Value::Null => false,
-        Value::Error(_) => true,
-    }))
+    Ok(Value::boolean(it.test_value(&a[0])?))
 }
 
 // null(): the null value
 fn f_null(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("null", a, 0)?;
+    // Its arguments are evaluated for what they do.
+    let _ = a;
     Ok(Value::Null)
 }
 
@@ -7144,7 +7318,7 @@ fn f_vars(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         .keys()
         .filter(|key| *key != "." && !key.contains('\0'))
     {
-        names.push(Value::Str(key.clone()));
+        names.push(Value::Str(key.clone().into()));
     }
     names.sort_by(|a, b| match (a, b) {
         (Value::Str(s1), Value::Str(s2)) => s1.cmp(s2),
@@ -7158,7 +7332,7 @@ fn f_vars(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_isdefined(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isdefined", a, 1)?;
     let name = str_arg("isdefined", a, 0)?;
-    let kind = if matches!(it.global_vars.get(name), Some(Value::Function(..))) {
+    let kind = if it.functions.contains_key(name) {
         2
     } else {
         i64::from(it.builtins.contains_key(name))
@@ -7173,12 +7347,13 @@ fn f_defined(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("defined: argument must be string".to_string()),
     };
 
-    let exists = it.global_vars.contains_key(&name)
+    let exists = it.global_vars.contains_key(name.as_str())
+        || it.functions.contains_key(name.as_str())
         || it
             .scope_stack
             .iter()
             .rev()
-            .any(|scope| scope.contains_key(&name));
+            .any(|scope| scope.contains_key(name.as_str()));
     Ok(Value::Number(Num::from_integer(BigInt::from(if exists {
         1
     } else {
@@ -7194,7 +7369,8 @@ fn f_undefine(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("undefine: argument must be string".to_string()),
     };
 
-    it.global_vars.remove(&name);
+    it.global_vars.remove(name.as_str());
+    it.functions.remove(name.as_str());
     Ok(Value::Number(Num::zero()))
 }
 
@@ -7206,7 +7382,8 @@ fn f_del(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get type name of value
 fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("type", a, 1)?;
-    let type_str = match &a[0] {
+    let type_str = match a[0].bare_ref() {
+        Value::Guarded(_) => "guarded", // never outermost here
         Value::Number(_) => "number",
         Value::Complex(_, _) => "complex",
         Value::Str(_) => "string",
@@ -7215,7 +7392,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::Settings(_) => "config",
         Value::Block(_) => "block",
-        Value::Pointer(_) => "pointer",
+        Value::Pointer(_) | Value::Literal(_) => "pointer",
         Value::Rand(_) => "rand",
         Value::Random(_) => "random",
         Value::File(_) => "file",
@@ -7225,7 +7402,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Null => "null",
         Value::Error(_) => "error",
     };
-    Ok(Value::Str(type_str.to_string()))
+    Ok(Value::Str(type_str.to_string().into()))
 }
 
 // Get size representation of value
@@ -7249,7 +7426,7 @@ fn f_name(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             .map(|i| it.open_files[i].0.clone()),
         _ => None,
     };
-    Ok(name.map_or(Value::Null, Value::Str))
+    Ok(name.map_or(Value::Null, Value::text))
 }
 
 // calclevel(): how many functions and `eval`s are running
@@ -7266,7 +7443,7 @@ fn f_inputlevel(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_calcpath(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("calcpath", a, 0)?;
-    Ok(Value::Str(Interp::calcpath()))
+    Ok(Value::Str(Interp::calcpath().into()))
 }
 
 // saveval(x): whether values go on becoming `.`
@@ -7300,7 +7477,8 @@ fn storage_size(v: &Value) -> u64 {
         };
         int_size(x.numer()) + denom
     }
-    match v {
+    match v.bare_ref() {
+        Value::Guarded(_) => 0, // never outermost here
         Value::Number(x) => num_size(x),
         Value::Complex(re, im) => num_size(re) + num_size(im),
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
@@ -7308,7 +7486,7 @@ fn storage_size(v: &Value) -> u64 {
         Value::Hash(map) | Value::Settings(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
         Value::Block(b) => b.capacity() as u64,
-        Value::Pointer(_) | Value::Rand(_) | Value::Random(_) => 1,
+        Value::Pointer(_) | Value::Literal(_) | Value::Rand(_) | Value::Random(_) => 1,
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
             0
@@ -7321,7 +7499,7 @@ fn f_env(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("env", a, 0)?;
     let mut env_list = Vec::new();
     for (key, val) in std::env::vars() {
-        let entry = Value::List(vec![Value::Str(key), Value::Str(val)]);
+        let entry = Value::List(vec![Value::Str(key.into()), Value::Str(val.into())]);
         env_list.push(entry);
     }
     Ok(Value::List(env_list))
@@ -7353,7 +7531,7 @@ fn f_dump(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     output.push_str(&format!("Memory blocks: {}\n", it.named_blocks.len()));
     output.push_str(&format!("Stack depth: {}\n", it.eval_stack.len()));
 
-    Ok(Value::Str(output))
+    Ok(Value::Str(output.into()))
 }
 
 // Phase 10: I/O & Formatting
@@ -7378,50 +7556,84 @@ fn f_puts(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-fn f_getline(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_getline(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("getline", a, 0)?;
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(_) => {
-            // Remove trailing newline
-            if line.ends_with('\n') {
-                line.pop();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-            }
-            Ok(Value::Str(line))
-        }
-        Err(e) => Err(format!("getline: read error: {}", e)),
-    }
+    let line = it.read_terminal("getline", "")?;
+    Ok(Value::Str(line.unwrap_or_default().into()))
 }
 
 // Read input with prompt
-fn f_input(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_input(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("input", a, 1)?;
-    let prompt = match &a[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err("input: prompt must be string".to_string()),
-    };
+    let line = it.read_terminal("input", str_arg("input", a, 0)?)?;
+    Ok(Value::Str(line.unwrap_or_default().into()))
+}
 
-    print!("{}", prompt);
-    use std::io::Write;
-    std::io::stdout().flush().ok();
+/// `prompt(x)`: show `x` and read a line, null at the end of input.
+fn f_prompt(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("prompt", a, 1)?;
+    let text = it.show(&a[0])?;
+    let line = it.read_terminal("prompt", &text)?;
+    Ok(line.map_or(Value::Null, Value::text))
+}
 
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(_) => {
-            // Remove trailing newline
-            if line.ends_with('\n') {
-                line.pop();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-            }
-            Ok(Value::Str(line))
-        }
-        Err(e) => Err(format!("input: read error: {}", e)),
+/// `calc_tty()`: calc puts the terminal back as it needs it. The port sets it
+/// for each line it reads, so only the check for a terminal is left.
+fn f_calc_tty(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("calc_tty", a, 0)?;
+    match std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        true => Ok(Value::Null),
+        false => Err("E_TTY".to_string()),
     }
+}
+
+/// `stoponerror(n)`: set whether an error ends the program; gives the old value.
+fn f_stoponerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("stoponerror", a, 0, 1)?;
+    let old = it.stop_on_error;
+    if !a.is_empty() {
+        let new = int(a, 0).ok().and_then(|n| n.to_i32());
+        match new.filter(|&n| n >= -1) {
+            Some(n) => it.stop_on_error = n.into(),
+            None => eprintln!("stoponerror: value out of range, ignored"),
+        }
+    }
+    Ok(integer(old.into()))
+}
+
+/// `estr(x)`: text that gives `x` when evaluated.
+fn f_estr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("estr", a, 1)?;
+    Ok(Value::Str(crate::value::source_text(&a[0], &it.cfg).into()))
+}
+
+/// `access(file, mode)`: null if the file exists and allows `mode`, which is
+/// a sum of 4, 2 and 1 or some of `"rwx"`; otherwise the system's error.
+fn f_access(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("access", a, 1, 2)?;
+    let Value::Str(name) = &a[0] else {
+        return Err("E_ACCESS_1".to_string());
+    };
+    let bad = || "E_ACCESS_2".to_string();
+    let mode = match a.get(1) {
+        None | Some(Value::Null) => 0,
+        Some(Value::Str(letters)) => letters.chars().try_fold(0, |mode, letter| {
+            Ok::<_, String>(
+                mode | match letter {
+                    'r' => 4,
+                    'w' => 2,
+                    'x' => 1,
+                    _ => return Err(bad()),
+                },
+            )
+        })?,
+        Some(Value::Number(n)) if n.is_integer() && !n.is_negative() => {
+            (n.to_integer() % BigInt::from(8)).to_i32().unwrap_or(0)
+        }
+        Some(_) => return Err(bad()),
+    };
+    number::access(name, mode)?;
+    Ok(Value::Null)
 }
 
 /// calc's formatted output: `%[-][width][.precision]` followed by a
@@ -7435,29 +7647,19 @@ fn format_printf(cfg: &crate::config::Config, format: &str, args: &[Value]) -> S
             out.push(c);
             continue;
         }
-        let mut spec = String::from("%");
-        let mut left = false;
-        while let Some(flag) = chars.next_if(|c| "-+ #0".contains(*c)) {
-            left |= flag == '-';
-            spec.push(flag);
-        }
-        let width = format_count(&mut chars, &mut spec).unwrap_or(0);
-        let precision = chars.next_if_eq(&'.').map(|dot| {
-            spec.push(dot);
-            format_count(&mut chars, &mut spec).unwrap_or(0)
-        });
+        let left = chars.next_if_eq(&'-').is_some();
+        let width = format_count(&mut chars).unwrap_or(0);
+        let precision = chars
+            .next_if_eq(&'.')
+            .map(|_| format_count(&mut chars).unwrap_or(0));
+        chars.next_if_eq(&'l');
+        // As in calc, a format that breaks off prints nothing.
         let Some(conversion) = chars.next() else {
-            out.push_str(&spec);
             break;
         };
-        if conversion == '%' {
-            out.push('%');
-            continue;
-        }
-        if !"dfsgercxob".contains(conversion) {
-            // Unknown conversion: keep the text.
-            spec.push(conversion);
-            out.push_str(&spec);
+        if !"dfsgercxobn".contains(conversion) {
+            // `%%`, and any other letter, stands for itself.
+            out.push(conversion);
             continue;
         }
         // As in calc, a conversion with no argument left prints nothing.
@@ -7476,13 +7678,9 @@ fn format_printf(cfg: &crate::config::Config, format: &str, args: &[Value]) -> S
 }
 
 /// Read a width or precision, capped so that it cannot exhaust memory.
-fn format_count(
-    chars: &mut std::iter::Peekable<std::str::Chars>,
-    spec: &mut String,
-) -> Option<usize> {
+fn format_count(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<usize> {
     let mut value = None;
     while let Some(d) = chars.next_if(char::is_ascii_digit) {
-        spec.push(d);
         let d = d as usize - '0' as usize;
         value = Some((value.unwrap_or(0) * 10 + d).min(10_000));
     }
@@ -7541,11 +7739,10 @@ fn format_value(
         Value::Number(x) if conversion == 'e' && !x.is_zero() => {
             crate::value::scientific(x, &cfg, 1)
         }
-        Value::Number(x) if conversion == 'c' && x.is_integer() => x
-            .numer()
-            .to_u32()
-            .and_then(char::from_u32)
-            .map_or_else(String::new, String::from),
+        Value::Number(_) if conversion == 'n' => {
+            cfg.mode = Mode::Eng;
+            value.render(&cfg)
+        }
         Value::Block(b) if conversion == 's' => b.text_from(0),
         Value::Block(b) if conversion == 'c' => b.text_from(0).chars().take(1).collect(),
         Value::Number(x) if conversion == 'f' => crate::value::decimal_text(x, &cfg),
@@ -7589,7 +7786,7 @@ fn format_args_of(name: &str, it: &mut Interp, a: &[Value]) -> Result<String, St
             let mut args = a[1..].to_vec();
             for arg in &mut args {
                 if matches!(arg, Value::Object(_)) {
-                    *arg = Value::Str(it.show(arg)?);
+                    *arg = Value::Str(it.show(arg)?.into());
                 }
             }
             Ok(format_printf(&it.cfg, format, &args))
@@ -7606,7 +7803,7 @@ fn f_printf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 fn f_sprintf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    Ok(Value::Str(format_args_of("sprintf", it, a)?))
+    Ok(Value::Str(format_args_of("sprintf", it, a)?.into()))
 }
 
 fn f_format(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -7623,8 +7820,8 @@ fn f_format(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     for item in a.iter().skip(1) {
         let replacement = match item {
             Value::Str(s) => s.clone(),
-            Value::Number(n) => number::to_decimal_string(n, it.cfg.display),
-            _ => format!("{:?}", item),
+            Value::Number(n) => number::to_decimal_string(n, it.cfg.display).into(),
+            _ => format!("{:?}", item).into(),
         };
         // Replace next placeholder with the argument
         if let Some(pos) = output.find("{}") {
@@ -7640,7 +7837,7 @@ fn f_debug(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("debug", a, 1)?;
     let debug_str = format!("[DEBUG] {:?}", a[0]);
     eprintln!("{}", debug_str);
-    Ok(Value::Str(debug_str))
+    Ok(Value::Str(debug_str.into()))
 }
 
 // Format as hexadecimal
@@ -7648,7 +7845,7 @@ fn f_hex(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("hex", a, 1)?;
     let n = int(a, 0)?;
     let hex_str = format!("{:x}", n);
-    Ok(Value::Str(hex_str))
+    Ok(Value::Str(hex_str.into()))
 }
 
 // Format as octal
@@ -7656,7 +7853,7 @@ fn f_oct(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("oct", a, 1)?;
     let n = int(a, 0)?;
     let oct_str = format!("{:o}", n);
-    Ok(Value::Str(oct_str))
+    Ok(Value::Str(oct_str.into()))
 }
 
 // Format as binary
@@ -7664,7 +7861,7 @@ fn f_bin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("bin", a, 1)?;
     let n = int(a, 0)?;
     let bin_str = format!("{:b}", n);
-    Ok(Value::Str(bin_str))
+    Ok(Value::Str(bin_str.into()))
 }
 
 // Phase 11: Math Extensions
@@ -7779,13 +7976,13 @@ fn f_variance(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Calculate standard deviation of list
-fn f_stdev(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_stdev(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("stdev", a, 1)?;
-    let variance = f_variance(_it, a)?;
+    let variance = f_variance(it, a)?;
 
     match variance {
         Value::Number(v) => {
-            let result = number::sqrt(&v, &Num::from_float(1e-15).unwrap())?;
+            let result = number::sqrt(&v, &it.cfg.epsilon)?;
             Ok(Value::Number(result))
         }
         _ => Ok(variance),
@@ -7926,7 +8123,7 @@ fn f_igray(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_popcount(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("popcnt", a, 1, 2)?;
     let x = n(a, 0)?;
-    let zeros = a.len() == 2 && int(a, 1)?.is_zero();
+    let zeros = a.len() == 2 && n(a, 1)?.is_zero();
     let count = |part: &BigInt| {
         let part = part.magnitude();
         let ones: u64 = part
@@ -7944,7 +8141,7 @@ fn f_popcount(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Root mean square
-fn f_rms(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rms(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("rms", a, 1)?;
     let items = match &a[0] {
         Value::List(items) => items.clone(),
@@ -7970,12 +8167,12 @@ fn f_rms(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
 
     let mean_sq = &sum / &Num::from_integer(BigInt::from(count));
-    let result = number::sqrt(&mean_sq, &Num::from_float(1e-15).unwrap())?;
+    let result = number::sqrt(&mean_sq, &it.cfg.epsilon)?;
     Ok(Value::Number(result))
 }
 
 // Geometric mean
-fn f_gmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_gmean(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("gmean", a, 1)?;
     let items = match &a[0] {
         Value::List(items) => items.clone(),
@@ -8005,43 +8202,43 @@ fn f_gmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     // nth root using root function
     let n_inv = Num::from_integer(BigInt::from(1)) / &Num::from_integer(BigInt::from(count));
-    let result = number::pow(&product, &n_inv)?;
-    Ok(Value::Number(result))
+    it.power_of((product, Num::zero()), (n_inv, Num::zero()))
 }
 
 // Harmonic mean
-fn f_hmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if a.is_empty() {
-        return Err("hmean: expects at least 1 argument".to_string());
+fn f_hmean(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    fn flatten(a: &[Value], out: &mut Vec<Value>) {
+        for v in a {
+            match v {
+                Value::List(items) => flatten(items, out),
+                v => out.push(v.clone()),
+            }
+        }
     }
-    let items = match a {
-        [Value::List(items)] => items.clone(),
-        _ => a.to_vec(),
-    };
-
+    let mut items = Vec::new();
+    flatten(a, &mut items);
     if items.is_empty() {
         return Ok(Value::Null);
     }
+    if items
+        .iter()
+        .any(|v| matches!(v, Value::Number(x) if x.is_zero()))
+    {
+        return Ok(Value::Number(Num::zero()));
+    }
 
-    let mut sum_inv = Num::zero();
-    let mut count = 0;
-
+    // calc's mean: the count over the sum of the inverses.
+    let one = || Value::Number(Num::one());
+    let count = Value::Number(Num::from_integer(BigInt::from(items.len())));
+    let mut sum = Value::Number(Num::zero());
     for item in items {
-        if let Value::Number(n) = item {
-            if n == Num::zero() {
-                return Err("hmean: division by zero".to_string());
-            }
-            sum_inv = &sum_inv + &(Num::from_integer(BigInt::from(1)) / &n);
-            count += 1;
+        if item == Value::Null {
+            continue;
         }
+        let inverse = it.binary_values(BinOp::Div, one(), item)?;
+        sum = it.binary_values(BinOp::Add, sum, inverse)?;
     }
-
-    if count == 0 {
-        return Ok(Value::Null);
-    }
-
-    let n_over_sum = Num::from_integer(BigInt::from(count)) / &sum_inv;
-    Ok(Value::Number(n_over_sum))
+    it.binary_values(BinOp::Div, count, sum)
 }
 
 // Phase 12: System & Utility Functions
@@ -8049,27 +8246,26 @@ fn f_hmean(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get version string
 fn f_version(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("version", a, 0)?;
-    Ok(Value::Str(format!(
-        "toRustCalcMCP {}",
-        crate::RCALC_VERSION
-    )))
+    Ok(Value::Str(
+        format!("toRustCalcMCP {}", crate::RCALC_VERSION).into(),
+    ))
 }
 
 // Get platform/OS name
 fn f_platform(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("platform", a, 0)?;
     let os = std::env::consts::OS;
-    Ok(Value::Str(os.to_string()))
+    Ok(Value::Str(os.to_string().into()))
 }
 
 // Get hostname
 fn f_hostname(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("hostname", a, 0)?;
     match std::env::var("HOSTNAME") {
-        Ok(host) => Ok(Value::Str(host)),
+        Ok(host) => Ok(Value::Str(host.into())),
         Err(_) => match std::env::var("COMPUTERNAME") {
-            Ok(host) => Ok(Value::Str(host)),
-            Err(_) => Ok(Value::Str("unknown".to_string())),
+            Ok(host) => Ok(Value::Str(host.into())),
+            Err(_) => Ok(Value::Str("unknown".to_string().into())),
         },
     }
 }
@@ -8085,10 +8281,10 @@ fn f_pid(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_username(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("username", a, 0)?;
     match std::env::var("USER") {
-        Ok(user) => Ok(Value::Str(user)),
+        Ok(user) => Ok(Value::Str(user.into())),
         Err(_) => match std::env::var("USERNAME") {
-            Ok(user) => Ok(Value::Str(user)),
-            Err(_) => Ok(Value::Str("unknown".to_string())),
+            Ok(user) => Ok(Value::Str(user.into())),
+            Err(_) => Ok(Value::Str("unknown".to_string().into())),
         },
     }
 }
@@ -8097,12 +8293,12 @@ fn f_username(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_homedir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("homedir", a, 0)?;
     match std::env::var("HOME") {
-        Ok(home) => Ok(Value::Str(home)),
+        Ok(home) => Ok(Value::Str(home.into())),
         Err(_) => {
             // Try USERPROFILE on Windows
             match std::env::var("USERPROFILE") {
-                Ok(home) => Ok(Value::Str(home)),
-                Err(_) => Ok(Value::Str("/root".to_string())),
+                Ok(home) => Ok(Value::Str(home.into())),
+                Err(_) => Ok(Value::Str("/root".to_string().into())),
             }
         }
     }
@@ -8113,8 +8309,8 @@ fn f_tmpdir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("tmpdir", a, 0)?;
     let tmp = std::env::temp_dir();
     match tmp.to_str() {
-        Some(s) => Ok(Value::Str(s.to_string())),
-        None => Ok(Value::Str("/tmp".to_string())),
+        Some(s) => Ok(Value::Str(s.to_string().into())),
+        None => Ok(Value::Str("/tmp".to_string().into())),
     }
 }
 
@@ -8123,7 +8319,7 @@ fn f_pwd(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("pwd", a, 0)?;
     match std::env::current_dir() {
         Ok(dir) => match dir.to_str() {
-            Some(s) => Ok(Value::Str(s.to_string())),
+            Some(s) => Ok(Value::Str(s.to_string().into())),
             None => Err("pwd: path contains invalid UTF-8".to_string()),
         },
         Err(e) => Err(format!("pwd: {}", e)),
@@ -8168,7 +8364,7 @@ fn f_getuid(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_arch(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("arch", a, 0)?;
     let arch = std::env::consts::ARCH;
-    Ok(Value::Str(arch.to_string()))
+    Ok(Value::Str(arch.to_string().into()))
 }
 
 // Get machine info (os-arch)
@@ -8177,7 +8373,7 @@ fn f_uname(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
     let info = format!("{}-{}", os, arch);
-    Ok(Value::Str(info))
+    Ok(Value::Str(info.into()))
 }
 
 // Phase 13: Advanced Operations
@@ -8311,7 +8507,7 @@ fn f_dot(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Vector norm (magnitude)
-fn f_norm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_norm(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("norm", a, 1)?;
     let v = match &a[0] {
         Value::List(items) => items.clone(),
@@ -8331,7 +8527,7 @@ fn f_norm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         }
     }
 
-    let result = number::sqrt(&sum, &Num::from_float(1e-15).unwrap())?;
+    let result = number::sqrt(&sum, &it.cfg.epsilon)?;
     Ok(Value::Number(result))
 }
 
@@ -8590,47 +8786,30 @@ fn f_mode(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Truncate to integer (remove fractional part)
 fn f_trunc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("trunc", a, 1)?;
-    let n = match &a[0] {
-        Value::Number(num) => num.clone(),
-        _ => return Err("trunc: argument must be number".to_string()),
+    argc_range("trunc", a, 1, 2)?;
+    let places = match a.len() {
+        2 => int(a, 1)?.to_i32().ok_or("trunc: too many places")?,
+        _ => 0,
     };
-
-    // Truncate: convert to integer and back
-    let numer = n.numer().clone();
-    let denom = n.denom().clone();
-    let int_part = &numer / &denom;
-    Ok(Value::Number(Num::from_integer(int_part)))
+    if places.abs() > 1_000_000 {
+        return Err("trunc: too many places".to_string());
+    }
+    let unit = Num::from_integer(BigInt::from(10)).pow(places);
+    Ok(Value::Number((n(a, 0)? * &unit).trunc() / unit))
 }
 
 // 2^x (exponential base 2)
 fn f_exp2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("exp2", a, 1)?;
-    let x = match &a[0] {
-        Value::Number(n) => n.clone(),
-        _ => return Err("exp2: argument must be number".to_string()),
-    };
-
-    // exp2(x) = 2^x, computed via exp(x * ln(2))
-    let ln2 = number::ln(&Num::from_integer(BigInt::from(2)), &it.cfg.epsilon)?;
-    let x_ln2 = &x * &ln2;
-    let result = number::exp(&x_ln2, &it.cfg.epsilon)?;
-    Ok(Value::Number(result))
+    let base = Num::from_integer(BigInt::from(2));
+    it.power_of((base, Num::zero()), (n(a, 0)?.clone(), Num::zero()))
 }
 
 // 10^x (exponential base 10)
 fn f_exp10(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("exp10", a, 1)?;
-    let x = match &a[0] {
-        Value::Number(n) => n.clone(),
-        _ => return Err("exp10: argument must be number".to_string()),
-    };
-
-    // exp10(x) = 10^x, computed via exp(x * ln(10))
-    let ln10 = number::ln(&Num::from_integer(BigInt::from(10)), &it.cfg.epsilon)?;
-    let x_ln10 = &x * &ln10;
-    let result = number::exp(&x_ln10, &it.cfg.epsilon)?;
-    Ok(Value::Number(result))
+    let base = Num::from_integer(BigInt::from(10));
+    it.power_of((base, Num::zero()), (n(a, 0)?.clone(), Num::zero()))
 }
 
 // pow10 is alias for exp10
@@ -8728,38 +8907,13 @@ fn arity_before_eps(name: &str) -> Option<usize> {
     })
 }
 
-/// Call a builtin without `eps`, turning to complex arithmetic if the argument
-/// or the result is complex.
-fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
-    let z = match a {
-        [Value::Complex(re, im)] => Some((re.clone(), im.clone())),
-        [Value::Number(x)] if crate::complex::leaves_reals(name, x) => {
-            Some((x.clone(), Num::zero()))
-        }
-        _ => None,
-    };
-    let eps = it.epsilon();
-    match z.and_then(|(re, im)| crate::complex::apply(name, &re, &im, &eps)) {
-        Some(result) => {
-            let (re, im) = result?;
-            let re = number::round_to_epsilon(&re, &eps);
-            let im = number::round_to_epsilon(&im, &eps);
-            Ok(if im.is_zero() {
-                Value::Number(re)
-            } else {
-                Value::Complex(re, im)
-            })
-        }
-        None => f(it, a),
-    }
-}
-
-/// Call a builtin. With calc's trailing `eps` argument, the function runs at a
-/// finer precision and its result is rounded to a multiple of `eps`.
 // param(n): the n-th argument of the running function; param(0) counts them
 fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("param", a, 1)?;
     let at = int(a, 0)?.to_usize().ok_or("param: out of range")?;
+    if at == 0 && it.frames.is_empty() {
+        return Ok(Value::Number(Num::zero()));
+    }
     if at > 0 {
         return it.argument(at);
     }
@@ -8785,7 +8939,40 @@ fn through(it: &mut Interp, name: &str, x: Value) -> Result<Value, String> {
     call(it, name, f, &[x])
 }
 
+/// Call a builtin. With calc's trailing `eps` argument, the function runs at a
+/// finer precision and its result is rounded to a multiple of `eps`.
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if !it.protecting {
+        return call_bare(it, name, f, a);
+    }
+    // Only what moves values into or within a list keeps their statuses.
+    let plain = |v: &Value| match name {
+        "list" | "append" | "push" | "insert" => v.clone(),
+        "sort" | "reverse" | "head" | "tail" | "segment" | "join" => v.clone().bare(),
+        _ => v.clone().stripped(),
+    };
+    let a: Vec<Value> = a.iter().map(plain).collect();
+    call_bare(it, name, f, &a)
+}
+
+fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    let result = call_checked(it, name, f, a);
+    // Some take more forms here than in calc, so only a failure is explained.
+    match &result {
+        Err(_) => match crate::argcheck::wrong_count(name, a.len()) {
+            Some(complaint) => Err(complaint),
+            None => result,
+        },
+        Ok(_) => result,
+    }
+}
+
+fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if it.wants_errors() {
+        if let Some(error) = crate::argcheck::check(name, a) {
+            return Err(error);
+        }
+    }
     // calc gives up on these for a huge imaginary part.
     if let ("tan" | "cot" | "sec" | "csc", Some(Value::Complex(_, im))) = (name, a.first()) {
         if im.abs() > Num::from_integer(BigInt::from(1_000_000_000)) {
@@ -8796,11 +8983,21 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
     // As in calc, these work on each element of a list.
     if matches!(
         name,
-        "mod" | "round" | "bround" | "appr" | "btrunc" | "trunc" | "quo"
+        "mod"
+            | "round"
+            | "bround"
+            | "appr"
+            | "btrunc"
+            | "trunc"
+            | "quo"
+            | "int"
+            | "frac"
+            | "ceil"
+            | "floor"
     ) {
         if let Some(Value::Matrix(m)) = a.first() {
             let mut out = m.clone();
-            for slot in &mut out.data {
+            for slot in &mut Rc::make_mut(&mut out).data {
                 let mut args = a.to_vec();
                 args[0] = std::mem::replace(slot, Value::Null);
                 *slot = call(it, name, f, &args)?;
@@ -8825,76 +9022,72 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
             return result;
         }
     }
+    let mode = config_mode(it, "triground");
+    if let Some(result) = complex_result(it, name, a, mode) {
+        return result;
+    }
+    if mode != 24 && !matches!(name, "exp" | "log" | "log2" | "logn") {
+        if let Some(arity) = arity_before_eps(name) {
+            return rounded_as_set(it, name, f, a, arity, mode);
+        }
+    }
     let arity = arity_before_eps(name);
     if arity.map(|arity| arity + 1) != Some(a.len()) {
-        return call_plain(it, name, f, a);
+        return f(it, a);
     }
     let (eps, args) = a.split_last().ok_or("missing eps")?;
     let eps = match eps {
         Value::Number(e) if e.is_positive() => e.clone(),
         _ => return Err(format!("{name}: eps must be a positive number")),
     };
-    // The series have only been checked this far.
-    let finest = match name {
-        "exp" | "ln" | "hypot" | "pi" => 2000,
-        _ => 400,
-    };
-    if eps < Num::new(1.into(), BigInt::from(10).pow(finest)) {
-        return Err(format!("{name}: eps below 1e-{finest} is not supported"));
-    }
-    // calc's inverse sines, cosines and their relatives round their steps to
-    // `eps` itself in the complex case, so there they get no finer precision.
-    let rounds_at_eps = matches!(
-        name,
-        "asin"
-            | "acos"
-            | "asinh"
-            | "acosh"
-            | "asec"
-            | "acsc"
-            | "asech"
-            | "acsch"
-            | "aversin"
-            | "acoversin"
-            | "avercos"
-            | "acovercos"
-            | "ahaversin"
-            | "ahacoversin"
-            | "ahavercos"
-            | "ahacovercos"
-    );
-    let saved = std::mem::replace(&mut it.cfg.epsilon, eps.clone());
-    let complex = |v: &Value| matches!(v, Value::Complex(..));
-    let mut result = None;
-    if rounds_at_eps {
-        let coarse = call_plain(it, name, f, args);
-        if args.iter().any(complex) || coarse.as_ref().is_ok_and(complex) {
-            result = Some(coarse);
-        }
-    }
-    let result = result.unwrap_or_else(|| {
-        it.cfg.epsilon = &eps / Num::from_integer(BigInt::from(10).pow(10));
-        call_plain(it, name, f, args)
-    });
+    // Each function allows for its own rounding, as calc's do.
+    let saved = std::mem::replace(&mut it.cfg.epsilon, eps);
+    let result = f(it, args);
     it.cfg.epsilon = saved;
-    // calc halves an already rounded result for these.
-    let unit = match name {
-        "haversin" | "hacoversin" | "havercos" | "hacovercos" => &eps / Num::from_integer(2.into()),
-        _ => eps.clone(),
+    result
+}
+
+/// A function of one number, with calc's optional `eps`, whose argument or
+/// result is complex: worked out as calc does.
+fn complex_result(it: &Interp, name: &str, a: &[Value], mode: u8) -> Option<Result<Value, String>> {
+    let (z, eps) = match a {
+        [z] => (z, it.epsilon()),
+        [z, Value::Number(eps)] if eps.is_positive() => (z, eps.clone()),
+        _ => return None,
     };
-    let round = |x: &Num| number::round_to_epsilon(x, &unit);
-    Ok(match result? {
-        Value::Number(x) => Value::Number(round(&x)),
-        Value::Complex(r, i) => {
-            let (r, i) = (round(&r), round(&i));
-            if i.is_zero() {
-                Value::Number(r)
-            } else {
-                Value::Complex(r, i)
-            }
-        }
-        other => other,
-    })
+    let z = match z {
+        Value::Complex(re, im) => (re.clone(), im.clone()),
+        Value::Number(x) if crate::calc::complex::leaves_reals(name, x) => (x.clone(), Num::zero()),
+        _ => return None,
+    };
+    let result = crate::calc::complex::apply(name, &z, &eps, mode)?;
+    Some(result.map(from_parts))
+}
+
+/// An elementary function whose last digit `config("triground")` rounds.
+fn rounded_as_set(
+    it: &mut Interp,
+    name: &str,
+    f: BuiltinFn,
+    a: &[Value],
+    arity: usize,
+    mode: u8,
+) -> Result<Value, String> {
+    let eps = match a.get(arity) {
+        Some(Value::Number(e)) if e.is_positive() => e.clone(),
+        Some(_) => return Err(format!("{name}: eps must be a positive number")),
+        None => it.epsilon(),
+    };
+    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let mut args = a[..a.len().min(arity)].to_vec();
+    args.push(Value::Number(fine));
+    it.debug_levels.insert("triground".to_string(), 24);
+    let result = call_bare(it, name, f, &args);
+    it.debug_levels.insert("triground".to_string(), mode.into());
+    match result? {
+        x @ (Value::Number(_) | Value::Complex(..)) => appr_value(&x, &eps, mode),
+        other => Ok(other),
+    }
 }
 
 pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::BuiltinFn>) {
@@ -8950,6 +9143,13 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("fpathopen".to_string(), f_fpathopen as BuiltinFn);
     builtins.insert("freopen".to_string(), f_freopen as BuiltinFn);
     builtins.insert("files".to_string(), f_files as BuiltinFn);
+    builtins.insert("access".to_string(), f_access as BuiltinFn);
+    builtins.insert("calc_tty".to_string(), f_calc_tty as BuiltinFn);
+    builtins.insert("custom".to_string(), crate::custom::call as BuiltinFn);
+    builtins.insert("estr".to_string(), f_estr as BuiltinFn);
+    builtins.insert("prompt".to_string(), f_prompt as BuiltinFn);
+    builtins.insert("stoponerror".to_string(), f_stoponerror as BuiltinFn);
+    builtins.insert("protect".to_string(), f_protect as BuiltinFn);
     builtins.insert("isatty".to_string(), f_isatty as BuiltinFn);
     builtins.insert("ungetc".to_string(), f_ungetc as BuiltinFn);
     builtins.insert("cp".to_string(), f_cp as BuiltinFn);
@@ -9491,14 +9691,22 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         (
             "freebernoulli",
             "freebernoulli()",
-            "release bernoulli cache (no-op)",
+            "forget the Bernoulli numbers kept",
         ),
-        ("freeeuler", "freeeuler()", "release euler cache (no-op)"),
-        ("freeredc", "freeredc()", "release REDC cache (no-op)"),
+        (
+            "freeeuler",
+            "freeeuler()",
+            "accepted; no Euler numbers are kept",
+        ),
+        (
+            "freeredc",
+            "freeredc()",
+            "accepted; no REDC values are kept",
+        ),
         (
             "freestatics",
             "freestatics()",
-            "release static caches (no-op)",
+            "make the static variables of functions null",
         ),
         ("runtime", "runtime()", "CPU time used, in seconds"),
         ("links", "links(name)", "number of hard links to a file"),
@@ -9542,6 +9750,37 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "files",
             "files([fd])",
             "open descriptors, or the filename of one",
+        ),
+        (
+            "access",
+            "access(file [,mode])",
+            "null if a file exists and allows mode, else an error",
+        ),
+        (
+            "calc_tty",
+            "calc_tty()",
+            "null on a terminal, else an error",
+        ),
+        (
+            "custom",
+            "custom([name [,args]])",
+            "call a custom function (needs -C)",
+        ),
+        ("estr", "estr(x)", "text that gives x when evaluated"),
+        (
+            "prompt",
+            "prompt(x)",
+            "show x and read a line from the terminal",
+        ),
+        (
+            "stoponerror",
+            "stoponerror([n])",
+            "set whether errors end the program",
+        ),
+        (
+            "protect",
+            "protect(x [,status [,depth]])",
+            "the protection status of a variable, or change it",
         ),
         ("isatty", "isatty(fd)", "1 if descriptor is a terminal"),
         ("ungetc", "ungetc(fd)", "push last-read byte back"),
@@ -9593,7 +9832,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "dst with leading elements from src",
         ),
         ("cmp", "cmp(a,b)", "compare values (-1/0/1)"),
-        ("swap", "swap(a,b)", "swapped pair [b, a]"),
+        ("swap", "swap(a,b)", "exchange the values of two variables"),
         ("test", "test(x)", "1 if x is true (nonzero/nonempty)"),
         ("null", "null()", "the null value"),
         ("frem", "frem(x,y)", "x with all factors of y removed"),
@@ -10215,7 +10454,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "read bytes from block as string",
         ),
         // Command & script functions (Phase 6.4)
-        ("argv", "argv(n)", "get nth command-line argument"),
+        (
+            "argv",
+            "argv([n])",
+            "nth command-line argument, or how many there are",
+        ),
         ("cmdbuf", "cmdbuf()", "get current command buffer"),
         ("command", "command(str)", "execute shell command"),
         ("eval", "eval(str)", "evaluate string expression"),
@@ -10276,7 +10519,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         // Cryptographic & hashing (Phase 6.6)
         (
             "sha1",
-            "sha1([h,] s...)",
+            "sha1([h,] x...)",
             "SHA-1 state; sha1(h) gives the number",
         ),
         ("md5", "md5(str)", "MD5 hash (returns hex string)"),

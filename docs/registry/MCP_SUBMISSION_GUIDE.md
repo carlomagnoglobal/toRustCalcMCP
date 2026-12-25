@@ -147,7 +147,7 @@ Fill in the form at https://mcp.so/submit with:
 |-------|-------|
 | **MCP Server Name** | toRustCalcMCP |
 | **URL/Repository** | https://github.com/carlomagnoglobal/toRustCalcMCP |
-| **Description** | Exact-rational arbitrary-precision calculator as an MCP server. Implements 351 mathematical functions including transcendentals, special functions, complex numbers, list operations, file I/O, and more. Rust port of the classic calc language. |
+| **Description** | Exact-rational arbitrary-precision calculator as an MCP server. Implements about 500 mathematical functions including transcendentals, special functions, complex numbers, list operations, file I/O, and more. Rust port of the classic calc language. |
 | **Categories** | Calculator, Math, Utility |
 | **Server Config** | *Choose one from above* |
 
@@ -196,7 +196,7 @@ Fill in the form at https://mcp.so/submit with:
 
 ## Features to Highlight
 
-✅ **351 Mathematical Functions** - Complete calc language compatibility  
+✅ **About 500 Functions** - Complete calc language compatibility  
 ✅ **Exact Rational Arithmetic** - No floating point errors  
 ✅ **Arbitrary Precision** - Compute to millions of digits  
 ✅ **Transcendental Functions** - sin, cos, tan, log, exp, and 100+ more  

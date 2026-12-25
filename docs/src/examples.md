@@ -6,11 +6,11 @@
 # Simple arithmetic
 rcalc '2 + 3'                          # 5
 rcalc '10 * 5'                         # 50
-rcalc '100 / 7'                        # ~14.28571...
+rcalc '100 / 7'                        # ~14.28571428571428571429
 
 # Exact rationals
 rcalc -m frac '1/3 + 1/6'             # 1/2
-rcalc -m frac '22/7 - pi()'           # ~0.00126448...
+rcalc -m frac '22/7 - pi()'           # 442571243572366539/350000000000000000000
 ```
 
 ## Big Numbers (Exact)
@@ -29,18 +29,18 @@ rcalc 'fact(30)'
 
 ```bash
 # Trigonometry
-rcalc 'sin(pi()/6)'                    # ~0.5
+rcalc 'sin(pi()/6)'                    # 0.5
 rcalc 'cos(0)'                         # 1
-rcalc 'atan2(1, 1)'                    # ~0.785398... (π/4)
+rcalc 'atan2(1, 1)'                    # 0.78539816339744830962
 
 # Logarithms
-rcalc 'ln(e())'                        # ~1
-rcalc 'log(1000)'                      # ~3
+rcalc 'ln(e())'                        # 1
+rcalc 'log(1000)'                      # 3
 rcalc 'log2(8)'                        # 3
 
 # Special functions
-rcalc 'gamma(5)'                       # 24 (4!)
-rcalc 'erf(1)'                         # ~0.8427...
+rcalc 'gamma(5)'                       # 24
+rcalc 'erf(1)'                         # 0.84270079294971486934
 ```
 
 ## Complex Numbers
@@ -52,17 +52,17 @@ rcalc 'sqrt(-4)'                       # 2i
 
 # Complex operations
 rcalc 'sqrt(-1) * sqrt(-1)'            # -1
-rcalc 're(2 + 3i)'                     # 2 (real part)
-rcalc 'im(2 + 3i)'                     # 3 (imaginary part)
+rcalc 're(2 + 3i)'                     # 2
+rcalc 'im(2 + 3i)'                     # 3
 ```
 
 ## Lists & Collections
 
 ```bash
 # Create and manipulate lists
-rcalc 'list(1,2,3,4,5)'                # [1, 2, 3, 4, 5]
-rcalc 'sort(list(5,3,1,4,2))'          # [1, 2, 3, 4, 5]
-rcalc 'reverse(list(1,2,3))'           # [3, 2, 1]
+rcalc 'list(1,2,3,4,5)'
+rcalc 'sort(list(5,3,1,4,2))'
+rcalc 'reverse(list(1,2,3))'
 
 # List operations
 rcalc 'sum(list(1,2,3,4,5))'           # 15
@@ -88,7 +88,7 @@ rcalc 'tolower("HELLO")'               # "hello"
 rcalc 'replace("hello", "l", "L")'     # "heLLo"
 
 # Splitting & joining
-rcalc 'split("a,b,c", ",")'            # ["a", "b", "c"]
+rcalc 'split("a,b,c", ",")'
 ```
 
 ## Number Theory
@@ -100,7 +100,7 @@ rcalc 'nextprime(1000)'                # 1009
 rcalc 'prevprime(1000)'                # 997
 
 # Factorization
-rcalc 'factor(60)'                     # [2, 2, 3, 5]
+rcalc 'factor(60)'                     # 2
 rcalc 'gcd(462, 1071)'                 # 21
 rcalc 'lcm(12, 18)'                    # 36
 ```
@@ -109,17 +109,17 @@ rcalc 'lcm(12, 18)'                    # 36
 
 ```bash
 # Hexadecimal
-rcalc 'hex(255)'                       # ff
+rcalc 'hex(255)'                       # "ff"
 
 # Binary
-rcalc 'bin(15)'                        # 1111
+rcalc 'bin(15)'                        # "1111"
 
 # Octal
-rcalc 'oct(64)'                        # 100
+rcalc 'oct(64)'                        # "100"
 
 # Custom bases
-rcalc -m int 'base(16); 255'           # ff
-rcalc -m int 'base(2); 255'            # 11111111
+rcalc -m int 'base(16); 255'
+rcalc -m int 'base(2); 255'
 ```
 
 ## User-Defined Functions
@@ -176,7 +176,7 @@ echo -e '2+3\n10*5\nsqrt(2)' | rcalc -p
 # Output:
 # 5
 # 50
-# ~1.41421356237309504881
+# 1.4142135623730950488
 
 # With different modes
 echo '1/3 + 1/6' | rcalc -p -m frac

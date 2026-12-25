@@ -43,7 +43,11 @@ pub enum Expr {
     While(Box<Expr>, Box<Expr>),            // cond, body
     For(String, Box<Expr>, Box<Expr>, Box<Expr>), // var, start, end, body
     Block(Vec<Expr>),                       // sequence of statements
-    Print(Vec<(Expr, bool)>),               // args, true when a space precedes
+    /// `{ .. }` outside functions, where the value of each statement is shown.
+    Braces(Vec<Expr>),
+    /// The arguments, true when a space precedes; then, when a separator ends
+    /// the statement and so leaves the line open, whether that adds a space.
+    Print(Vec<(Expr, bool)>, Option<bool>),
     CFor(Box<Expr>, Box<Expr>, Box<Expr>, Box<Expr>), // init, cond, step, body
     Local(Vec<(String, Option<Expr>)>),
     Global(Vec<(String, Option<Expr>)>),
@@ -59,12 +63,17 @@ pub enum Expr {
     Deref(Box<Expr>),
     Break,
     Continue,
-    Step(String, i8, bool),        // name, +1 or -1, prefix
+    Step(String, i8, bool),    // name, +1 or -1, prefix
+    Show(String),              // what `show` is to list
+    WriteGlobals(String),      // `write file`
+    ChangeDir(Option<String>), // `cd [directory]`, home by default
+    Help(String),
     Undefine(Vec<String>),         // user functions to remove; empty for all
     DoWhile(Box<Expr>, Box<Expr>), // body, cond
     /// The value and each `case` (`None` for `default`) with its statements.
     Switch(Box<Expr>, Vec<(Option<Expr>, Vec<Expr>)>),
-    Quit(Option<Box<Expr>>), // `quit "message"` and `abort`
+    /// `quit "message"`; true for `abort`, which leaves every level at once.
+    Quit(Option<Box<Expr>>, bool),
 }
 
 /// Where a declared variable lives.
@@ -83,6 +92,8 @@ pub enum UnOp {
     BitNot,
     /// `#x`: how many bits are set.
     Count,
+    /// `\\x`, which only an object's own function gives a meaning.
+    Backslash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +251,7 @@ impl Parser {
                 "switch" if self.toks.get(self.pos + 1) == Some(&Tok::LParen) => {
                     self.parse_switch()
                 }
-                "quit" | "abort" if self.quits() => self.parse_quit(),
+                "quit" | "exit" | "abort" if self.quits() => self.parse_quit(),
                 "goto" if matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) => {
                     self.pos += 1;
                     match self.advance() {
@@ -317,12 +328,13 @@ impl Parser {
     }
 
     fn parse_quit(&mut self) -> Result<Expr, String> {
+        let abort = matches!(self.peek(), Some(Tok::Ident(word)) if word == "abort");
         self.pos += 1;
         let message = match self.peek() {
             Some(Tok::String(_)) if !self.new_line() => Some(Box::new(self.parse_assignment()?)),
             _ => None,
         };
-        Ok(Expr::Quit(message))
+        Ok(Expr::Quit(message, abort))
     }
 
     /// Start hiding `name` behind a `static` of this file.
@@ -437,6 +449,11 @@ impl Parser {
                 && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
             {
                 self.pos += 1;
+                // `mat a[2], mat b[3]` may say it again.
+                let again = matches!(self.peek(), Some(Tok::Ident(w)) if w == "mat");
+                if again && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) {
+                    self.pos += 1;
+                }
                 continue;
             }
             return Ok(Expr::Decl(scope, vars));
@@ -508,17 +525,7 @@ impl Parser {
         };
         let mut steps = Vec::new();
         if self.peek() == Some(&Tok::LBrace) {
-            self.pos += 1;
-            let mut fields = Vec::new();
-            while let Some(Tok::Ident(field)) = self.peek() {
-                fields.push(field.clone());
-                self.pos += 1;
-                if self.peek() == Some(&Tok::Comma) {
-                    self.pos += 1;
-                }
-            }
-            self.expect(Tok::RBrace)?;
-            steps.push(Expr::ObjDef(kind.clone(), fields));
+            steps.push(Expr::ObjDef(kind.clone(), self.parse_fields()?));
             // `obj t {a,b} = {1,2}` also gives an object, which becomes `.`.
             if self.peek() == Some(&Tok::Equal) && self.toks.get(self.pos + 1) == Some(&Tok::LBrace)
             {
@@ -549,6 +556,15 @@ impl Parser {
                 break;
             }
             self.pos += 1;
+            // `obj p A, obj q B`
+            if matches!(self.peek(), Some(Tok::Ident(w)) if w == "obj")
+                && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
+            {
+                self.pos += 1;
+                steps.push(Expr::Decl(scope, std::mem::take(&mut vars)));
+                steps.push(self.parse_obj(scope)?);
+                break;
+            }
             group = vars.len();
         }
         if !vars.is_empty() {
@@ -561,11 +577,26 @@ impl Parser {
         }
     }
 
+    /// The names in braces that define an object type.
+    fn parse_fields(&mut self) -> Result<Vec<String>, String> {
+        self.expect(Tok::LBrace)?;
+        let mut fields = Vec::new();
+        while let Some(Tok::Ident(field)) = self.peek() {
+            fields.push(field.clone());
+            self.pos += 1;
+            if self.peek() == Some(&Tok::Comma) {
+                self.pos += 1;
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(fields)
+    }
+
     /// Whether `read` here is the command and not a variable of that name.
     fn reads_file(&self) -> bool {
         matches!(
             self.toks.get(self.pos + 1),
-            Some(Tok::Ident(_) | Tok::String(_) | Tok::Minus)
+            Some(Tok::Ident(_) | Tok::String(_) | Tok::Minus | Tok::Slash | Tok::Dot)
         )
     }
 
@@ -593,22 +624,7 @@ impl Parser {
             };
             return Ok(Expr::Read(Box::new(Expr::Var(var)), once));
         }
-        let mut name = String::new();
-        let mut parted = true; // whether an identifier may come next
-        loop {
-            match self.peek() {
-                Some(Tok::Ident(part)) if parted => name.push_str(part),
-                Some(Tok::Number(part)) => name.push_str(part),
-                Some(Tok::Dot) => name.push('.'),
-                Some(Tok::Slash) => name.push('/'),
-                _ => break,
-            }
-            parted = matches!(self.peek(), Some(Tok::Dot | Tok::Slash | Tok::Minus));
-            self.pos += 1;
-        }
-        if name.is_empty() {
-            return Err("expected a file name after read".to_string());
-        }
+        let name = self.parse_file_name()?;
         let first = Expr::Read(Box::new(Expr::Str(name)), once);
         // `read a b c` reads each of them.
         let mut reads = vec![first];
@@ -636,6 +652,18 @@ impl Parser {
         if undefine && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_) | Tok::Star)) {
             return self.parse_undefine();
         }
+        if let (Some(Tok::Ident(show)), Some(Tok::Ident(what))) =
+            (self.peek(), self.toks.get(self.pos + 1))
+        {
+            if show == "show" {
+                let what = what.clone();
+                self.pos += 2;
+                return Ok(Expr::Show(what));
+            }
+        }
+        if let Some(command) = self.parse_command()? {
+            return Ok(command);
+        }
         // `name: statement` is a label to `goto`.
         if let (Some(Tok::Ident(label)), Some(Tok::Colon)) =
             (self.peek(), self.toks.get(self.pos + 1))
@@ -652,6 +680,62 @@ impl Parser {
         }
         let first = self.parse_expr()?;
         self.parse_comma_tail(first)
+    }
+
+    /// `write file`, `cd [directory]` and `help topic`.
+    fn parse_command(&mut self) -> Result<Option<Expr>, String> {
+        let Some(Tok::Ident(word)) = self.peek() else {
+            return Ok(None);
+        };
+        let word = word.clone();
+        if !matches!(word.as_str(), "write" | "cd" | "help") {
+            return Ok(None);
+        }
+        let named = match self.toks.get(self.pos + 1) {
+            Some(Tok::String(_) | Tok::Ident(_)) => true,
+            // `write /tmp/x`, though not `help / 2`.
+            Some(Tok::Slash | Tok::Dot) => word != "help",
+            None | Some(Tok::Semicolon) if word == "cd" => false,
+            _ => return Ok(None),
+        };
+        self.pos += 1;
+        let name = match named {
+            true => Some(self.parse_file_name()?),
+            false => None,
+        };
+        Ok(Some(match (word.as_str(), name) {
+            ("cd", name) => Expr::ChangeDir(name),
+            ("write", Some(name)) => Expr::WriteGlobals(name),
+            (_, name) => Expr::Help(name.unwrap_or_default()),
+        }))
+    }
+
+    /// A file name, which needs no quotes if it is made of words, `/`, `.` and
+    /// `-`.
+    fn parse_file_name(&mut self) -> Result<String, String> {
+        if let Some(Tok::String(name)) = self.peek() {
+            let name = name.clone();
+            self.pos += 1;
+            return Ok(name);
+        }
+        let mut name = String::new();
+        let mut parted = true;
+        while !(self.new_line() && !name.is_empty()) {
+            match self.peek() {
+                Some(Tok::Ident(word)) if parted => name.push_str(word),
+                Some(Tok::Number(digits)) if parted => name.push_str(digits),
+                Some(Tok::Slash) => name.push('/'),
+                Some(Tok::Dot) => name.push('.'),
+                Some(Tok::Minus) => name.push('-'),
+                _ => break,
+            }
+            parted = !matches!(self.peek(), Some(Tok::Ident(_) | Tok::Number(_)));
+            self.pos += 1;
+        }
+        match name.is_empty() {
+            true => Err("expected a name".to_string()),
+            false => Ok(name),
+        }
     }
 
     fn parse_undefine(&mut self) -> Result<Expr, String> {
@@ -786,7 +870,7 @@ impl Parser {
     /// a line that ends first, outside all brackets: what follows it is the
     /// next statement, not the body.
     fn parse_body(&mut self) -> Result<Expr, String> {
-        if self.new_line() || self.peek() == Some(&Tok::Semicolon) {
+        if self.new_line() || matches!(self.peek(), None | Some(Tok::Semicolon)) {
             return Ok(Expr::Block(Vec::new()));
         }
         self.parse_statement()
@@ -896,8 +980,12 @@ impl Parser {
     fn parse_c_for(&mut self) -> Result<Expr, String> {
         self.expect(Tok::LParen)?;
         let mut clause = |end: Tok, empty: Expr| -> Result<Box<Expr>, String> {
+            let declares = |t: &Tok| matches!(t, Tok::Ident(w) if w == "local" || w == "static" || w == "global");
             let e = if self.peek() == Some(&end) {
                 empty
+            } else if self.peek().is_some_and(declares) {
+                // As in `for (local i = 0; ..)`.
+                self.parse_scoped()?
             } else {
                 self.parse_comma()?
             };
@@ -944,16 +1032,20 @@ impl Parser {
         self.expect(Tok::Print)?;
         let mut args = Vec::new();
         let mut spaced = false;
+        // What a last `,` or `:` leaves open: the line goes on.
+        let mut open = None;
         while !matches!(
             self.peek(),
             None | Some(Tok::Semicolon | Tok::RParen | Tok::RBrace)
-        ) {
+        ) && !(open.is_some() && self.new_line())
+        {
             let item = match self.peek() {
                 Some(Tok::Comma | Tok::Colon) => Expr::Str(String::new()),
                 _ => self.parse_assignment()?,
             };
             let text = matches!(item, Expr::Str(_));
             args.push((item, spaced));
+            open = None;
             match self.peek() {
                 Some(Tok::Comma) => spaced = true,
                 Some(Tok::Colon) => spaced = false,
@@ -964,9 +1056,10 @@ impl Parser {
                 }
                 _ => break,
             }
+            open = Some(spaced);
             self.pos += 1;
         }
-        Ok(Expr::Print(args))
+        Ok(Expr::Print(args, open))
     }
 
     fn parse_block(&mut self) -> Result<Expr, String> {
@@ -989,7 +1082,10 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace)?;
-        Ok(Expr::Block(stmts))
+        Ok(match self.in_define {
+            true => Expr::Block(stmts),
+            false => Expr::Braces(stmts),
+        })
     }
 
     fn parse_assignment(&mut self) -> Result<Expr, String> {
@@ -1000,6 +1096,7 @@ impl Parser {
                 Some(&Tok::OpEqual(op)) => Some(match op {
                     "+" => BinOp::Add,
                     "-" => BinOp::Sub,
+                    "#" => BinOp::AbsDiff,
                     "*" => BinOp::Mul,
                     "/" => BinOp::Div,
                     "//" => BinOp::IntDiv,
@@ -1007,6 +1104,8 @@ impl Parser {
                     "^" => BinOp::Pow,
                     "&" => BinOp::BitAnd,
                     "|" => BinOp::BitOr,
+                    "~" => BinOp::BitXor,
+                    "\\" => BinOp::AndNot,
                     "<<" => BinOp::Shl,
                     _ => BinOp::Shr,
                 }),
@@ -1132,6 +1231,7 @@ impl Parser {
             let op = match self.peek_infix() {
                 Some(Tok::Plus) => BinOp::Add,
                 Some(Tok::Minus) => BinOp::Sub,
+                Some(Tok::Hash) => BinOp::AbsDiff,
                 _ => break,
             };
             self.advance();
@@ -1180,7 +1280,6 @@ impl Parser {
                 Some(Tok::Amp) => BinOp::BitAnd,
                 Some(Tok::Tilde) => BinOp::BitXor,
                 Some(Tok::Backslash) => BinOp::AndNot,
-                Some(Tok::Hash) => BinOp::AbsDiff,
                 _ => break,
             };
             self.advance();
@@ -1232,6 +1331,11 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(Expr::Unary(UnOp::BitNot, Box::new(expr)))
+            }
+            Some(Tok::Backslash) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Unary(UnOp::Backslash, Box::new(expr)))
             }
             Some(Tok::Hash) => {
                 self.advance();
@@ -1345,16 +1449,22 @@ impl Parser {
             // As in `n >= 1 || quit "too small"`.
             Some(Tok::Ident(s)) if s == "quit" && matches!(self.peek(), Some(Tok::String(_))) => {
                 let message = self.parse_primary()?;
-                Ok(Expr::Quit(Some(Box::new(message))))
+                Ok(Expr::Quit(Some(Box::new(message)), false))
             }
             Some(Tok::Ident(s)) if s == "mat" && self.peek() == Some(&Tok::LBracket) => {
                 self.parse_mat_shape()
             }
             Some(Tok::Ident(s)) if s == "obj" && matches!(self.peek(), Some(Tok::Ident(_))) => {
-                match self.advance() {
-                    Some(Tok::Ident(kind)) => Ok(Expr::ObjNew(kind)),
-                    _ => Err("expected object type name".to_string()),
+                let Some(Tok::Ident(kind)) = self.advance() else {
+                    return Err("expected object type name".to_string());
+                };
+                if self.peek() != Some(&Tok::LBrace) {
+                    return Ok(Expr::ObjNew(kind));
                 }
+                // `obj t {a,b}`, with values or not, defines the type too.
+                let define = Expr::ObjDef(kind.clone(), self.parse_fields()?);
+                let value = self.parse_initialisers(Expr::ObjNew(kind))?;
+                Ok(Expr::Block(vec![define, value]))
             }
             Some(Tok::Ident(s)) => Ok(Expr::Var(self.files.name(&s))),
             Some(Tok::LParen) => {
@@ -1378,6 +1488,12 @@ impl Parser {
                 Some(Tok::Backtick) => {
                     self.pos += 1;
                     Expr::Ref(Box::new(self.parse_expr()?))
+                }
+                // An object as a value, not the statement that declares one.
+                Some(Tok::Ident(w))
+                    if w == "obj" && matches!(self.toks.get(self.pos + 2), Some(Tok::LBrace)) =>
+                {
+                    self.parse_assignment()?
                 }
                 _ => self.parse_expr()?,
             });
@@ -1411,7 +1527,22 @@ pub fn parse_within(src: &str, files: &mut StaticNames) -> Result<Vec<Vec<Expr>>
             continue;
         }
         let first = parser.peek().cloned();
-        if parser.new_line() || exprs.is_empty() {
+        // As in calc, a line that begins with a command or a brace is run up to
+        // where that ends, and then goes on as if it began there.
+        let alone = exprs.last().is_some_and(|line| {
+            matches!(
+                line[..],
+                [Expr::Braces(_)
+                    | Expr::Define(..)
+                    | Expr::Read(..)
+                    | Expr::Undefine(_)
+                    | Expr::Show(_)
+                    | Expr::Help(_)
+                    | Expr::WriteGlobals(_)
+                    | Expr::ChangeDir(_)]
+            )
+        });
+        if parser.new_line() || exprs.is_empty() || alone {
             exprs.push(Vec::new());
         }
         let statement = parser.parse_statement()?;
@@ -1441,11 +1572,40 @@ fn statics_ended(body: &Expr, name: &str) -> bool {
     match body {
         Expr::Global(names) => names.iter().any(|(n, _)| n == name),
         Expr::Decl(Scope::Global, vars) => vars.iter().any(|(n, _)| n == name),
-        Expr::Block(items) => items.iter().any(|e| statics_ended(e, name)),
+        Expr::Block(items) | Expr::Braces(items) => items.iter().any(|e| statics_ended(e, name)),
         Expr::If(_, then, other) => {
             statics_ended(then, name) || other.as_ref().is_some_and(|e| statics_ended(e, name))
         }
         _ => false,
+    }
+}
+
+/// The names that `body` declares global.
+pub fn globals_in(body: &Expr) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_globals(body, &mut names);
+    names
+}
+
+fn collect_globals(e: &Expr, names: &mut Vec<String>) {
+    match e {
+        Expr::Global(vars) => names.extend(vars.iter().map(|(n, _)| n.clone())),
+        Expr::Decl(Scope::Global, vars) => names.extend(vars.iter().map(|(n, _)| n.clone())),
+        Expr::Block(items) | Expr::Braces(items) => {
+            items.iter().for_each(|e| collect_globals(e, names))
+        }
+        Expr::If(_, then, other) => {
+            collect_globals(then, names);
+            if let Some(other) = other {
+                collect_globals(other, names);
+            }
+        }
+        Expr::While(_, body)
+        | Expr::For(.., body)
+        | Expr::CFor(.., body)
+        | Expr::DoWhile(body, _)
+        | Expr::Label(_, body) => collect_globals(body, names),
+        _ => {}
     }
 }
 

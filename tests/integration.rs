@@ -1098,7 +1098,7 @@ fn test_srand() {
 fn test_srandom() {
     let mut it = Interp::new();
     // As in calc, the state before is returned, and it can be restored.
-    let result = it.eval_render("s = srandom(); x = srandom(999); x = srandom(s); srandom() == s");
+    let result = it.eval_render("s = srandom(); x = srandom(2^40); x = srandom(s); srandom() == s");
     assert_eq!(result.unwrap(), "1");
 }
 
@@ -1113,16 +1113,35 @@ fn test_rand() {
     assert!(val >= i32::MIN as i64 && val <= i32::MAX as i64);
 }
 
+/// Values taken from `calc` 2.15.1.0.
 #[test]
 fn test_random() {
     let mut it = Interp::new();
-    // Set seed to get deterministic results
-    it.eval_render("seed(1)").unwrap();
-    let result = it.eval_render("random()").unwrap();
-    // Should be approximately in [0, 1)
-    let clean = result.trim_start_matches('~');
-    let val: f64 = clean.parse().unwrap_or(-1.0);
-    assert!((0.0..1.0).contains(&val));
+    for (call, value) in [
+        ("random()", "9203168135432720454"),
+        ("x = randombit(-64); random(216091)", "198302"),
+        ("x = srandom(0, 7); random()", "17623806477073369676"),
+        ("x = srandom(2^40 + 3, 12); random(-46, 46)", "-25"),
+        (
+            "x = srandom(2^40, 2^35, 2^36, 5); randombit(70)",
+            "896492283626626968516",
+        ),
+        (
+            "x = srandom(0); random(5, 6); random()",
+            "5\n9203168135432720454",
+        ),
+    ] {
+        assert_eq!(it.eval_render(call).unwrap(), value, "{call}");
+    }
+    for call in [
+        "srandom(5)",
+        "srandom(-1)",
+        "srandom(0, 21)",
+        "srandom(0, 2^32 + 3)",
+        "random(0)",
+    ] {
+        assert!(it.eval_render(call).is_err(), "{call}");
+    }
 }
 
 #[test]
@@ -1169,12 +1188,9 @@ fn test_time() {
 
 #[test]
 fn test_systime() {
+    // Processor time, as in calc, and not the time of day.
     let mut it = Interp::new();
-    let result = it.eval_render("systime()").unwrap();
-    // Should produce a timestamp (integer)
-    let timestamp: i64 = result.parse().unwrap_or(0);
-    // Current Unix time should be > 1.7 billion (2024+)
-    assert!(timestamp > 1_700_000_000);
+    assert_eq!(it.eval_render("systime() < 1e6").unwrap(), "1");
 }
 
 #[test]
@@ -1594,9 +1610,10 @@ fn test_errno_initial() {
 #[test]
 fn test_errmax_set_and_get() {
     let mut it = Interp::new();
-    // set max errors to 5, returns old value (0)
+    // No limit unless one is set; `rcalc` starts with calc's 20.
     let result = it.eval_render("errmax(5)").unwrap();
-    assert_eq!(result.trim(), "0");
+    assert_eq!(result.trim(), "-1");
+    assert_eq!(rcalc(&["-q", "-p", "errmax()"], "").0, "20\n");
 }
 
 #[test]
@@ -1643,7 +1660,7 @@ fn test_fopen_write() {
         .eval_render("fopen(\"/tmp/test_calc.txt\", \"w\")")
         .unwrap();
     // The first file opened is descriptor 3
-    assert_eq!(result, "file(3)");
+    assert_eq!(result, "FILE 3 \"/tmp/test_calc.txt\" (w, pos 0) fileno: 3");
 }
 
 #[test]
@@ -1812,13 +1829,9 @@ fn test_freeglobals() {
     let x = it.eval_render("x").unwrap();
     assert_eq!(x.trim(), "10");
 
-    // Free globals
-    let result = it.eval_render("freeglobals()").unwrap();
-    assert_eq!(result.lines().last().unwrap(), "3");
-
-    // Try to access - should fail (undefined variable)
-    let result2 = it.eval_render("x");
-    assert!(result2.is_err());
+    // As in calc, the variables are still there, with the null value.
+    it.eval_render("freeglobals()").unwrap();
+    assert_eq!(it.eval_render("isnull(x)").unwrap().trim(), "1");
 }
 
 // Phase 6.4: Command & Script Functions
@@ -2087,7 +2100,7 @@ fn test_rcsub() {
 #[test]
 fn test_rcmul() {
     let mut it = Interp::new();
-    // rcmul(3, 4, 5) = (3 * 4) mod 5 = 12 mod 5 = 2
+    // 12 * R^-1 mod 5, where R = 2^32 is 1 mod 5
     let result = it.eval_render("rcmul(3, 4, 5)").unwrap();
     assert_eq!(result.trim(), "2");
 }
@@ -3747,8 +3760,8 @@ fn test_copy_cmp_swap_test_null() {
     assert_eq!(it.eval_render("cmp(\"b\", \"a\")").unwrap(), "1");
     assert_eq!(it.eval_render("cmp(list(1,2), list(1,2))").unwrap(), "0");
     assert_eq!(
-        it.eval_render("swap(1, 2)").unwrap(),
-        "list (2 elements, 2 nonzero):\n\t[[0]] = 2\n\t[[1]] = 1"
+        it.eval_render("x = swap(1, 2); x").unwrap(),
+        "Error E_SWAP_3"
     );
     assert_eq!(it.eval_render("test(5)").unwrap(), "1");
     assert_eq!(it.eval_render("test(0)").unwrap(), "0");
@@ -3774,7 +3787,7 @@ fn test_fgetfield_fgetstr_fgetfile() {
         it.eval_render("fgetstr(fd)").unwrap(),
         "\"\nsecond line\n\""
     );
-    assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "\"\"");
+    assert_eq!(it.eval_render("fgetfile(fd)").unwrap(), "");
     assert_eq!(it.eval_render("ftell(fd)").unwrap(), "24");
     assert_eq!(it.eval_render("ferror(fd)").unwrap(), "0");
     assert_eq!(it.eval_render("isatty(fd)").unwrap(), "0");
@@ -4104,7 +4117,7 @@ fn test_imaginary_literals() {
 /// The string value of an expression, without rendering.
 fn text(src: &str) -> String {
     match Interp::new().eval_str(src).unwrap() {
-        torustcalcmcp::value::Value::Str(s) => s,
+        torustcalcmcp::value::Value::Str(s) => s.into_string(),
         other => panic!("not a string: {other:?}"),
     }
 }
@@ -4252,12 +4265,6 @@ fn test_inverse_functions_converge_at_their_limits() {
 }
 
 #[test]
-fn test_eps_finer_than_supported_is_rejected() {
-    assert!(Interp::new().eval_str("atan(1, 1e-500)").is_err());
-    assert!(Interp::new().eval_str("exp(1, 1e-200)").is_ok());
-}
-
-#[test]
 fn test_file_update_and_append_modes() {
     let path = std::env::temp_dir().join("torustcalc_modes.txt");
     let p = path.to_str().unwrap();
@@ -4332,7 +4339,7 @@ fn test_number_functions_match_calc() {
         ),
         (
             "root(-8,3); logn(8,2); log2(-1,1e-10)",
-            "1+1.73205080756887729353i\n3\n4.5323601418i",
+            "1+1.73205080756887729353i\n3\n~4.53236014158000890237i",
         ),
     ] {
         assert_eq!(render(expr), expected, "{expr}");
@@ -4377,7 +4384,45 @@ fn test_sha1_states() {
                ishash(h); ishash(assoc())";
     assert_eq!(render(src), "sha1 hash state\n1\n0\n2\n0");
     assert_eq!(render("sha1()"), "sha1 hash state");
-    assert!(Interp::new().eval_str("sha1(1)").is_err());
+    // Values taken from calc 2.15.1.0.
+    for (call, value) in [
+        (
+            "sha1(sha1(0))",
+            "1238263552470981319204338703015263243165325410833",
+        ),
+        (
+            "sha1(sha1(-5/3))",
+            "203678276073475266291639180470308542488882937060",
+        ),
+        (
+            "sha1(sha1(3+4i))",
+            "1306997063458985032134852242389342370071754488431",
+        ),
+        (
+            "sha1(sha1(null()))",
+            "1245845410931227995499360226027473197403882391305",
+        ),
+        (
+            "sha1(sha1(\"this is\", 7^19-8, \"hash\"))",
+            "713846355024665029215981979890677740388774110042",
+        ),
+        (
+            "sha1(sha1(list(1, \"abcd\", list()), mat[2]))",
+            "1437577894002013118850965731028883549390654017151",
+        ),
+        (
+            "sha1(sha1(srandom()))",
+            "1132952066206335122829086325123229234603135662186",
+        ),
+    ] {
+        assert_eq!(render(call), value, "{call}");
+    }
+    assert_eq!(
+        render("sha1(1) == sha1(2); sha1(sha1(1), 2) == sha1(1, 2)"),
+        "0\n1"
+    );
+    // calc cannot finish this either.
+    assert!(Interp::new().eval_str("sha1(sha1(list(\"abc\")))").is_err());
 }
 
 #[test]
@@ -4390,6 +4435,181 @@ fn test_values_that_used_to_hang_are_errors() {
     ] {
         assert!(Interp::new().eval_str(src).is_err(), "{src}");
     }
+}
+
+#[test]
+fn test_association_order_and_hash() {
+    // Each result is what calc 2.15.1 gives.
+    let fill = |n: usize| format!("a = assoc(); for (i = 0; i < {n}; i++) a[i] = i; ");
+    for (n, src, expected) in [
+        (90, "print a[[0]], a[[1]], a[[2]], a[[3]]", "72 39 6 71"),
+        (
+            90,
+            "print search(a, 40), rsearch(a, 40), size(a)",
+            "88 88 90",
+        ),
+        (
+            2600,
+            "print a[[0]], a[[1]], a[[100]], a[[2599]]",
+            "1065 1848 1838 2395",
+        ),
+        (
+            2600,
+            "b = a; print b[[0]], b[[1]], b[[100]], b == a",
+            "791 539 781 1",
+        ),
+    ] {
+        assert_eq!(render(&(fill(n) + src)), expected, "{n}: {src}");
+    }
+    for (src, expected) in [
+        ("mat m[2] = {1,2}; print hash(m)", "2802284220"),
+        ("mat m[-1:2,3:9]; print hash(m)", "2976681186"),
+        ("a = assoc(); a[1] = 2; print hash(a)", "218917302"),
+        (
+            "print hash(files(0)), hash(files(1))",
+            "252472541 252472540",
+        ),
+        (
+            "print hash(blk(3)), hash(\"\\351\")",
+            "1253111735 4210270966",
+        ),
+    ] {
+        assert_eq!(render(src), expected, "{src}");
+    }
+}
+
+#[test]
+fn test_config_checks_and_effects() {
+    assert_eq!(
+        render("c = config(\"maxprint\", 2); print list(1,2,3)"),
+        "list (3 elements, 3 nonzero):\n\t[[0]] = 1\n\t[[1]] = 2\n  ..."
+    );
+    assert_eq!(
+        render("c = config(\"triground\", 1); print sin(1), exp(1)"),
+        "0.84147098480789650666 2.71828182845904523536"
+    );
+    assert_eq!(
+        render("c = config(\"blkbase\", \"oct\"); print config(\"blkbase\"), config(\"maxerr\")"),
+        "octal 20"
+    );
+    let all = render("config(\"all\")");
+    assert!(all.starts_with("mode            \"real\"\nmode2           \"off\""));
+    assert!(all.ends_with("hz              0"));
+    for src in [
+        "config(\"tilde\", \"maybe\")",
+        "config(\"version\", \"x\")",
+        "config(\"mod\", -1)",
+        "config(\"blkfmt\", \"nope\")",
+        "config(\"mul2\", 1)",
+    ] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn test_write_help_and_shell_statements() {
+    let file = std::env::temp_dir().join(format!("rcalc-write-{}.cal", std::process::id()));
+    let name = file.display();
+    let src = format!(
+        "x = 5; r = -33/7; z = 2-3i; s = \"a\\\"b\"; l = list(1); write \"{name}\"; \
+         x = r = z = 0; read \"{name}\"; print x, r == -33/7, z, s"
+    );
+    let shown = render(&src);
+    let written = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(shown, "5 1 2-3i a\"b");
+    assert_eq!(written, "r = -33/7;\ns = \"a\\\"b\";\nx = 5;\nz = 2-3i;\n");
+    assert!(render("help sin").starts_with("sin("));
+    // These words are still names for variables.
+    assert_eq!(
+        render("help = 6; print help / 2; write = 1; print write"),
+        "3\n1"
+    );
+    assert!(Interp::new().eval_str("help nosuchtopic").is_err());
+    assert!(Interp::new().eval_str("cd \"/no/such/place\"").is_err());
+}
+
+#[test]
+fn test_show() {
+    for (src, expected) in [
+        (
+            "define g(a, b) = a; define f(x) = x; show func",
+            "Name\tArguments\n----\t---------\nf           \t1 \ng           \t2 \nNumber: 2",
+        ),
+        ("obj p {a, b}; show objtypes", "\tp\t{a,b}"),
+        ("e = newerror(\"boo\"); show errors", "20000: boo"),
+        (
+            "b = blk(\"nm\", 4); show blocks",
+            " id   name\n----  -----\n  0   nm\n",
+        ),
+        (
+            "x = 33/7; h = 2^100; s = \"abc\"; show globals",
+            "Name    Level    Type\n----    -----    -----\n\
+             h          0     real = (31)             12676506002282...01496703205376\n\
+             s          0     string = \"abc\"\n\
+             x          0     real = (2/1)            33/7\nNumber: 3",
+        ),
+    ] {
+        assert_eq!(
+            render(src).trim_end_matches('\n'),
+            expected.trim_end_matches('\n'),
+            "{src}"
+        );
+    }
+    for src in ["show opcodes", "show xyzw", "show obj", "show custom"] {
+        assert!(Interp::new().eval_str(src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn test_protect() {
+    // Each result is what calc 2.15.1 gives.
+    for (src, expected) in [
+        (
+            "x = 5; protect(x, 65); print protect(x); protect(x, -1); print protect(x)",
+            "65\n64",
+        ),
+        (
+            "x = 5; protect(x, 1); c = errcount(0); y = iserror(x = 6); print x, errno()",
+            "5 10366",
+        ),
+        (
+            "x = 5; protect(x, 2); e = iserror(x = 5); e = iserror(x = 6); print x, errno()",
+            "5 10368",
+        ),
+        (
+            "x = 5; protect(x, 4); x = 6; e = iserror(x = \"a\"); print x, errno()",
+            "6 10369",
+        ),
+        (
+            "x = 5; protect(x, 1024); y = x; ++y; print protect(y), y",
+            "1024 6",
+        ),
+        (
+            "mat m[2] = {1,2}; protect(m, 4, 1); print protect(m), protect(m[1]), m[0] + m[1]",
+            "4 4 3",
+        ),
+        (
+            "l = list(3,1,2); protect(l[0], 4); s = sort(l); print protect(s[2]), l[0] > 2",
+            "4 1",
+        ),
+        (
+            "s = \"abc\"; protect(s, 16); e = iserror(s[0] = 65); print s, errno()",
+            "abc 10362",
+        ),
+        (
+            "x = 5; protect(x, 1); y = 2; e = iserror(swap(x, y)); print x, y",
+            "5 2",
+        ),
+        (
+            "define dbl(a) = 2 * a; l = list(1,2); modify(l, \"dbl\"); print l[0], l[1]",
+            "2 4",
+        ),
+        ("x = 5; protect(x, 1); protect(x, 0); x = 7; print x", "7"),
+    ] {
+        assert_eq!(render(src), expected, "{src}");
+    }
+    assert!(Interp::new().eval_str("protect(3)").is_err());
 }
 
 #[test]
@@ -4549,7 +4769,7 @@ fn test_script_statements() {
     );
     // Script conveniences.
     assert_eq!(render("v = 4; print \"v =\" v,, 1"), "v =4  1");
-    assert_eq!(render("{ 1;; 2; }"), "2");
+    assert_eq!(render("{ 1;; 2; }"), "1\n2");
     assert_eq!(
         render("a = newerror(\"x\"); newerror(\"x\") == a; ismult(0, 0)"),
         "1\n1"
@@ -4670,10 +4890,18 @@ fn test_blocks_and_pointers() {
         render("define g(p) { *p = 100; } z = 5; x = g(&z); z; isptr(&z); isptr(z)"),
         "100\n2\n0"
     );
+    // As in calc after 2.15.1, only a pointer to an octet moves.
     assert_eq!(
-        render("a = list(1,2,3); p = &a[0]; s = 0; for (i = 0; i < 3; i++) s += *p++; s"),
-        "6"
+        render("mat M[4]; p = &M[1]; q = &M[3]; q - p; x = ++p; iserror(p); errno()"),
+        "2\n10611\n10611"
     );
+    assert_eq!(render("s = \"abc\"; p = &s[1]; *(p + 1)"), "99");
+    // Pointers to a number or string itself.
+    assert_eq!(
+        render("a = 24; b = \"x\"; p = &*a; a = 5; *p; isptr(p); isptr(&*b); p == &24; p == &a"),
+        "24\n4\n3\n1\n0"
+    );
+    assert!(Interp::new().eval_str("&list(1)").is_err());
     assert_eq!(
         render("b = blk() = {1,2}; p = &b[0]; isptr(p); *(p + 1) = 9; b[1]; x = swap(b[0], b[1]); b[0]"),
         "1\n9\n9"
@@ -4739,7 +4967,7 @@ fn test_octets_of_a_block() {
     assert_eq!(render(&format!("{setup} isoctet(B[0])")), "1");
     assert_eq!(
         render(&format!("{setup} strprintf(\"%s|%c\", B[0], B[0])")),
-        "\"AB|A\""
+        "\"AB|AB\""
     );
 }
 
@@ -4958,7 +5186,7 @@ fn test_param_statics_goto_and_error_names() {
     );
     assert_eq!(
         render("errsym(\"E__BASE\"); errsym(\"E__USERMAX\"); errmax(7); errmax()"),
-        "10000\n32767\n0\n7"
+        "10000\n32767\n-1\n7"
     );
     assert_eq!(
         render("global obj pt2 {x} P Q = {1}, R; P.x; Q.x; R.x"),
@@ -5096,13 +5324,48 @@ fn test_random_ranges() {
 #[test]
 fn test_generator_state_and_new_random_forms() {
     assert_eq!(
-        render("s = srandom(); x = rand(1000000); t = srandom(s); rand(1000000) == x; israndom(s)"),
+        render(
+            "s = srandom(); x = random(1000000); t = srandom(s); random(1000000) == x; israndom(s)"
+        ),
         "1\n1"
     );
     assert_eq!(
         render("a = seed(); a >= 0 && a < 2^64 ? 1 : 0; randombit(-20)"),
         "1\n20"
     );
+}
+
+#[test]
+fn test_rounded_and_complex_numbers_print_as_calc() {
+    assert_eq!(
+        render("3 + 1e-25; -1e-25; 1.25; 1/3 + 2i/3; -2i/3"),
+        "~3.00000000000000000000\n~-0.00000000000000000000\n1.25\n\
+         ~0.33333333333333333333+~0.66666666666666666667i\n-~0.66666666666666666667i"
+    );
+    assert_eq!(
+        render("x = config(\"mode\", \"frac\"); 1/3 + 2i/3; -2i/3; 5/2 - 3i"),
+        "1/3+2i/3\n-2i/3\n5/2-3i"
+    );
+}
+
+/// Values taken from `calc` 2.15.1.0, whose last digit follows from how many
+/// bits it carries.
+#[test]
+fn test_last_digits_as_calc() {
+    for (call, value) in [
+        ("cos(6, 1e-10)", "0.9601702866"),
+        ("sin(24983/3549, 1e-6)", "0.686207"),
+        ("exp(12936/6684, 1e-3)", "6.926"),
+        ("cosh(-5844/7871, 1e-3)", "1.288"),
+        ("agd(37170/8246, 1e-3)", "-2.276-3.142i"),
+        ("exsec(29330/8040, 1e-3)", "-2.144"),
+        ("log2(3, 1e-3)", "~1.58585858585858585859"),
+        ("log(1000); log2(1/8); atan2(0, 0)", "3\n-3\n0"),
+        ("tan(1.5707963, 1e-10)", "37320539.5867165413"),
+        ("acoth(3)", "0.34657359027997265471"),
+    ] {
+        assert_eq!(render(call), value, "{call}");
+    }
 }
 
 /// Values taken from `calc` 2.15.1.0.
@@ -5156,5 +5419,454 @@ fn test_line_end_gives_an_empty_body() {
     ] {
         let mut it = Interp::new();
         assert_eq!(it.eval_render(code).unwrap(), output, "{code}");
+    }
+}
+
+/// Run `rcalc` with these arguments and input; its output and exit status.
+fn rcalc(args: &[&str], input: &str) -> (String, i32) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rcalc"))
+        .args(args)
+        .env_remove("CALCRC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start rcalc");
+    let mut stdin = child.stdin.take().expect("its input");
+    // It may end before it has read everything.
+    let _ = stdin.write_all(input.as_bytes());
+    drop(stdin);
+    let out = child.wait_with_output().expect("its output");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (text, out.status.code().unwrap_or(-1))
+}
+
+#[test]
+fn test_command_line_options_follow_calc() {
+    for (args, input, output, status) in [
+        (&["-q", "2", "+", "3"][..], "", "\t5\n", 0),
+        // The port's own: arguments that are no single text run one by one.
+        (&["-q", "1+1", "2+2"], "", "\t2\n\t4\n", 0),
+        (&["-q", "-m", "frac", "1/3"], "", "\t1/3\n", 0),
+        (&["-qp"], "print 1\nxx\nprint 2\n", "1\n", 1),
+        (&["-q", "-c", "-p"], "print 1\nxx\nprint 2\n", "1\n2\n", 0),
+        (
+            &["-q", "-p"],
+            "stoponerror(-1);\nxx\nprint 5\n",
+            "0\n5\n",
+            0,
+        ),
+        (&["-q", "-p"], "print 1/0;5\n", "Error E_DIVBYZERO\n5\n", 0),
+        (
+            &["-q", "-p"],
+            "define f(x)\n{ return x+1;\n}\nf(2)\n",
+            "f(x) defined\n3\n",
+            0,
+        ),
+        (&["-q", "-d", "-p"], "define f(x)=x\nf(2)\n", "2\n", 0),
+        (&["-q", "-m", "4", "system(\"echo hi\")"], "", "", 1),
+        (&["-q", "-m", "4", "command(\"echo hi\")"], "", "", 1),
+        (
+            &["-q", "-m", "4", "rm(\"/no/such\")"],
+            "",
+            "\tError E_RM_1\n",
+            0,
+        ),
+        (&["-q", "-m", "4", "mkdir(\"/no/such\")"], "", "", 1),
+        (
+            &["-q", "-m", "4", "rename(\"/no/a\", \"/no/b\")"],
+            "",
+            "",
+            1,
+        ),
+        (
+            &["-q", "-m", "4", "cp(\"/etc/hostname\", \"/no/b\")"],
+            "",
+            "\tError E_CP_1\n",
+            0,
+        ),
+        (&["-q", "-m", "4", "write x"], "", "", 1),
+        (&["-q", "print 1; quit; print 2"], "", "1\n", 0),
+        (
+            &["-q", "print argv(), argv(1)"],
+            "",
+            "2 print argv(), argv(1)\n",
+            0,
+        ),
+        (
+            &[
+                "-q",
+                "-D",
+                "1:2",
+                "print config(\"calc_debug\"), config(\"lib_debug\")",
+            ],
+            "",
+            "1 2\n",
+            0,
+        ),
+        (
+            &["-q", "-p"],
+            "x = prompt(\"? \")\nhello\nprint x, size(x)\n",
+            "? hello 5\n",
+            0,
+        ),
+        (&["-q", "print 1,;print 2:;print 3"], "", "1 23\n", 0),
+        (&["-q", "print \"é\", size(\"é\")"], "", "é 2\n", 0),
+        (&["-q", "print calc_tty()"], "", "Error E_TTY\n", 0),
+        (
+            &["-q", "print custom(\"argv\")"],
+            "",
+            "Error E_NO_C_ARG\n",
+            0,
+        ),
+        (
+            &[
+                "-q",
+                "-C",
+                "print custom(\"register\", 3, 7), custom(\"register\", 3)",
+            ],
+            "",
+            "0 7\n",
+            0,
+        ),
+        (
+            &["-q", "-C", "print custom(\"pmodm127\", 1234567)"],
+            "",
+            "69344\n",
+            0,
+        ),
+    ] {
+        assert_eq!(
+            rcalc(args, input),
+            (output.to_string(), status),
+            "{args:?} {input:?}"
+        );
+    }
+    assert_eq!(rcalc(&["-z"], "").1, 2);
+}
+
+#[test]
+fn test_quit_ends_what_it_is_in() {
+    let inside = "define f() {quit \"q\"; print \"no\"}\nprint 0; f(); print 2\nprint 3\n";
+    assert_eq!(
+        rcalc(&["-q", "-d", "-p"], inside),
+        ("0\nq\n3\n".to_string(), 0)
+    );
+    let abort = inside.replace("quit", "abort");
+    assert_eq!(
+        rcalc(&["-q", "-d", "-p"], &abort),
+        ("0\nq\n".to_string(), 0)
+    );
+}
+
+#[test]
+fn test_hash_is_an_operator() {
+    assert_eq!(
+        render("7 # 9; 3/4 # 2/3 == 1/12; 2 + 3 # 4 * 2; # 27"),
+        "2\n1\n3\n4"
+    );
+    assert_eq!(render("a = 5; a #= 2; a  ## not this"), "3");
+    assert_eq!(render("a = 12; a ~= 10; a; a \\= 4; a"), "6\n2");
+}
+
+#[test]
+fn test_estr_and_access() {
+    assert_eq!(
+        render("print estr(list(1/3, 2-3i, \"a\\n\", null())), estr(mat[2:3] = {1, 2})"),
+        "list(1/3,2-3i,\"a\\n\",\"\") mat[2:3]={1,2}"
+    );
+    assert_eq!(
+        render("print estr(blk(2, 5)), estr(error(5))"),
+        "blk(2,5)={0,0} error(5)"
+    );
+    assert_eq!(render("isnull(access(\"Cargo.toml\", \"r\"))"), "1");
+    assert_eq!(render("x = access(\"no such file\"); x == error(2)"), "1");
+    assert_eq!(render("x = access(3); errsym(x)"), "\"E_ACCESS_1\"");
+}
+
+/// Only a session on a terminal has input of its own to read.
+#[test]
+fn test_input_is_refused_without_a_terminal() {
+    for call in ["prompt(\"x\")", "input(\"x\")", "getline()", "scan()"] {
+        assert!(Interp::new().eval_render(call).is_err(), "{call}");
+    }
+}
+
+/// Which of a builtin's checks fails first, and details of rounding, REDC and
+/// the means. Every value is what calc 2.15.1.0 prints.
+#[test]
+fn test_argument_checks_and_number_details() {
+    let lines = [
+        (
+            "print exp(1, 2), exp(\"a\", 1), exp(\"a\")",
+            "Error E_EXP_1 Error E_EXP_1 Error E_EXP_2",
+        ),
+        (
+            "print asech(1, -12), csc(0), csch(0), excsc(0)",
+            "Error E_SECH_1 Error E_CSC_5 Error E_DIVBYZERO Error E_EXCSC_3",
+        ),
+        (
+            "print log(0), log2(0), atan(1i), acsc(0)",
+            "Error E_LOG_5 Error E_LOG2_4 Error E_ATAN_3 Error E_ACSC_3",
+        ),
+        (
+            "print head(1, 1/2), head(1, 2), tail(1, 1)",
+            "Error E_HEAD_2 Error E_HEAD_1 Error E_TAIL_1",
+        ),
+        (
+            "print substr(1, 2, 3), substr(\"abc\", -1, 2)",
+            "Error E_SUBSTR_1 Error E_SUBSTR_2",
+        ),
+        (
+            "print round(\"a\", \"b\"), round(\"a\", 1, \"c\"), round(\"a\")",
+            "Error E_ROUND_2 Error E_ROUND_3 Error E_ROUND_1",
+        ),
+        (
+            "print d2dm(5, 1, 2), dm2d(1, \"a\"), hm2h(1, \"a\")",
+            "Error E_D2DM_1 Error E_DM2D_1 Error E_H2HM_1",
+        ),
+        (
+            "print round(1234.567, 2, 32), round(0.00123, 2, 56), round(-1234.567, 5, 33)",
+            "1200 0.0012 -1234.5",
+        ),
+        (
+            "print bround(2.7, 1), bround(7, 2, 56), bround(5/3, 3, 56)",
+            "2.5 8 1.75",
+        ),
+        (
+            "print rcin(3, 7), rcout(3, 7), rcmul(3, 4, 7), rcsq(2, 7), rcpow(3, 2, 7)",
+            "5 6 3 1 4",
+        ),
+        (
+            "print rcin(3, 2^32+15), rcmul(3, 5, 2^40+1), rcsq(9, 2^64+13)",
+            "675 983040 14626412462869658398",
+        ),
+        (
+            "print avg(-12, null()), hmean(1, null()), hmean(1, 0), ssq(1i, 2)",
+            "-6 2 0 3",
+        ),
+        (
+            "print sum(1i, 2), sum(list(1, list(2, 3)), 4), ilog2(3+4i), ilog(100, -10)",
+            "2+1i 10 2 2",
+        ),
+        (
+            "print arg(-1, 1e-5), arg(-1, 2.75), gcdrem(12, 0), pmod(2, 3, 0)",
+            "3.14159 2.75 1 8",
+        ),
+        (
+            "print mmin(7, 5/2), meq(1/2, 3, 5/2), trunc(-5/2, -12), popcnt(7, 2.75)",
+            "-0.5 1 0 3",
+        ),
+    ];
+    for (input, output) in lines {
+        let got = rcalc(&["-q", "-p"], &format!("{input}\n"));
+        assert_eq!(got, (format!("{output}\n"), 0), "{input}");
+    }
+}
+
+#[test]
+fn test_return_of_a_prefix_step() {
+    let input = "define f() { static k = 0; return ++k; }\nf()\nf()\n\
+                 define g(k) { return --k * 2; }\ng(5)\n\
+                 define h(k) { switch (3) { case ++k: return 1; default: return ++k + k++; } }\n\
+                 h(2)\nh(4)\n";
+    let expected = "f() defined\n1\n2\ng(k) defined\n8\nh(k) defined\n1\n12\n";
+    assert_eq!(rcalc(&["-q", "-p"], input), (expected.to_string(), 0));
+}
+
+/// Every example in the help topics gives what the topic says.
+#[test]
+fn test_help_examples() {
+    for name in torustcalcmcp::help::TOPICS {
+        let text = torustcalcmcp::help::topic(name).unwrap();
+        let mut lines = text.lines().peekable();
+        let (mut input, mut expected) = (String::new(), String::new());
+        while let Some(line) = lines.next() {
+            let Some(command) = line.strip_prefix("  > ") else {
+                continue;
+            };
+            input += &format!("{command}\nprint \"@\"\n");
+            while let Some(output) =
+                lines.next_if(|l| l.starts_with("  ") && !l.starts_with("  > "))
+            {
+                expected += &format!("{}\n", &output[2..]);
+            }
+            expected += "@\n";
+        }
+        let (output, status) = rcalc(&["-q", "-p"], &input);
+        // Blank lines around a listing are left out of the topics.
+        let output: Vec<&str> = output.lines().filter(|l| !l.is_empty()).collect();
+        let expected: Vec<&str> = expected.lines().collect();
+        assert_eq!((output, status), (expected, 0), "help {name}");
+    }
+}
+
+/// Operators on null, error, complex and other values, as calc 2.15.1.0.
+#[test]
+fn test_operators_on_other_types() {
+    let lines = [
+        ("n = null(); print n + 5, 5 + n, n & 5, n | 5, isnull(n * 5), isnull(5 - n), isnull(5 / n)", "5 5 5 5 1 1 1"),
+        ("n = null(); print n ~ 5, n \\ 5, 2 << n, isnull(n << 2), n # 5, ~n, isnull(-n)", "Error E_XOR Error E_SETMINUS Error E_SHIFT_2 1 Error E_HASHOP Error E_COMP 1"),
+        ("n = null(); n += 2; print n; m = null(); m--; print m", "2\nError E_DECV"),
+        ("e = 1/0; print e & 1, e ~ 1, 1 / e, 0 / e, e^-1, e + 1", "Error E_DIVBYZERO Error E_XOR 0 Error E_DIVBYZERO 0 Error E_DIVBYZERO"),
+        ("print (3+2i) >> -1, (6+4i) >> 1, (3+4i) // 2, (7+4i) % 3, ~2.5, sgn(3+2i)", "6+4i 3+2i 1+2i 1+1i -2.5 1+1i"),
+        ("print list(1, 2) + 3, 3 + list(1, 2), 1/assoc(), !assoc(), test(list(0, 0))", "6 6 Error E_DIVBYZERO 1 0"),
+        ("A = \"ab\"; print A + 1, isnull(A < 1), A == 1, A / 0, A | 2, 1i // 2i", "Error E_ADD 1 0 Error E_DIVBYZERO Error E_OR Error E_QUO_2"),
+        ("n = null(); print isnull(int(n)), isnull(round(n)), isnull(abs(n)), frac(n)", "1 1 1 Error E_FRAC"),
+    ];
+    for (input, output) in lines {
+        let got = rcalc(&["-q", "-p"], &format!("{input}\n"));
+        assert_eq!(got, (format!("{output}\n"), 0), "{input}");
+    }
+}
+
+/// The port's own special functions; the digits expected are mpmath's.
+#[test]
+fn test_special_functions_to_epsilon() {
+    let mut it = Interp::new();
+    for (expr, want) in [
+        ("exp2(10)", "1024"),
+        ("exp10(-3)", "0.001"),
+        ("erf(1)", "0.84270079294971486934"),
+        ("erf(25.5)", "1"),
+        ("erfc(25.5)", "0"),
+        ("gamma(1/3)", "2.67893853470774763366"),
+        ("gamma(-3.5)", "0.27008820585226910892"),
+        ("lgamma(1)", "0"),
+        ("polygamma(0,1)", "-0.57721566490153286061"),
+        ("polygamma(1,1)", "1.64493406684822643647"),
+        ("polygamma(2,3)", "-0.1541138063191885708"),
+        ("zeta(3)", "1.2020569031595942854"),
+        ("zeta(0.5)", "-1.46035450880958681289"),
+        ("zeta(-1)", "-0.08333333333333333333"),
+        ("zeta(-2)", "0"),
+        ("j0(1)", "0.76519768655796655145"),
+        ("y1(1)", "-0.78121282130028871655"),
+    ] {
+        let got = it.eval_render(expr).unwrap();
+        let got = got.trim_start_matches('~');
+        assert!(got.starts_with(want), "{expr}: {got}");
+    }
+    for bad in [
+        "gamma(0)",
+        "zeta(1)",
+        "gamma(1e9)",
+        "y0(0)",
+        "polygamma(-1,2)",
+    ] {
+        assert!(it.eval_render(bad).is_err(), "{bad}");
+    }
+}
+
+/// calc sets no limit to the precision; the digits expected are calc's.
+#[test]
+fn test_precision_beyond_400_digits() {
+    let mut it = Interp::new();
+    for (expr, want) in [
+        (
+            "sin(2.7,1e-1000)*1e1000 % 1e30",
+            "85108730231088457537437092871",
+        ),
+        (
+            "ln(2.7,1e-3000)*1e3000 % 1e30",
+            "549222520155295738974196080",
+        ),
+        ("pi(1e-3000)*1e3000 % 1e30", "691239748940907186494231962"),
+        (
+            "atan(100,1e-1000)*1e1000 % 1e30",
+            "153224344115036388487849762",
+        ),
+    ] {
+        let got = it.eval_render(expr).unwrap();
+        assert!(got.ends_with(want), "{expr}: {got}");
+    }
+}
+
+/// `tests/scripts/README.md` tells how the expected output was made.
+#[test]
+fn test_scripts_print_what_calc_prints() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scripts");
+    let mut count = 0;
+    for entry in std::fs::read_dir(folder).expect("the scripts") {
+        let path = entry.expect("a script").path();
+        if path.extension().is_none_or(|e| e != "cal") {
+            continue;
+        }
+        let script = std::fs::read_to_string(&path).expect("its text");
+        let wanted = std::fs::read_to_string(path.with_extension("out")).expect("its output");
+        let (output, _) = rcalc(&["-q", "-p", "-c"], &script);
+        assert_eq!(output, wanted, "{}", path.display());
+        count += 1;
+    }
+    assert!(count >= 12);
+}
+
+#[test]
+fn test_a_file_runs_up_to_what_is_wrong_in_it() {
+    let path = std::env::temp_dir().join(format!("rcalc_wrong_{}.cal", std::process::id()));
+    std::fs::write(&path, "print 1;\nx = 1+;\nprint 2;\n").unwrap();
+    let read = format!("read \"{}\"; print 3", path.display());
+    assert_eq!(rcalc(&["-q", &read], ""), ("1\n".to_string(), 1));
+    assert_eq!(rcalc(&["-q", "-c", &read], "").0, "1\n2\n3\n");
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn test_wrong_argument_counts_are_no_error_values() {
+    let mut it = Interp::new();
+    it.console = true;
+    for code in [
+        "iserror(abs(1,2,3))",
+        "sin()",
+        "list(1, gcd2(1))",
+        "fib(1,2)",
+    ] {
+        assert!(it.eval_render(code).is_err(), "{code}");
+    }
+    let mut it = Interp::new();
+    assert!(it.eval_render("ctime()").unwrap().contains(':'));
+    assert_eq!(it.eval_render("files()").unwrap(), "20");
+}
+
+#[test]
+fn test_dates_and_processor_time() {
+    // The day before or after, by the time zone the test runs in.
+    let mut it = Interp::new();
+    let date = it.eval_render("ctime(1700000000)").unwrap();
+    assert!(
+        date.contains(" Nov 14 ") || date.contains(" Nov 15 "),
+        "{date}"
+    );
+    assert!(date.contains(":20 2023"), "{date}");
+    assert!(it.eval_render("ctime(1e30)").unwrap_err().contains("range"));
+    // Processor time counts from the start of the program, and never back.
+    for code in ["usertime()", "systime()", "runtime()"] {
+        let check = format!("t = {code}; t >= 0 && t < 1e6 && {code} >= t");
+        assert_eq!(
+            it.eval_render(&check).unwrap().lines().last(),
+            Some("1"),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn test_fputc_and_system_follow_calc() {
+    let path = std::env::temp_dir().join(format!("rcalc_fputc_{}", std::process::id()));
+    let code = format!(
+        "f = fopen(\"{0}\", \"w\"); fputc(f, 65); fputc(f, \"BC\"); fclose(f); \
+         f = fopen(\"{0}\", \"r\"); fgetline(f)",
+        path.display()
+    );
+    let mut it = Interp::new();
+    assert_eq!(
+        it.eval_render(&code).unwrap().lines().last(),
+        Some("\"AB\"")
+    );
+    std::fs::remove_file(&path).ok();
+    if cfg!(unix) {
+        assert_eq!(rcalc(&["-q", "-p", "system(\"exit 3\")"], "").0, "768\n");
     }
 }

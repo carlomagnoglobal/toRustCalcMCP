@@ -1,68 +1,81 @@
 # Backlog
 
-Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstream/`.
+Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own.
 
 ## Where things stand
 
-- Upstream: **3,582 of 3,753** pass in release, 169 fail, 2 are skipped. Three of the
-  passes (5350, 5366, 5367) match one random bit of `calc`'s by chance and are
-  kept out of the baseline.
-- Branch `calc-compat-18` holds the latest fixes; it is not pushed or merged.
-- GitHub workflows CI and Release are disabled until January 2027, so PRs #19 to
-  #21 and this branch have not been built on macOS.
-- All 61 library files in `tests/upstream/lib` load.
-- Latest release: `v0.8.0`. The 0.9.0 version bump is on `main`, not tagged.
+- Upstream: of 3,753 cases **3,751 pass, 0 fail**, 2 are skipped (949 and 950)
+  with `RCALC_RAND_DIGITS` naming calc's `zrand.c`. Without that file 3,702 pass
+  and 49 fail, all for want of `rand()`'s default table.
+- `regress.cal` also runs whole, in one session, and passes. calc 2.15.1.0 itself
+  crashes near case 9832 of this newer file.
+- All 350 builtins of calc, its statements, config names and options are present.
+- 4,245 calls of real and complex functions gave calc's result to the last digit.
+- Code and error texts taken from calc are in `src/calc/`, under LGPL-2.1.
+- Workflows are off until January 2027.
+- Latest release: `v0.8.0`; 0.9.0 is not tagged.
 
-## Start here
+## Where it still differs from calc
 
-1. Refresh the failure list:
-   `cargo test --release --test upstream_regress` writes
-   `target/upstream_failures.tsv`.
-2. `calc -p` is installed and is the reference for expected values.
-3. Debug runs on a busy machine can time out; regenerate the baseline on an
-   idle one.
+calc 2.15.1.0, as installed, is the reference.
 
-## What still fails
+Not done yet:
 
-**Gaps in the port: 12**
+- Compile errors other than undefined names have the port's own wording, and
+  errors in a file do not give its name and line number. Nor are there calc's
+  warnings, such as "Constant before comma operator".
+- `Element "a" is undefined` comes only when the line runs, not before.
+- `files(0)` does not give the position of standard input, output and error.
+- `scan` drops the rest of the last line it reads.
+- These settings are kept but change nothing: `maxscan`, `trace`, `mul2`, `sq2`,
+  `pow2`, `redc2`, `redecl_warn`, `dupvar_warn`, `ctrl_d`. The four sizes only
+  choose between algorithms in calc, with equal results.
+- Cannot be matched: `memsize`, `show sizes`,
+  `opcodes`, `numbers`, `strings`, `literals`, `constants` and `redcdata`, and
+  some `sysinfo` names, report on the memory and source of the C program.
 
-| Cases | Cause |
-|------:|-------|
-| 11 | addresses of numbers and strings (`&*a`), which depend on how `calc` shares and frees values |
-| 1 | 8703 runs `set8700.line`, which needs `protect()`, and `7 # 9` with spaces (the port reads `# ` as a comment) |
+On purpose:
 
-**Not closable as things are: 157**
+- The port's own forms stay: lists and matrices where calc wants a number,
+  negative list indices, a function's name as a value, `for i = 1, 10`, several
+  separate commands on the command line, `ungetc(f)` with no character.
+- `argv(0)` is `rcalc`; pointers to values print as `v-ptr`, with no address.
+- Outside the command line (library, MCP, web), a line runs up to an undefined
+  name, results have no tab, and there is no limit on errors (`errmax`).
+- `error("text")` outside the command line fails with that text.
+- Recursion stops after a set depth, and results of many millions of digits are
+  refused, instead of using up the memory.
 
-| Cases | Why |
-|------:|-----|
-| 141 | need the exact numbers of `random()`, or RAND's digits |
-| 9 | `sha1` of non-strings |
-| 5 | `E_INVALID_ADDR_OP`, which `calc` 2.15.1.0 does not give either |
-| 1 | `cos(6, 1e-10)`, whose expected last digit is `calc`'s own rounding error |
-| 1 | the text of `calc`'s error messages, which is in its LGPL source |
+Nothing to match: calc crashes on `errsym(list())`, and `xor("abc","   ")` shows
+bytes from beyond its string.
 
 ## Needs your decision
 
-- **The four versines** now give `calc`'s values, which for much of the range do
-  not invert their functions (`calc help` says they do). Reverting the commit
-  "Give calc's values for acovercos, .." restores true inverses and fails 11
-  cases.
-- **`E_INVALID_ADDR_OP`:** the tests reject all arithmetic on value addresses,
-  which `calc` 2.15.1.0 and upstream's `sumtimes.cal` both use. The port keeps
-  allowing it.
-- **`rand()` with `calc`'s default table:** works from the user's own copy of
-  RAND's digits file (`RCALC_RAND_DIGITS`), untried against the real file.
-  Check `srand(0); rand() == 0x1fe5b46fba7e069d`, then the seeded cases
-  (`regress.cal` 1521 on); the two seed constants are picked from the file by
-  the rules in `help rand`.
-- **`random()` like `calc`:** `rand` and `random` take `calc`'s ranges, but from
-  the port's own generator. `calc`'s default modulus is only in `calc`'s LGPL source,
-  so it cannot be reproduced under the port's MIT license.
-- **`sha1` of numbers:** depends on `calc`'s internal encoding, which is not
-  documented, and searches against `calc`'s output did not find it. Only strings
-  are hashed; a made-up encoding would pass 7205 and 7206 with wrong digests.
+- **`rand()`'s default table:** it is built from RAND's digits, so it is not in
+  the repository, by your rule. Keep reading the user's copy?
+- **The four versines** give calc's values, which for much of the range do not
+  invert their functions, though `calc help` says they do. Keep them?
+- **`E_INVALID_ADDR_OP`:** the port follows newer upstream, which rejects
+  arithmetic on value addresses; calc 2.15.1.0 allows it. Upstream's tests want
+  the newer behaviour.
 
 ## Behaviour changes since `v0.8.0`
+
+- On the command line: a result follows a tab, except with `-p`; a line naming an
+  undefined variable does not run, and a function that uses one is not defined; a
+  function must declare the variables it assigns; an error ends piped input
+  without `-c`; the 21st error value ends the session (`errmax`).
+- Each value in top-level braces is shown; a top-level `return` ends its line.
+- `-q`, `-p`, `-m 0..7` and the other options mean what they do in calc.
+- `##` starts a comment to the end of the line; a lone `#` is calc's operator.
+- Last digits of logarithms, arctangents, powers, roots and all functions of
+  complex numbers are calc's, which can be one off the nearest. Quotients such as
+  the complex `tan` are no longer rounded, as in calc. `power(x, n)` is rounded
+  even for whole `n`; `x^n` stays exact.
+- `swap(1, 2)` is an error; it gave a list. `xor` takes strings.
+- `freeglobals()` keeps the names, as null; `system()` returns the raw status.
+- `printf` takes only calc's flags, and an unknown letter prints as itself.
+- `ungetc(f, c)` puts back `c` and returns null.
 
 - `blk()` gives a block, not an id number; `peek`, `poke`, `blksize` and
   `memread` take a block, and `blkcpy` takes `calc`'s arguments.

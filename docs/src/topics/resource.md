@@ -1,72 +1,18 @@
-SCRIPTS & RESOURCE FILES
+# Scripts
 
-Load and execute files.
+```text
+  read file               run it; .cal is added if missing
+  read -once file         only if it has not been read before
+  rcalc -f file [args]    from the command line
 
-LOADING A SCRIPT
+read looks beside the script that says it, in the current directory and along
+CALCPATH. calc's own library files can be used from an installed calc by setting
+CALCPATH to where they are.
 
-  rcalc -f script.cal
+A script may start with a #! line, and argv(n) gives its arguments:
 
-The file is read and executed line by line. Variables and functions persist.
+  #!/usr/bin/env -S rcalc -q -s -f
+  print "first:", argv(0)
 
-SCRIPT SYNTAX
-
-Plain text, one statement per line:
-
-  # Comment (starts with #)
-  x = 10
-  y = 20
-  print x + y
-
-Semicolons separate statements on one line:
-
-  x = 5; y = 10; print x + y
-
-MULTI-LINE STATEMENTS
-
-Use blocks for control flow:
-
-  if (x > 10) {
-      print "large"
-  } else {
-      print "small"
-  }
-
-  define fib(n) {
-      if (n <= 1) return n
-      return fib(n-1) + fib(n-2)
-  }
-
-COMMENTS
-
-Lines starting with # are comments:
-
-  # This is a comment
-  x = 5  # Also a comment after code
-
-LOADING WITHIN A SESSION
-
-Use read(filename) or source(filename) to load a file (if implemented):
-
-  read("lib.cal")
-
-STARTUP SCRIPT
-
-Environment variable CALCRC points to an optional startup script, auto-loaded
-on interactive startup:
-
-  export CALCRC=~/.calcrc
-  rcalc                         Loads ~/.calcrc first
-
-COMMON PATTERNS
-
-Defining a function library:
-
-  # lib.cal
-  define double(x) = x * 2
-  define triple(x) = x * 3
-
-Load and use:
-
-  rcalc -f lib.cal
-  > double(5)
-  10
+The files that CALCRC names are read at the start.
+```

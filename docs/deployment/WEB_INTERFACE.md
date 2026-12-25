@@ -14,7 +14,7 @@ Then open your browser to **http://localhost:8888**
 ## Features
 
 ### ✅ Core Features
-- **Full calc compatibility** — all 351 builtins available
+- **Full calc compatibility** — all of calc's builtins, and more
 - **Real-time evaluation** — see results instantly
 - **Command history** — use ↑/↓ arrow keys to navigate previous commands
 - **Syntax highlighting** — color-coded expressions and results
@@ -39,7 +39,7 @@ Then open your browser to **http://localhost:8888**
 0.5
 
 > sin(pi()/6)
-~0.5
+0.5
 
 > list(1,2,3,4,5)
 [1, 2, 3, 4, 5]
@@ -51,7 +51,7 @@ Then open your browser to **http://localhost:8888**
 21
 
 > sqrt(2)
-~1.41421356237309504881
+1.4142135623730950488
 ```
 
 ## Interface Layout
@@ -159,9 +159,7 @@ To use different ports, you can modify the port in `src/bin_web.rs` and rebuild.
 All variables persist within a browser session:
 ```
 > x = 10
-10
 > y = 20
-20
 > x + y
 30
 ```

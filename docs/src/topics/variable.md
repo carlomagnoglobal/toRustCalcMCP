@@ -1,75 +1,26 @@
-VARIABLES
+# Variables
 
-A variable stores a value and persists across statements in a session.
+```text
+A variable starts to exist when it is first given a value or declared.
 
-DECLARING & ASSIGNING
+  > x = 5; x
+  5
+  > isnull(null())
+  1
+  > a = b = 3; a + b
+  6
 
-Simply assign a value:
+Inside a function a name means a parameter, a declared local or static
+variable, or a global one, in that order. Assigning to an undeclared name in a
+function sets the global variable.
 
-  x = 10
-  y = x + 5
+static at the top level of a file keeps a variable to that file.
 
-Variables are created on first assignment.
+Names may have letters, digits and underscores, and an extension: any length.
 
-SCOPE
-
-All variables are global within a session. Inside a function, parameters and
-local assignments shadow globals but do not modify them:
-
-  x = 100
-  define test(x) {
-      x = 200
-      return x
-  }
-  test(50)            = 200
-  x                   = 100  (unchanged)
-
-LISTING VARIABLES
-
-Use vars() to list all global variables:
-
-  x = 1
-  y = 2
-  z = 3
-  vars()              = [x, y, z]
-
-CHECKING EXISTENCE
-
-Use defined(name) to check if a variable exists:
-
-  defined("x")        = 1  (exists)
-  defined("unknown")  = 0  (does not exist)
-
-DELETING VARIABLES
-
-Use undefine(name) or del(name) to remove a variable:
-
-  undefine("x")
-  del("y")
-
-After deletion, vars() no longer includes them.
-
-GETTING SIZE
-
-Use sizeof(x) to get the approximate size in bytes:
-
-  x = list(1, 2, 3)
-  sizeof(x)           (size in bytes)
-
-TYPE CHECKING
-
-Use typeof(x) to get the type of a value:
-
-  typeof(5)           = "number"
-  typeof("hello")     = "string"
-  typeof(list(1,2))   = "list"
-
-SPECIAL VARIABLES
-
-Some functions act like variables (read/query):
-
-  vars()              List all global variables
-  env()               List environment variables as pairs
-  epsilon             Current epsilon (precision target)
-  pi()                Constant π (60 digits)
-  e()                 Constant e (60 digits)
+  show globals          the global variables and their values
+  show statics          the static ones
+  free(x, y)            set variables to zero and free what they held
+  freeglobals()         the same for all of them
+  protect(x, status)    guard a variable; see help protect
+```

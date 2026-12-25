@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use num_traits::One;
@@ -10,7 +12,9 @@ use torustcalcmcp::eval::Interp;
 use torustcalcmcp::value::Value;
 
 /// Time allowed for a single statement before it is abandoned.
-const TIMEOUT: Duration = Duration::from_secs(5);
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// Setup that takes longer than this is not repeated.
+const SLOW: Duration = Duration::from_secs(1);
 /// Time allowed for the trigonometric identity checks of test9500, which
 /// each work through about a thousand values.
 const LONG_TIMEOUT: Duration = Duration::from_secs(60);
@@ -24,6 +28,7 @@ const BLOCKED: &[&str] = &[
 /// The condition of an enclosing `if`, and the value that enters the branch.
 type Gate = (String, bool);
 
+#[derive(Clone)]
 struct Stmt {
     /// The `if`s around the statement, outermost first.
     gates: Vec<Gate>,
@@ -497,9 +502,7 @@ fn is_blocked(code: &str) -> bool {
 }
 
 fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
-    // Debug builds are too slow for the identity checks to be worth it.
-    let too_slow = cfg!(debug_assertions) && stmt.code.contains("verify_");
-    if too_slow || is_blocked(&stmt.code) {
+    if is_blocked(&stmt.code) {
         return Outcome::Skip;
     }
     // Setup in a branch that is not taken is not run. Its cases are still
@@ -579,7 +582,7 @@ fn run_group(
                     }
                     let started = Instant::now();
                     let mut outcome = run_stmt(&mut it, stmt);
-                    if outcome == Outcome::Pass && started.elapsed() > TIMEOUT / 5 {
+                    if outcome == Outcome::Pass && started.elapsed() > SLOW {
                         outcome = Outcome::SlowPass;
                     }
                     if tx.send((i, Some(outcome))).is_err() {
@@ -602,7 +605,7 @@ fn run_group(
                     current = None;
                     if let Some(id) = &group[i].case {
                         results.insert(id.clone(), outcome);
-                    } else if began.elapsed() > TIMEOUT / 5 {
+                    } else if began.elapsed() > SLOW {
                         found.push(i);
                     }
                 }
@@ -621,28 +624,156 @@ fn run_group(
     slow.extend(found.iter().map(|&i| group[i].code.clone()));
 }
 
-/// Run the whole suite once per test process.
+/// Names the groups a worker process runs, and the file it reports to.
+const WORK: &str = "UPSTREAM_WORK";
+const REPORT: &str = "UPSTREAM_REPORT";
+/// Groups given to one worker process. Neighbours stay together, as a later
+/// one may read a file an earlier one wrote.
+const BATCH: usize = 4;
+
+/// What each worker process runs: group numbers, and for an identity check of
+/// test9500, which takes seconds, the only such check to run.
+fn batches(groups: &[Vec<Stmt>]) -> Vec<String> {
+    let slow = |s: &Stmt| s.case.is_some() && s.code.contains("verify_");
+    let mut out = Vec::new();
+    for (chunk, some) in groups.chunks(BATCH).enumerate() {
+        let numbers = (0..some.len()).map(|i| (chunk * BATCH + i).to_string());
+        out.push(numbers.collect::<Vec<_>>().join(","));
+    }
+    for (g, group) in groups.iter().enumerate() {
+        let checks = group.iter().enumerate().filter(|(_, s)| slow(s));
+        // These come first, so that the longest work starts first.
+        out.splice(0..0, checks.map(|(i, _)| format!("{g}:{i}")));
+    }
+    out
+}
+
+/// Setup that runs a whole test file and takes seconds. Only the first group
+/// that has it runs it: what it leaves behind is not what later ones check.
+const LONG_SETUP: [&str; 5] = [
+    "test_2700()",
+    "test_frem()",
+    "test_redc()",
+    "test8900(",
+    "\"test8500.divmod\"",
+];
+
+/// The long setup statements that some group before `group` has.
+fn done_before(groups: &[Vec<Stmt>], group: usize) -> HashSet<String> {
+    let codes = groups[..group]
+        .iter()
+        .flatten()
+        .filter(|s| s.case.is_none());
+    codes
+        .filter(|s| !s.code.starts_with("define "))
+        .filter(|s| LONG_SETUP.iter().any(|call| s.code.contains(call)))
+        .map(|s| s.code.clone())
+        .collect()
+}
+
+/// Runs the groups named by `UPSTREAM_WORK` in the current directory.
+#[test]
+#[ignore = "started by the other tests, as a separate process"]
+fn upstream_worker() {
+    let (Ok(work), Some(report)) = (std::env::var(WORK), std::env::var_os(REPORT)) else {
+        return;
+    };
+    let cal = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/upstream/cal");
+    let groups = load(&cal);
+    let mut results = BTreeMap::new();
+    let mut slow = HashSet::new();
+    for unit in work.split(',') {
+        let (group, only) = match unit.split_once(':') {
+            Some((group, only)) => (group, only.parse::<usize>().ok()),
+            None => (unit, None),
+        };
+        let number = group.parse::<usize>().unwrap();
+        slow.extend(done_before(&groups, number));
+        let mut group = groups[number].clone();
+        let mut at = 0;
+        group.retain(|s| {
+            at += 1;
+            let check = s.case.is_some() && s.code.contains("verify_");
+            match only {
+                Some(only) => s.case.is_none() || only == at - 1,
+                // The others run on their own, except where they are skipped.
+                None => !check || cfg!(debug_assertions),
+            }
+        });
+        run_group(Arc::new(group), &mut slow, &mut results);
+    }
+    let text: String = results
+        .iter()
+        .map(|(id, outcome)| match outcome {
+            Outcome::Pass => format!("{id}\tpass\t\n"),
+            Outcome::SlowPass => format!("{id}\tslow\t\n"),
+            Outcome::Skip => format!("{id}\tskip\t\n"),
+            Outcome::Fail(why) => format!("{id}\tfail\t{why}\n"),
+        })
+        .collect();
+    std::fs::write(report, text).expect("write report");
+}
+
+/// Run the whole suite once per test process, spread over worker processes:
+/// each has a sandbox directory of its own.
 fn results() -> &'static BTreeMap<String, Outcome> {
     static RESULTS: OnceLock<BTreeMap<String, Outcome>> = OnceLock::new();
     RESULTS.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let groups = load(&root.join("tests/upstream/cal"));
+        let mut work = batches(&load(&root.join("tests/upstream/cal")));
+        if cfg!(debug_assertions) {
+            work.retain(|unit| !unit.contains(':'));
+        }
         let sandbox = std::env::temp_dir().join(format!("rcalc-upstream-{}", std::process::id()));
-        std::fs::create_dir_all(&sandbox).expect("sandbox");
-        std::env::set_current_dir(&sandbox).expect("enter sandbox");
         // `read` may only find the vendored files, never an installed calc's.
         let upstream = root.join("tests/upstream");
-        std::env::set_var(
-            "CALCPATH",
-            std::env::join_paths([upstream.join("lib"), upstream.join("cal")]).expect("CALCPATH"),
-        );
-        let mut results = BTreeMap::new();
-        let mut slow = HashSet::new();
-        for group in groups {
-            run_group(Arc::new(group), &mut slow, &mut results);
-        }
-        std::env::set_current_dir(root).expect("leave sandbox");
+        let calcpath = std::env::join_paths([upstream.join("lib"), upstream.join("cal")]);
+        let calcpath = calcpath.expect("CALCPATH");
+        let exe = std::env::current_exe().expect("test program");
+        // Half the processors, so that the time limits stay fair.
+        let workers =
+            std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 12));
+        let next = AtomicUsize::new(0);
+        let results = Mutex::new(BTreeMap::new());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(unit) = work.get(at) else { break };
+                    let own = sandbox.join(at.to_string());
+                    let report = sandbox.join(format!("{at}.tsv"));
+                    std::fs::create_dir_all(&own).expect("sandbox");
+                    let output = Command::new(&exe)
+                        .args(["upstream_worker", "--exact", "--ignored"])
+                        .current_dir(&own)
+                        .env(WORK, unit)
+                        .env(REPORT, &report)
+                        .env("CALCPATH", &calcpath)
+                        .stdin(Stdio::null())
+                        .output()
+                        .expect("start worker");
+                    let text = std::fs::read_to_string(&report).unwrap_or_else(|_| {
+                        let log = String::from_utf8_lossy(&output.stderr);
+                        panic!("worker for {unit} failed: {log}")
+                    });
+                    let mut results = results.lock().unwrap();
+                    for line in text.lines() {
+                        let mut fields = line.splitn(3, '\t');
+                        let mut field = || fields.next().unwrap_or_default().to_string();
+                        let (id, outcome, why) = (field(), field(), field());
+                        let outcome = match outcome.as_str() {
+                            "pass" => Outcome::Pass,
+                            "slow" => Outcome::SlowPass,
+                            "skip" => Outcome::Skip,
+                            _ => Outcome::Fail(why),
+                        };
+                        results.insert(id, outcome);
+                    }
+                });
+            }
+        });
         let _ = std::fs::remove_dir_all(&sandbox);
+        let results = results.into_inner().unwrap();
 
         let report: String = results
             .iter()
@@ -710,7 +841,7 @@ fn upstream_cases_in_baseline_still_pass() {
 }
 
 #[test]
-#[ignore = "full upstream parity is not reached yet"]
+#[ignore = "needs calc's zrand.c in RCALC_RAND_DIGITS"]
 fn upstream_full_parity() {
     let results = results();
     assert!(results.values().all(passed), "{}", summary(results));

@@ -1,40 +1,27 @@
-ERROR HANDLING
+# Errors
 
-Detect and report errors.
+```text
+A builtin that fails gives an error value, which can be kept and tested:
 
-QUERYING ERRORS
+  > e = 1/0; print iserror(e), errsym(e)
+  10001 E_DIVBYZERO
+  > x = sqrt("a"); print errsym(x), iserror(x)
+  E_SQRT_1 10024
+  > iserror(5)
+  0
 
-  errcount()                    Count of errors so far
-  errmax()                      Maximum errors before stop
-  errmax(n)                     Set max errors
-  errno()                       Last error code
-  errsym(code)                  Error name from code
+Shown or used without being stored, such a failure is reported as an error, and
+over MCP it always is.
 
-Example:
+  > mine = newerror("too tall"); y = error(mine); strerror(y)
+  "too tall"
 
-  if (errcount() > 5) {
-      print "Too many errors, quitting"
-      quit
-  }
+  errno()       the last system error
+  error(n)      an error value for a number, name or symbol
+  errcount(n)   how many there have been, or set the count
+  errmax(n)     how many are allowed before the run stops; -1 is no limit
+  stoponerror(n)
 
-RAISING ERRORS
-
-  error(message)                Raise error with message
-  warn(message)                 Issue warning (non-fatal)
-
-Example:
-
-  if (x < 0) {
-      error("x must be non-negative")
-  }
-
-  warn("This calculation may be imprecise")
-
-REGISTERING CUSTOM ERRORS
-
-  newerror(code, message)       Register new error type
-
-Example:
-
-  newerror(100, "Custom error")
-  errno()                       = 100
+An error in a statement ends the run, or at a prompt just the line. With -c the
+run goes on.
+```

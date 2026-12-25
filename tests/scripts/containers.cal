@@ -1,0 +1,33 @@
+/* modify, swap and xor. */
+define dbl(x)=2*x
+define nul(x){}
+L=list(1,2,3)
+modify(L,"dbl")
+L
+mat A[2]={1,2}
+modify(A,"dbl")
+A
+modify(5,"dbl")
+modify(L,"nosuch")
+modify(L,"nul")
+L
+modify(list(1,2),"dbl")
+a=assoc();a[1]=5
+modify(a,"dbl")
+a
+obj pt{x,y} p={1,2}
+modify(p,"dbl")
+p
+modify(L,"sqrt")
+xor("abc")
+xor("abc","b")
+xor("abc",3)
+xor(5)
+xor(5,3,1)
+xor(1.5)
+xor(5,"a")
+xor(list(1))
+xor("ab","abcd")
+swap(1,2)
+x=1;y=2;swap(x,y);x;y
+xor(-1,2)

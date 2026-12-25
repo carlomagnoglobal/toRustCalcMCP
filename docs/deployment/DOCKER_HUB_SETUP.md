@@ -19,7 +19,7 @@ This guide explains how to publish toRustCalcMCP to both **Docker Hub** and the 
    - **Repository Name:** `torustcalcmcp`
    - **Description:** `Rust port of calc - exact-rational calculator as MCP server`
    - **Visibility:** Public
-   - **Short Description:** `Exact-rational arbitrary-precision calculator with 351 math functions`
+   - **Short Description:** `Exact-rational arbitrary-precision calculator with about 500 functions`
 4. Click **Create**
 
 ### 1c. Enable Build (Optional - CI/CD already handles this)
@@ -110,7 +110,7 @@ Fill in the form with:
 
 **Basic Information:**
 - **Name:** `toRustCalcMCP`
-- **Description:** Rust port of calc - exact-rational calculator with 351 mathematical functions. Implements transcendental functions, special functions (Bessel, Gamma, Zeta), complex numbers, list/string operations, file I/O, matrix operations, and full system integration.
+- **Description:** Rust port of calc - exact-rational calculator with about 500 functions. Implements transcendental functions, special functions (Bessel, Gamma, Zeta), complex numbers, list/string operations, file I/O, matrix operations, and full system integration.
 - **Repository URL:** `https://github.com/carlomagnoglobal/toRustCalcMCP`
 - **Docker Image:** `carlomagnoglobal/torustcalcmcp` (or `carlomagnoglobal/torustcalcmcp:latest`)
 

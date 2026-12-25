@@ -1,0 +1,2 @@
+for (m = 0; m < 32; m++) print quo(7,-2,m), quo(-7,-2,m), mod(7,-2,m), mod(-7,-2,m):;
+print;

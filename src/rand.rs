@@ -3,23 +3,25 @@
 //! table is filled, and what happens to the skipped values) was matched
 //! against calc's output for tables given to `srand`.
 //!
-//! calc's starting table comes from RAND's *A Million Random Digits*, which is
-//! not part of this project. It is read from the user's own copy of the digits
-//! file, named by `RCALC_RAND_DIGITS`.
+//! calc's starting table and the two constants that scramble seeds are not
+//! part of this project: the constants are digits of RAND's *A Million Random
+//! Digits*. They are read from the user's own copy of calc's `zrand.c`, named
+//! by `RCALC_RAND_DIGITS`.
+//!
+//! `help rand` says that the table comes from RAND's digits too. The comments
+//! in `zrand.c` say LavaRnd, and the table does not hold the groups that
+//! RAND's book starts with, so a file of RAND's digits cannot give it.
 
 use std::collections::VecDeque;
 
-/// Names the digits file.
+/// Names the copy of `zrand.c`.
 pub const DIGITS_VARIABLE: &str = "RCALC_RAND_DIGITS";
 
 const TABLE: usize = 100;
 const SHUFFLE: usize = 256;
-/// Of every `PERIOD` values, only the first `TABLE` fill the shuffle table.
-const PERIOD: usize = 1009;
-/// Values used after filling before the first skip.
-const FIRST_RUN: u32 = 46;
-/// Then this many are used between skips of `SKIP`.
-const RUN: u32 = 101;
+const FILLED: usize = TABLE + SHUFFLE;
+/// Values used between skips of `SKIP`, the one that follows a skip aside.
+const RUN: u32 = 100;
 const SKIP: u32 = 909;
 
 /// A generator, and calc's `RAND state`.
@@ -30,33 +32,70 @@ pub struct Generator {
     shuffle: Vec<u64>,
     /// Values left before the next skip.
     left: u32,
+    /// Values made so far, modulo `TABLE`.
+    steps: usize,
     /// Bits of the last word not yet handed out, from the top.
     word: u64,
     bits: u32,
 }
 
 impl Generator {
-    /// A generator starting from 100 values.
-    pub fn new(table: &[u64]) -> Result<Self, String> {
+    /// A generator starting from 100 values. As in calc, seeding does not
+    /// reset the count to the next skip: it goes on from `left`, that of the
+    /// generator before.
+    pub fn new(table: &[u64], left: u32) -> Result<Self, String> {
         if table.len() < TABLE {
             return Err("srand: needs at least 100 values".to_string());
         }
         let mut generator = Generator {
             recent: table[..TABLE].iter().copied().collect(),
             shuffle: Vec::with_capacity(SHUFFLE),
-            left: FIRST_RUN,
+            left,
+            steps: 0,
             word: 0,
             bits: 0,
         };
-        let mut at = 0;
         while generator.shuffle.len() < SHUFFLE {
-            let value = generator.step();
-            if at % PERIOD < TABLE {
-                generator.shuffle.push(value);
+            if generator.skip_due() {
+                for _ in 0..SKIP {
+                    generator.step();
+                }
             }
-            at += 1;
+            let value = generator.step();
+            generator.shuffle.push(value);
         }
         Ok(generator)
+    }
+
+    /// Counts one value; whether `SKIP` values are to be passed over first.
+    fn skip_due(&mut self) -> bool {
+        let due = self.left == 0;
+        self.left = if due { RUN } else { self.left - 1 };
+        due
+    }
+
+    /// The count to the next skip, which a generator seeded after this keeps.
+    pub fn left(&self) -> u32 {
+        self.left
+    }
+
+    /// The parts of the state in the order `sha1` takes them: bits in the
+    /// buffer, the buffer, the two walking positions, the count to the next
+    /// skip, and both tables.
+    pub fn parts(&self) -> (u32, u64, u64, u64, u32, Vec<u64>, &[u64]) {
+        let last = (TABLE - 1 + self.steps) % TABLE;
+        let mut slots: Vec<u64> = self.recent.iter().copied().collect();
+        slots.rotate_right((last + 1) % TABLE);
+        let other = (36 + self.steps) % TABLE;
+        (
+            self.bits,
+            self.word,
+            other as u64,
+            last as u64,
+            self.left,
+            slots,
+            &self.shuffle,
+        )
     }
 
     /// x[n] = x[n-100] - x[n-63] (mod 2^64).
@@ -64,6 +103,7 @@ impl Generator {
         let next = self.recent[0].wrapping_sub(self.recent[37]);
         self.recent.pop_front();
         self.recent.push_back(next);
+        self.steps = (self.steps + 1) % TABLE;
         next
     }
 
@@ -74,13 +114,11 @@ impl Generator {
     }
 
     fn next_word(&mut self) -> u64 {
-        if self.left == 0 {
+        if self.skip_due() {
             for _ in 0..SKIP {
                 self.draw();
             }
-            self.left = RUN;
         }
-        self.left -= 1;
         self.draw()
     }
 
@@ -101,59 +139,30 @@ impl Generator {
     }
 }
 
-/// The 20-digit groups of a digits file. Lines of RAND's file start with a
-/// line number, followed by ten groups of five digits.
-fn groups(text: &str) -> Vec<u128> {
-    let mut digits = String::new();
-    for line in text.lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let from = usize::from(fields.len() == 11);
-        for field in &fields[from..] {
-            digits.extend(field.chars().filter(char::is_ascii_digit));
-        }
-    }
-    digits
-        .as_bytes()
-        .as_chunks::<20>()
-        .0
-        .iter()
-        .filter_map(|group| std::str::from_utf8(group).ok()?.parse().ok())
+/// The hexadecimal numbers of `digits` digits in the C variable that `name`
+/// starts to define.
+fn array(text: &str, name: &str, digits: usize) -> Vec<u64> {
+    let Some((_, body)) = text.split_once(name) else {
+        return Vec::new();
+    };
+    body.split("};")
+        .next()
+        .unwrap_or_default()
+        .split("0x")
+        .skip(1)
+        .filter_map(|n| {
+            let end = n.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(n.len());
+            (end == digits).then(|| u64::from_str_radix(&n[..end], 16).ok())?
+        })
         .collect()
 }
 
-fn is_prime(n: u64) -> bool {
-    let times = |a: u64, b: u64| (u128::from(a) * u128::from(b) % u128::from(n)) as u64;
-    if n < 41 {
-        return [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37].contains(&n);
-    }
-    let twos = (n - 1).trailing_zeros();
-    let odd = (n - 1) >> twos;
-    // These bases decide every 64-bit number.
-    [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
-        .iter()
-        .all(|&base| {
-            let (mut x, mut power, mut e) = (1, base, odd);
-            while e > 0 {
-                if e & 1 == 1 {
-                    x = times(x, power);
-                }
-                power = times(power, power);
-                e >>= 1;
-            }
-            if x == 1 || x == n - 1 {
-                return true;
-            }
-            (1..twos).any(|_| {
-                x = times(x, x);
-                x == n - 1
-            })
-        })
-}
-
-/// What a digits file gives: the default table, and the multiplier and adder
+/// What `zrand.c` gives: the default table, and the multiplier and adder
 /// that scramble seeds.
 pub struct Defaults {
     table: Vec<u64>,
+    /// The state `srand(0)` gives, which is not one made from `table`.
+    start: Generator,
     multiplier: u64,
     adder: u64,
 }
@@ -162,31 +171,41 @@ impl Defaults {
     /// Read the file named by `RCALC_RAND_DIGITS`.
     pub fn load() -> Result<Self, String> {
         let path = std::env::var(DIGITS_VARIABLE)
-            .map_err(|_| format!("rand: set {DIGITS_VARIABLE} to a copy of RAND's digits file"))?;
+            .map_err(|_| format!("rand: set {DIGITS_VARIABLE} to a copy of calc's zrand.c"))?;
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("rand: cannot read {path}: {e}"))?;
         Self::parse(&text)
     }
 
-    /// The first 100 groups below 2^64 are the table. Of those that follow,
-    /// the first two primes that are 5 mod 8 and within 1% and 99% of 2^64
-    /// are the multiplier and the adder.
+    /// The table is `def_subtract`, and `init_s100` holds the start state's
+    /// two tables. The constants are stored as 32-bit halves, the lower first.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let short = || "rand: the digits file is too short".to_string();
-        let mut fitting = groups(text)
-            .into_iter()
-            .filter_map(|g| u64::try_from(g).ok());
-        let table: Vec<u64> = fitting.by_ref().take(TABLE).collect();
-        if table.len() < TABLE {
-            return Err(short());
-        }
-        let margin = u64::MAX / 100;
-        let mut chosen =
-            fitting.filter(|&n| n % 8 == 5 && n > margin && n < u64::MAX - margin && is_prime(n));
+        let constant = |name| match array(text, name, 8)[..] {
+            [low, high] => Some(high << 32 | low),
+            _ => None,
+        };
+        let table = array(text, "def_subtract[SCNT] =", 16);
+        let start = array(text, "RAND init_s100 =", 16);
+        let constants = (constant("a_vec[SHALFS] ="), constant("c_vec[SHALFS] ="));
+        let ((Some(multiplier), Some(adder)), TABLE, FILLED) =
+            (constants, table.len(), start.len())
+        else {
+            return Err(format!(
+                "rand: the file named by {DIGITS_VARIABLE} is not calc's zrand.c"
+            ));
+        };
         Ok(Defaults {
             table,
-            multiplier: chosen.next().ok_or_else(short)?,
-            adder: chosen.next().ok_or_else(short)?,
+            start: Generator {
+                recent: start[..TABLE].iter().copied().collect(),
+                shuffle: start[TABLE..].to_vec(),
+                left: RUN,
+                steps: 0,
+                word: 0,
+                bits: 0,
+            },
+            multiplier,
+            adder,
         })
     }
 
@@ -203,11 +222,14 @@ impl Defaults {
     }
 
     /// The generator for `srand(seed)`; `chunks` are the seed's 64-bit parts,
-    /// lowest first.
-    pub fn seeded(&self, chunks: &[u64]) -> Result<Generator, String> {
+    /// lowest first, and `left` is as in `Generator::new`.
+    pub fn seeded(&self, chunks: &[u64], left: u32) -> Result<Generator, String> {
         use num_bigint::BigUint;
         use num_traits::{ToPrimitive, Zero};
 
+        if chunks.iter().all(|&c| c == 0) {
+            return Ok(self.start.clone());
+        }
         let low = self.scramble(chunks.first().copied().unwrap_or(0));
         let mut table: Vec<u64> = self.table.iter().map(|v| v ^ low).collect();
         let mut rest = chunks
@@ -224,9 +246,12 @@ impl Defaults {
             rest /= ways;
             table.swap(i, j);
         }
-        Generator::new(&table)
+        Generator::new(&table, left)
     }
 }
+
+/// The count to the first skip of a generator that follows no other.
+pub const FIRST_RUN: u32 = RUN;
 
 #[cfg(test)]
 mod tests {
@@ -244,7 +269,7 @@ mod tests {
     fn matches_calc_for_a_given_table() {
         // calc: mat m[100]; m[i] = i+1; srand(m); rand() ...
         let table: Vec<u64> = (1..=100).collect();
-        let mut generator = Generator::new(&table).unwrap();
+        let mut generator = Generator::new(&table, FIRST_RUN).unwrap();
         assert_eq!(
             words(&mut generator, 6),
             [
@@ -259,29 +284,25 @@ mod tests {
     }
 
     #[test]
-    fn takes_table_and_constants_from_a_digits_file() {
-        // Made-up digits: groups too large for the table are passed over.
-        let mut text = String::new();
-        for i in 0..100u64 {
-            text += &format!("{i:020}\n99999999999999999999\n");
-        }
-        // 5 mod 8 and prime; the composite and the small one do not qualify.
-        text += "00000000000000000013\n05000000000000000013\n";
-        text += "07000000000000000013\n02000000000000000221\n";
+    fn takes_table_and_constants_from_the_c_source() {
+        // Laid out as zrand.c, with made-up numbers.
+        let list =
+            |n: u64| -> String { (0..n).map(|i| format!("(FULL)U(0x{i:016x}), ")).collect() };
+        let text = format!(
+            "static const RAND init_s100 = {{\n {{0}},\n {{{}}},\n}};\n\
+             static const FULL def_subtract[SCNT] = {{\n{}\n#else\n0x0001\n}};\n\
+             static const HALF a_vec[SHALFS] = {{(HALF)0x0000000d, (HALF)0x61247fed}};\n\
+             static const HALF c_vec[SHALFS] = {{(HALF)0x000000dd, (HALF)0x1bc16d67}};\n",
+            list(356),
+            list(100)
+        );
         let defaults = Defaults::parse(&text).unwrap();
         assert_eq!(defaults.table, (0..100).collect::<Vec<_>>());
-        assert_eq!(defaults.multiplier, 7000000000000000013);
-        assert_eq!(defaults.adder, 2000000000000000221);
-        // srand(0) uses the table as it is.
-        let plain = Generator::new(&defaults.table).unwrap();
-        assert_eq!(defaults.seeded(&[0]).unwrap(), plain);
-        assert_ne!(defaults.seeded(&[1]).unwrap(), plain);
+        assert_eq!(defaults.multiplier, 0x61247fed0000000d);
+        assert_eq!(defaults.adder, 0x1bc16d67000000dd);
+        let start = defaults.seeded(&[0], 7).unwrap();
+        assert_eq!(start.left(), FIRST_RUN);
+        assert_ne!(defaults.seeded(&[1], FIRST_RUN).unwrap(), start);
         assert!(Defaults::parse("123").is_err());
-    }
-
-    #[test]
-    fn reads_the_digits_file_layout() {
-        let line = "00007   00000 00000  00000 00042  00000 00000  00000 00043  11111 22222\n";
-        assert_eq!(groups(line), [42, 43]);
     }
 }
