@@ -86,7 +86,7 @@ server and web REPL are wrappers around `Interp::eval_render`.
 | `eval.rs` | tree-walking `Interp`: scopes, user functions, control flow |
 | `value.rs` | the `Value` enum and how each value prints |
 | `number.rs` | `Num = BigRational`: parsing, powers, roots, series, rounding. **Start here for precision work** |
-| `calc/` | **LGPL-2.1**, taken from calc: complex functions, logarithm, arctangent, powers, error texts; the check of a command before it runs (`syntax.rs`), what builtins say of wrong arguments (`arguments.rs`), `sort.rs`, and the tables `rand()` starts from (`randtable.rs`) |
+| `calc/` | **LGPL-2.1**, taken from calc: complex functions, logarithm, arctangent, powers, error texts; the check of a command before it runs (`syntax.rs`), what builtins say of wrong arguments (`arguments.rs`), `sort.rs`, the tables `rand()` starts from (`randtable.rs`), what hashes take of the settings (`settings.rs`), and calc's help files, unchanged (`help/`, `help.rs`) |
 | `ratio.rs`, `fixed.rs`, `special.rs` | the `Num` type and its arithmetic; sine, cosine and exponential; special functions |
 | `input.rs` | runs a source command by command: `calc/syntax.rs` checks each first. Standard input |
 | `argcheck.rs` | which numbered error arguments earn |

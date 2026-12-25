@@ -469,30 +469,12 @@ fn dirs_home() -> Option<String> {
 }
 
 fn print_function_help(filter: Option<&str>) {
-    // No argument: show topic list and full catalog
-    let Some(f) = filter else {
-        println!("\nHelp topics: {}", crate::help::TOPICS.join("  "));
-        println!("\nUsage:");
-        println!("  help <topic>  — show topic documentation (e.g. help intro)");
-        println!("  help <name>   — search functions by name (e.g. help sin)");
-        println!(
-            "\nAvailable functions ({} total):\n",
-            crate::builtins::catalog().len()
-        );
-        println!("{:<20} {:<40} Description", "Function", "Signature");
-        println!("{}", "─".repeat(100));
-        for (name, sig, desc) in crate::builtins::catalog() {
-            println!("{:<20} {:<40} {}", name, sig, desc);
-        }
-        println!();
-        return;
+    let name = filter.unwrap_or_default();
+    let missing = match crate::help::find(name) {
+        Ok(text) => return crate::help::page(&text),
+        Err(missing) => missing,
     };
-
-    // Check if it's a known topic first
-    if let Some(text) = crate::help::topic(f) {
-        println!("{}", text);
-        return;
-    }
+    let f = name;
 
     // Not a topic, search functions
     let filter_lower = f.to_ascii_lowercase();
@@ -507,16 +489,7 @@ fn print_function_help(filter: Option<&str>) {
     }
 
     if matches.is_empty() {
-        println!("\n❌ No topic or functions found matching '{}'", f);
-        println!("\n💡 Try one of these topics:");
-        println!("  help intro    — introduction and basic usage");
-        println!("  help usage    — command-line options");
-        println!("  help builtin  — about builtin functions");
-        println!("  help define   — user-defined functions");
-        println!("  help operator — operator table");
-        println!("  help list     — list operations");
-        println!("  help string   — string operations");
-        println!("\nOr search functions: help sin, help list, help string, etc.\n");
+        eprintln!("{missing}");
         return;
     }
 

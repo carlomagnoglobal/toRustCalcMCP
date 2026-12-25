@@ -1,7 +1,7 @@
 //! What a session on the command line reads: the commands it runs, checked as
 //! calc checks them, and standard input, which commands and functions share.
 
-use std::io::{BufRead, Seek};
+use std::io::{BufRead, IsTerminal, Seek};
 
 use crate::builtins;
 use crate::calc::syntax::{self, Known};
@@ -127,11 +127,16 @@ impl Interp {
             }
             self.report(&command);
             if command.errors > 0 {
+                self.declare_failed(command, names);
                 if self.goes_on() {
                     continue;
                 }
                 self.halted = Some(Halt::Reported);
                 return Err("the input is not correct".to_string());
+            }
+            if let Some(topics) = crate::help::asked(&text) {
+                self.help(&topics);
+                continue;
             }
             let result = crate::parser::parse_within(&text, names)
                 // A command is one line, even if it goes on after a `return`.
@@ -143,6 +148,23 @@ impl Interp {
         }
     }
 
+    /// Show calc's help on each topic, through `$PAGER` on a terminal.
+    pub(crate) fn help(&mut self, topics: &[String]) {
+        for topic in topics {
+            match crate::help::find(topic) {
+                Ok(text) => self.show_help(&text),
+                Err(e) => eprintln!("{e}"),
+            }
+        }
+    }
+
+    pub(crate) fn show_help(&mut self, text: &str) {
+        match self.console && std::io::stdout().is_terminal() {
+            true => crate::help::page(text),
+            false => self.emit(text),
+        }
+    }
+
     /// Check a string for `eval` and say what is wrong with it. True if it can
     /// be run.
     pub(crate) fn check_text(&mut self, text: &str) -> bool {
@@ -151,7 +173,11 @@ impl Interp {
         let checked = self.check(&source, &names, true);
         checked.is_none_or(|command| {
             self.report(&command);
-            command.errors == 0
+            if command.errors == 0 {
+                return true;
+            }
+            self.declare_failed(command, &mut StaticNames::default());
+            false
         })
     }
 

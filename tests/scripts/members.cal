@@ -1,0 +1,57 @@
+x = 5; x.p
+obj zz {p}; obj zz o; mat m[3]; l = list(1); a = assoc(); mat q[] = {5}; mat n[2,2]
+5 .p
+x.p
+x.p = 3
+m.p
+l.p
+a.p
+"s".p
+null().p
+o.p
+o.p.p
+(1).p
+ix.p
+error(3).p
+blk(3).p
+o.zzz
+m[]
+q[]
+n[]
+l[]
+a[]
+x[]
+m[] = 3
+static sb = 4; 1 2
+sb
+global gb = 3; 1 2
+gb
+y=1; while (global y > 0) y--;
+y
+2 + local w
+3 + static u = 4
+(global k) = 6; k
+1 + (global v) + 2
+abs(global v)
+(static r)
+print global v
+if (local h) 3
+global v + 1
+define hh(n) { while (local c < n) c++; return c; }
+hh(4)
+define kk(n) { if (static cnt++ > 2) return "many"; return cnt; }
+kk();kk();kk();kk();kk()
+b=(global zq)++; zq
+m[global ix]
+(global a1, 5)
+eval("static s5=4; 1 2")
+s5
+eval("static s6=4; s6")
+eval("obj op {u}; 1 2")
+obj op w; w
+define lost() { static sl=3; obj inner {i1}; 1 2; }
+obj inner ii; ii
+sl
+static mat sm[3]; 1 2
+sm
+quit

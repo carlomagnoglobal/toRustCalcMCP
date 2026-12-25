@@ -110,7 +110,7 @@ fn takes_epsilon(name: &str) -> bool {
 
 fn elementary(name: &str, a: &[Value]) -> Option<String> {
     let upper = name.to_uppercase();
-    if a.get(1).is_some_and(|eps| !is_epsilon(eps)) {
+    if name != "agd" && a.get(1).is_some_and(|eps| !is_epsilon(eps)) {
         // calc names `sech` here.
         let upper = if name == "asech" { "SECH" } else { &upper };
         return Some(format!("E_{upper}_1"));

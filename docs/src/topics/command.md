@@ -1,7 +1,7 @@
 # Commands at the prompt
 
 ```text
-  help [name]         a topic or a builtin
+  help [name]         calc's help on a topic; `help rcalc` lists this port's
   show [kind]         what the session holds; see help show
   read file           run a calc script; read -once runs it only one time
   write file          save the global variables and functions as a script

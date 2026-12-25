@@ -153,6 +153,7 @@ and `s[i]` reads or writes one octet.
 - `read [-once] file` runs a calc script, found along `CALCPATH`, beside the
   script reading it or in the current directory (`.cal` is added if missing). This
   works over MCP too, which can already run `system()`.
+- `help NAME` shows calc's own help on 390 topics; `help rcalc` lists this port's.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
 - **About 500 builtin names**: calc's 350 and the port's own.
@@ -224,7 +225,7 @@ own on top. [`BACKLOG.md`](BACKLOG.md) lists where it still differs.
 This port's own code is released under the [MIT License](LICENSE).
 
 The original [`calc`](https://github.com/lcn2/calc) is licensed under LGPL-2.1,
-and the MIT License does not cover it. [`src/calc/`](src/calc/) holds code and
-error messages taken from calc and is under LGPL-2.1 (see
+and the MIT License does not cover it. [`src/calc/`](src/calc/) holds code,
+error messages and help files taken from calc and is under LGPL-2.1 (see
 `src/calc/COPYING-LGPL`), so the crate as a whole is `MIT AND LGPL-2.1-only`.
 calc's test suite, in `tests/upstream/`, keeps calc's licenses too.

@@ -34,9 +34,9 @@ MIT License above covers this port's own code only. It does not relicense calc,
 or anything copied or derived from calc's source code, which stays under
 LGPL-2.1:
 
-- src/calc/ holds code translated from calc, and calc's error messages. It is
-  under LGPL-2.1 (see src/calc/COPYING-LGPL). The programs built here include
-  it, so whoever passes them on must also meet the LGPL's terms for that part.
+- src/calc/ holds code translated from calc, its error messages and its help
+  files. It is under LGPL-2.1 (see src/calc/COPYING-LGPL). The programs built
+  here include it, so whoever passes them on must also meet the LGPL's terms for that part.
 - tests/upstream/ holds calc's own test files, which keep their licenses (see
   tests/upstream/README.md).
  This project is not

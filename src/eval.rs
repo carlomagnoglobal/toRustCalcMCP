@@ -3,7 +3,7 @@
 use crate::block;
 use crate::builtins;
 use crate::calc;
-use crate::calc::arguments::{self, Shape};
+use crate::calc::arguments::{self, Shape, NO_ELEMENTS};
 use crate::config::Config;
 use crate::errors;
 use crate::input::{Octet, Source};
@@ -47,7 +47,7 @@ fn child<'a>(
 ) -> Result<(&'a mut Value, usize), String> {
     let shape = Shape::of(value.bare_ref());
     find_child(value, step, used, create).map_err(|message| match step {
-        Access::Member(_) => message,
+        Access::Member(..) => message,
         _ if message == NO_ELEMENT => message,
         Access::Flat(at) => shape.no_position(*at),
         Access::Index(all) => shape.no_element(all, used),
@@ -92,6 +92,9 @@ fn find_child<'a>(
                 0,
             ))
         }
+        (Value::List(_), Access::Index(all)) if all.is_empty() => {
+            Err("list has only one dimension".to_string())
+        }
         (Value::List(items), Access::Index(all)) => {
             let at = from_end(all[used].position()?, items.len())?;
             let used = used + 1;
@@ -117,12 +120,21 @@ fn find_child<'a>(
             let at = usize::try_from(*i).map_err(|_| out_of_bounds())?;
             Ok((o.values.get_mut(at).ok_or_else(out_of_bounds)?, 0))
         }
-        (Value::Object(o), Access::Member(name)) => {
+        (Value::Object(o), Access::Member(name, _)) => {
             let at = o.kind.fields.iter().position(|f| f == name);
             let at = at.ok_or_else(|| format!("obj {} has no member {name}", o.kind.name))?;
             Ok((&mut o.values[at], 0))
         }
-        (_, Access::Member(name)) => Err(format!("no member {name}: not an object")),
+        // As in calc, a name leads to the element that has its number.
+        (Value::Matrix(m), Access::Member(_, number)) => {
+            let element = Rc::make_mut(m).data.get_mut(*number);
+            Ok((element.ok_or("Non-existent element for matrix")?, 0))
+        }
+        (Value::List(items), Access::Member(_, number)) => {
+            let element = items.get_mut(*number);
+            Ok((element.ok_or("Index out of bounds for list")?, 0))
+        }
+        (_, Access::Member(..)) => Err(NO_ELEMENTS.to_string()),
         _ => Err(String::new()),
     }
 }
@@ -204,6 +216,7 @@ fn octet_index(step: &Access, shape: Shape, size: usize) -> Result<usize, String
         // calc has no such index; here it counts the octets too.
         Access::Flat(i) => (Ok(*i), shape.no_element(&[], 0)),
         Access::Index(all) if all.len() == 1 => (all[0].position(), shape.no_element(all, 0)),
+        Access::Member(..) => return Err(NO_ELEMENTS.to_string()),
         _ => return Err("only one index leads to an octet".to_string()),
     };
     let at = at.ok().and_then(|at| usize::try_from(at).ok());
@@ -661,6 +674,22 @@ impl Interp {
 
     /// `static a, b = 1`: in a function the values last between calls and
     /// are initialised once; outside one they hide the globals.
+    /// Make what a command with errors declares all the same.
+    pub(crate) fn declare_failed(
+        &mut self,
+        command: crate::calc::syntax::Command,
+        names: &mut crate::parser::StaticNames,
+    ) {
+        for name in command.statics {
+            let hidden = names.hide(&name);
+            self.global_vars.insert(hidden, Value::Number(Num::zero()));
+        }
+        for (name, fields) in command.objects {
+            // One that is known already stays as it is.
+            let _ = self.eval(&Expr::ObjDef(name, fields));
+        }
+    }
+
     fn declare_static(&mut self, names: &[(String, Option<Expr>)]) -> Result<(), String> {
         for (name, init) in names {
             let in_function = self.frames.last_mut().map(|frame| {
@@ -1625,15 +1654,13 @@ impl Interp {
                     let index = self.eval(i)?;
                     values.push(Atom::from_value(&index)?);
                 }
-                if values.is_empty() {
-                    // `m[]` is the element of a matrix without dimensions.
-                    (base, Access::Flat(0))
-                } else {
-                    (base, Access::Index(values))
-                }
+                (base, Access::Index(values))
             }
             Expr::Flat(base, index) => (base, Access::Flat(self.index_value(index)?)),
-            Expr::Member(base, name) => (base, Access::Member(name.clone())),
+            Expr::Member(base, name) => {
+                let number = self.compiled.number(name);
+                (base, Access::Member(name.clone(), number))
+            }
             _ => return Err("not something that can be assigned to".to_string()),
         };
         let mut place = self.resolve(base)?;
@@ -2298,6 +2325,9 @@ impl Interp {
                             fields: fields.clone(),
                         };
                         self.obj_types.insert(name.clone(), Rc::new(kind));
+                        for field in fields {
+                            self.compiled.number(field);
+                        }
                     }
                 }
                 Ok(Value::Null)
@@ -2367,6 +2397,14 @@ impl Interp {
                     self.put(&place, Value::Null)?;
                 }
                 Ok(Value::Null)
+            }
+            // An octet of a block or string is not hashed as a number.
+            Expr::Call(name, args)
+                if matches!(name.as_str(), "hash" | "sha1")
+                    && args.iter().any(|a| matches!(a, Expr::Index(..)))
+                    && self.function(name).is_none() =>
+            {
+                self.hash_places(name, args)
             }
             // `strcpy` and `strncpy` change the string they copy into.
             Expr::Call(name, args)
@@ -2668,13 +2706,8 @@ impl Interp {
                 Ok(Value::Null)
             }
             Expr::Help(name) => {
-                let entry = builtins::catalog().iter().find(|(known, ..)| known == name);
-                let text = match (crate::help::topic(name), entry) {
-                    (Some(text), _) => text.to_string(),
-                    (None, Some((_, usage, about))) => format!("{usage}\n    {about}"),
-                    (None, None) => return Err(format!("help: nothing on {name}")),
-                };
-                self.emit(&(text + "\n"));
+                let text = crate::help::find(name)?;
+                self.show_help(&text);
                 Ok(Value::Null)
             }
             // A check has warned about it already, as calc does.
@@ -3067,6 +3100,47 @@ impl Interp {
         Ok(Value::Null)
     }
 
+    /// `hash(..)` and `sha1(..)` where octets may be among the arguments.
+    fn hash_places(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
+        let mut values = Vec::new();
+        for arg in args {
+            let place = match matches!(arg, Expr::Index(..)) && is_place(arg) {
+                true => self.resolve(arg)?,
+                false => {
+                    values.push((self.eval(arg)?, false));
+                    continue;
+                }
+            };
+            let octet = self.is_octet(&place);
+            let value = absent_is_null(self.load_raw(&place, false))?;
+            values.push((value.bare(), octet));
+        }
+        let octet = |v: &Value| match v {
+            Value::Number(n) => n.numer().to_u8().unwrap_or(0),
+            _ => 0,
+        };
+        if name == "hash" && values.iter().any(|(_, is_octet)| *is_octet) {
+            let hash = values
+                .iter()
+                .fold(crate::assoc::BASIS, |h, (v, is_octet)| match is_octet {
+                    true => crate::assoc::hash_octet(h, octet(v)),
+                    false => crate::assoc::hash(h, v),
+                });
+            return Ok(Value::Number(Num::from_integer(hash.into())));
+        }
+        // To `sha1` it is a string of one.
+        let values: Vec<Value> = values
+            .into_iter()
+            .map(|(v, is_octet)| match is_octet {
+                true => Value::Str(crate::octets::string(&[octet(&v)]).into()),
+                false => v,
+            })
+            .collect();
+        let function = self.builtins[name];
+        builtins::call(self, name, function, &values)
+            .or_else(|message| self.failure(&name.to_uppercase(), &values, message))
+    }
+
     /// `swap(a, b)` exchanges two places.
     fn swap_places(&mut self, args: &[Expr]) -> Result<Value, String> {
         let a = self.resolve(&args[0])?;
@@ -3389,7 +3463,7 @@ impl Interp {
         self.error_count += 1;
         self.last_errno = code;
         if self.error_max >= 0 && self.error_count > self.error_max {
-            return Err(format!("error limit exceeded: {}", errors::name(code)));
+            return Err(crate::calc::arguments::too_many_errors(code));
         }
         Ok(Value::Error(code))
     }
