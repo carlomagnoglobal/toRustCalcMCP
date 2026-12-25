@@ -5001,5 +5001,5 @@ fn test_fscanf_into_variables() {
     );
     let out = render(&code);
     std::fs::remove_file(&path).ok();
-    assert_eq!(out, "2\nab\n12.5\n3\nab|\n3\n~2.33333333333333333333");
+    assert_eq!(out, "2\n\"ab\"\n12.5\n3\n\"ab|\"\n3\n~2.33333333333333333333");
 }
