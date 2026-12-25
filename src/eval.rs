@@ -2194,10 +2194,14 @@ impl Interp {
 
 /// An integer power of a complex number, exactly, by repeated squaring.
 fn complex_pow(base: (Num, Num), exponent: &Num) -> Result<(Num, Num), String> {
+    // The limit is on the digits of the result, about `n` times the base's.
+    let parts = [&base.0, &base.1];
+    let bits = parts.iter().map(|x| x.numer().bits().max(x.denom().bits()));
+    let bits = bits.max().unwrap_or(1).max(1);
     let n = exponent
         .to_integer()
         .to_i64()
-        .filter(|n| n.unsigned_abs() <= 100_000)
+        .filter(|n| n.unsigned_abs().saturating_mul(bits) <= 1 << 22)
         .ok_or("exponent too large for a complex base")?;
     let times =
         |a: &(Num, Num), b: &(Num, Num)| (&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0);

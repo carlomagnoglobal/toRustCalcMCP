@@ -5018,3 +5018,8 @@ fn test_address_of_referred_argument_and_braces_through_a_value() {
         "1\n7\n1"
     );
 }
+
+#[test]
+fn test_large_integer_power_of_a_complex_number() {
+    assert_eq!(render("x = (1+1i)^(2^20); x == 2^(2^19)"), "1");
+}
