@@ -347,6 +347,8 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
             });
             again.collect::<Vec<_>>()
         };
+        // The line, and group, of the last statement that was not a case.
+        let mut at_line = (0, 0);
         for Split {
             ends_function,
             line,
@@ -374,11 +376,28 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
                 if carried {
                     earlier.push((code.clone(), gates.clone()));
                 }
-                group.push(Stmt {
-                    gates,
-                    code,
-                    case: None,
-                });
+                // As in calc, `.` changes once per line, so a line that
+                // assigns several things is run whole.
+                let simple = |c: &str| c.contains('=') && !c.contains(['{', '}']);
+                match group.last_mut() {
+                    Some(last)
+                        if top
+                            && at_line == (line, groups.len())
+                            && last.case.is_none()
+                            && last.gates.is_empty()
+                            && gates.is_empty()
+                            && simple(&last.code)
+                            && (simple(&code) || code == "null()") =>
+                    {
+                        last.code = format!("{}; {code}", last.code);
+                    }
+                    _ => group.push(Stmt {
+                        gates,
+                        code,
+                        case: None,
+                    }),
+                }
+                at_line = (line, groups.len());
                 continue;
             };
             // Identify a case by its label number, which survives line shifts.
