@@ -289,3 +289,7 @@ footer a:hover {
     font: inherit;
     cursor: pointer;
 }
+
+.manuals {
+    margin-bottom: 10px;
+}

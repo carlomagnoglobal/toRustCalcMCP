@@ -20,6 +20,7 @@ pub mod fixed;
 pub mod help;
 pub mod input;
 pub mod lexer;
+pub mod manual;
 pub mod matrix;
 pub mod mcp;
 pub mod number;

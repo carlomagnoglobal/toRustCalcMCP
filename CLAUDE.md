@@ -96,7 +96,8 @@ server and web REPL are wrappers around `Interp::eval_render`.
 | `errors.rs` (`errnames.txt`), `rand.rs`, `blum.rs` | calc's error values; calc's `rand()` and `random()` |
 | `sha1.rs`, `assoc.rs`, `clock.rs`, `custom.rs`, `show.rs` | hash states; associations; times; `custom()`; `show` |
 | `config.rs`, `help.rs` | session settings; help topics |
-| `reference.rs` (`examples.txt`) | every command and function with examples, for `rhelp`, the pages and the man page |
+| `reference.rs` (`examples.txt`) | every command and function with examples, for `rhelp` and the pages |
+| `manual.rs` (`manual.html`) | the manuals of the three programs as man page, HTML and Markdown |
 | `cli.rs`, `mcp.rs`, `main.rs`, `bin_rcalc.rs`, `bin_web.rs` | front-ends |
 
 The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
@@ -137,7 +138,8 @@ The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
    `calc_functions` and the docs in step).
    Give it an example in `src/examples.txt` and run
    `UPDATE_REFERENCE=1 cargo test --test reference`, which writes the results,
-   `docs/functions/`, `docs/commands/` and `docs/man/rcalc.1`. Check the results.
+   `docs/functions/`, `docs/commands/` and `docs/man/`. Check the results. Also
+   run it after changing a topic, `manual.rs`, `mcp.rs` tools or the version.
 4. Add a test in `tests/integration.rs`.
 
 ---

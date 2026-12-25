@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<!-- Made by tests/reference.rs; do not edit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>toRustCalcMCP manual</title>
+<style>
+:root { color-scheme: light dark; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1rem; }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.6 system-ui, sans-serif; }
+a { color: var(--link); }
+.page { display: grid; grid-template-columns: 15rem minmax(0, 1fr); max-width: 72rem; margin: 0 auto; }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 1.5rem 1rem; border-right: 1px solid var(--line); }
+nav ul { list-style: none; margin: 1rem 0 0; padding: 0; }
+nav li a { display: block; padding: .15rem 0; text-decoration: none; }
+.programs a { display: block; font-weight: 600; }
+.programs a[aria-current] { color: var(--ink); text-decoration: none; }
+label { display: block; margin-top: 1rem; font-size: .875rem; color: var(--soft); }
+input { width: 100%; margin-top: .25rem; padding: .4rem .5rem; font: inherit; color: inherit; background: var(--code); border: 1px solid var(--line); border-radius: 4px; }
+main { padding: 1.5rem 2rem 4rem; }
+h1 { margin: 0; line-height: 1.2; }
+h2 { margin: 2.5rem 0 .75rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line); }
+h3 { margin: 1.5rem 0 0; font-size: 1rem; }
+h3 + p { margin: .1rem 0 .5rem; }
+p { max-width: 65ch; }
+.inner { margin-left: 1.5rem; }
+pre, code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; }
+pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(--code); border-radius: 4px; line-height: 1.5; }
+.soft { color: var(--soft); }
+[hidden] { display: none; }
+@media (max-width: 45rem) {
+  .page { display: block; }
+  nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav ul { columns: 2; }
+  main { padding: 1rem; }
+}
+@media print { nav { display: none; } .page { display: block; } }
+</style>
+</head>
+<body>
+<div class="page">
+<nav aria-label="Manual">
+<div class="programs">
+<a href="rcalc.html">rcalc</a>
+<a href="rcalc-web.html">rcalc-web</a>
+<a href="toRustCalcMCP.html" aria-current="page">toRustCalcMCP</a>
+</div>
+<label>Find a word
+<input type="search" id="find" autocomplete="off"></label>
+<p class="soft" id="found" role="status"></p>
+<ul>
+<li><a href="#description">Description</a></li>
+<li><a href="#options">Options</a></li>
+<li><a href="#tools">Tools</a></li>
+<li><a href="#setting-up-a-client">Setting up a client</a></li>
+<li><a href="#protocol">Protocol</a></li>
+<li><a href="#example">Example</a></li>
+<li><a href="#security">Security</a></li>
+<li><a href="#authors">Authors</a></li>
+</ul>
+</nav>
+<main>
+<h1>toRustCalcMCP</h1>
+<p>arbitrary-precision calculator as an MCP server</p>
+<pre>toRustCalcMCP --mcp
+toRustCalcMCP [options] [--] [commands ...]</pre>
+<section id="description">
+<h2>Description</h2>
+<p>With --mcp, toRustCalcMCP is a server of the Model Context Protocol: a program such as an AI assistant starts it and uses the calculator through its tools. The engine is that of rcalc, with exact integers and fractions and calc's language.</p>
+<p>It keeps its variables, functions and settings from one call to the next, until calc_session resets it or it stops.</p>
+</section>
+<section id="options">
+<h2>Options</h2>
+<article>
+<h3><code>--mcp, mcp</code></h3>
+<p>serve MCP on standard input and output until the input ends; other arguments are ignored</p>
+</article>
+<article>
+<h3><code>anything else</code></h3>
+<p>act as rcalc, with the options described in rcalc(1)</p>
+</article>
+</section>
+<section id="tools">
+<h2>Tools</h2>
+<article>
+<h3><code>calc_eval</code></h3>
+<p>Evaluate an arbitrary-precision calc expression (exact rational arithmetic) and return the result.</p>
+<h3 class="inner"><code>digits</code></h3>
+<p class="inner">Decimal digits in real mode (default 20); 1 to 10000</p>
+<h3 class="inner"><code>epsilon</code></h3>
+<p class="inner">Precision target for irrational results</p>
+<h3 class="inner"><code>expression</code></h3>
+<p class="inner">The expression to evaluate; required</p>
+<h3 class="inner"><code>mode</code></h3>
+<p class="inner">Output rendering (default: real); one of real, frac, int, hex, oct, bin, sci, eng</p>
+</article>
+<article>
+<h3><code>calc_config</code></h3>
+<p>Read or update persistent session configuration</p>
+<h3 class="inner"><code>action</code></h3>
+<p class="inner">'get' returns current config; 'set' updates fields; one of get, set; required</p>
+<h3 class="inner"><code>digits</code></h3>
+<p class="inner">Decimal digits in real mode (default 20); 1 to 10000</p>
+<h3 class="inner"><code>epsilon</code></h3>
+<p class="inner">Precision target for irrational results</p>
+<h3 class="inner"><code>ibase</code></h3>
+<p class="inner">Input base (2-36); 2 to 36</p>
+<h3 class="inner"><code>mode</code></h3>
+<p class="inner">Output rendering (default: real); one of real, frac, int, hex, oct, bin, sci, eng</p>
+<h3 class="inner"><code>obase</code></h3>
+<p class="inner">Output base (2-36); 2 to 36</p>
+</article>
+<article>
+<h3><code>calc_functions</code></h3>
+<p>List available builtin functions, optionally filtered</p>
+<h3 class="inner"><code>filter</code></h3>
+<p class="inner">Optional case-insensitive substring filter</p>
+</article>
+<article>
+<h3><code>calc_session</code></h3>
+<p>Reset session or get session state</p>
+<h3 class="inner"><code>action</code></h3>
+<p class="inner">'reset' clears all variables and restores defaults; 'state' shows current session info; one of reset, state; required</p>
+</article>
+</section>
+<section id="setting-up-a-client">
+<h2>Setting up a client</h2>
+<p>Most clients read a JSON file that says how to start each server. Give the full path if the program is not in PATH:</p>
+<pre>{
+  &quot;mcpServers&quot;: {
+    &quot;calc&quot;: {
+      &quot;command&quot;: &quot;toRustCalcMCP&quot;,
+      &quot;args&quot;: [&quot;--mcp&quot;]
+    }
+  }
+}</pre>
+</section>
+<section id="protocol">
+<h2>Protocol</h2>
+<p>Messages are JSON-RPC 2.0, one to a line. The methods are initialize, ping, tools/list and tools/call. A message without an id gets no answer, and an unknown method gives error -32601.</p>
+<p>A result has the text and the same as structuredContent. A mistake in an expression is not an error of the protocol: the result has isError set and the text says what is wrong.</p>
+</section>
+<section id="example">
+<h2>Example</h2>
+<pre>$ echo '{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;tools/call&quot;,&quot;params&quot;:
+  {&quot;name&quot;:&quot;calc_eval&quot;,&quot;arguments&quot;:{&quot;expression&quot;:&quot;2^100&quot;}}}' |
+  tr -d '\n' | toRustCalcMCP --mcp</pre>
+</section>
+<section id="security">
+<h2>Security</h2>
+<p>calc's language can read and write files and run programs, and so can whoever calls calc_eval, with the rights of the user who runs the server. Connect only clients that may do that.</p>
+</section>
+<section id="authors">
+<h2>Authors</h2>
+<pre>calc was first written by David I. Bell. Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work. Others are named in calc's own
+help credit. calc is under LGPL-2.1: https://github.com/lcn2/calc
+
+This port is separate Rust code under the MIT License, except for the parts
+taken from calc in src/calc/, which are under calc's LGPL 2.1.</pre>
+</section>
+<p class="soft">toRustCalcMCP 0.9.0. <a href="https://github.com/carlomagnoglobal/toRustCalcMCP">https://github.com/carlomagnoglobal/toRustCalcMCP</a></p>
+</main>
+</div>
+<script>
+// Show only the entries and sections that hold the word.
+const find = document.getElementById('find');
+find.addEventListener('input', () => {
+  const word = find.value.trim().toLowerCase();
+  const has = (node) => node.textContent.toLowerCase().includes(word);
+  let count = 0;
+  for (const section of document.querySelectorAll('main section')) {
+    const parts = [...section.querySelectorAll('article')];
+    for (const part of parts) part.hidden = !has(part);
+    const left = parts.length ? parts.filter((part) => !part.hidden).length : Number(has(section));
+    section.hidden = left === 0;
+    count += left;
+  }
+  document.getElementById('found').textContent = word ? `${count} found` : '';
+});
+</script>
+</body>
+</html>

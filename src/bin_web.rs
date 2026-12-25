@@ -15,6 +15,7 @@ fn serve() {
     let server = Server::http(format!("127.0.0.1:{}", port)).expect("Failed to bind to port");
 
     println!("rcalc web interface running at: http://localhost:{}", port);
+    println!("Manual: http://localhost:{}/manual/", port);
     println!("Press Ctrl+C to stop.\n");
 
     let interp = Rc::new(RefCell::new(Interp::new()));
@@ -25,6 +26,14 @@ fn serve() {
     }
 }
 
+/// The manual at `/manual/NAME.html`.
+fn manual(path: &str) -> Option<String> {
+    let name = path.strip_prefix("/manual/")?.strip_suffix(".html")?;
+    let manuals = torustcalcmcp::manual::all(torustcalcmcp::reference::entries());
+    let manual = manuals.iter().find(|manual| manual.name == name)?;
+    Some(manual.html())
+}
+
 fn handle_request(mut request: Request, interp: &Rc<RefCell<Interp>>) {
     let path = request.url();
 
@@ -32,6 +41,21 @@ fn handle_request(mut request: Request, interp: &Rc<RefCell<Interp>>) {
         ("GET", "/") => {
             let html = include_str!("../web/index.html");
             let response = Response::from_string(html).with_header(
+                tiny_http::Header::from_bytes(
+                    &b"Content-Type"[..],
+                    &b"text/html; charset=utf-8"[..],
+                )
+                .unwrap(),
+            );
+            let _ = request.respond(response);
+        }
+        ("GET", "/manual" | "/manual/") => {
+            let to = tiny_http::Header::from_bytes(&b"Location"[..], &b"/manual/rcalc.html"[..]);
+            let response = Response::from_string("").with_status_code(302);
+            let _ = request.respond(response.with_header(to.unwrap()));
+        }
+        ("GET", path) if manual(path).is_some() => {
+            let response = Response::from_string(manual(path).unwrap_or_default()).with_header(
                 tiny_http::Header::from_bytes(
                     &b"Content-Type"[..],
                     &b"text/html; charset=utf-8"[..],

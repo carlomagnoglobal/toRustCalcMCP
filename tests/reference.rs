@@ -75,7 +75,12 @@ fn test_examples_and_their_pages() {
 
     let mut pages: BTreeMap<PathBuf, String> = BTreeMap::new();
     pages.insert(file, reference::source(&entries));
-    pages.insert(root.join("docs/man/rcalc.1"), reference::man(&entries));
+    for manual in torustcalcmcp::manual::all(&entries) {
+        let path = |kind: &str| root.join(format!("docs/man/{}.{kind}", manual.name));
+        pages.insert(path("1"), manual.roff());
+        pages.insert(path("md"), manual.markdown());
+        pages.insert(path("html"), manual.html());
+    }
     for commands in [true, false] {
         let folder = root.join(if commands {
             "docs/commands"

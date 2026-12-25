@@ -1,0 +1,139 @@
+.\" Made by tests/reference.rs; do not edit.
+.TH TORUSTCALCMCP 1 "" "toRustCalcMCP 0.9.0" "User Commands"
+.SH NAME
+toRustCalcMCP \- arbitrary\-precision calculator as an MCP server
+.SH SYNOPSIS
+.nf
+toRustCalcMCP \-\-mcp
+toRustCalcMCP [options] [\-\-] [commands ...]
+.fi
+.SH "DESCRIPTION"
+.PP
+With \-\-mcp, toRustCalcMCP is a server of the Model Context Protocol: a program such as an AI assistant starts it and uses the calculator through its tools. The engine is that of rcalc, with exact integers and fractions and calc's language.
+.PP
+It keeps its variables, functions and settings from one call to the next, until calc_session resets it or it stops.
+.SH "OPTIONS"
+.TP
+.B \-\-mcp, mcp
+serve MCP on standard input and output until the input ends; other arguments are ignored
+.TP
+.B anything else
+act as rcalc, with the options described in rcalc(1)
+.SH "TOOLS"
+.TP
+.B calc_eval
+Evaluate an arbitrary\-precision calc expression (exact rational arithmetic) and return the result.
+.RS
+.TP
+.B digits
+Decimal digits in real mode (default 20); 1 to 10000
+.RE
+.RS
+.TP
+.B epsilon
+Precision target for irrational results
+.RE
+.RS
+.TP
+.B expression
+The expression to evaluate; required
+.RE
+.RS
+.TP
+.B mode
+Output rendering (default: real); one of real, frac, int, hex, oct, bin, sci, eng
+.RE
+.TP
+.B calc_config
+Read or update persistent session configuration
+.RS
+.TP
+.B action
+\&'get' returns current config; 'set' updates fields; one of get, set; required
+.RE
+.RS
+.TP
+.B digits
+Decimal digits in real mode (default 20); 1 to 10000
+.RE
+.RS
+.TP
+.B epsilon
+Precision target for irrational results
+.RE
+.RS
+.TP
+.B ibase
+Input base (2\-36); 2 to 36
+.RE
+.RS
+.TP
+.B mode
+Output rendering (default: real); one of real, frac, int, hex, oct, bin, sci, eng
+.RE
+.RS
+.TP
+.B obase
+Output base (2\-36); 2 to 36
+.RE
+.TP
+.B calc_functions
+List available builtin functions, optionally filtered
+.RS
+.TP
+.B filter
+Optional case\-insensitive substring filter
+.RE
+.TP
+.B calc_session
+Reset session or get session state
+.RS
+.TP
+.B action
+\&'reset' clears all variables and restores defaults; 'state' shows current session info; one of reset, state; required
+.RE
+.SH "SETTING UP A CLIENT"
+.PP
+Most clients read a JSON file that says how to start each server. Give the full path if the program is not in PATH:
+.PP
+.nf
+{
+  "mcpServers": {
+    "calc": {
+      "command": "toRustCalcMCP",
+      "args": ["\-\-mcp"]
+    }
+  }
+}
+.fi
+.SH "PROTOCOL"
+.PP
+Messages are JSON\-RPC 2.0, one to a line. The methods are initialize, ping, tools/list and tools/call. A message without an id gets no answer, and an unknown method gives error \-32601.
+.PP
+A result has the text and the same as structuredContent. A mistake in an expression is not an error of the protocol: the result has isError set and the text says what is wrong.
+.SH "EXAMPLE"
+.PP
+.nf
+$ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":
+  {"name":"calc_eval","arguments":{"expression":"2^100"}}}' |
+  tr \-d '\en' | toRustCalcMCP \-\-mcp
+.fi
+.SH "SECURITY"
+.PP
+calc's language can read and write files and run programs, and so can whoever calls calc_eval, with the rights of the user who runs the server. Connect only clients that may do that.
+.SH "AUTHORS"
+.PP
+.nf
+calc was first written by David I. Bell. Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work. Others are named in calc's own
+help credit. calc is under LGPL\-2.1: https://github.com/lcn2/calc
+
+This port is separate Rust code under the MIT License, except for the parts
+taken from calc in src/calc/, which are under calc's LGPL 2.1.
+.fi
+.SH "SEE ALSO"
+.BR rcalc (1),
+.BR rcalc\-web (1),
+.BR calc (1)
+.PP
+https://github.com/carlomagnoglobal/toRustCalcMCP

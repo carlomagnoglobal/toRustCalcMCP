@@ -157,8 +157,13 @@ and `s[i]` reads or writes one octet.
   own, with examples: `rhelp`, `rhelp usage`, `rhelp sin`, or `rhelp prime` to find functions.
   Both work in `rcalc`, the MCP server and `rcalc-web`.
 - Every [function](docs/functions/README.md) and [command](docs/commands/README.md) has
-  a page with examples, and there is a manual page:
-  `install -Dm644 docs/man/rcalc.1 ~/.local/share/man/man1/rcalc.1`, then `man rcalc`.
+  a page with examples.
+- The manuals of `rcalc`, `rcalc-web` and `toRustCalcMCP` come in three forms:
+  - in a browser: `/manual/` of `rcalc-web`, or open `docs/man/rcalc.html`;
+  - Markdown: [rcalc](docs/man/rcalc.md), [rcalc-web](docs/man/rcalc-web.md),
+    [toRustCalcMCP](docs/man/toRustCalcMCP.md);
+  - `man rcalc`, once installed:
+    `install -Dm644 -t ~/.local/share/man/man1 docs/man/*.1`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
 - **About 500 builtin names**: calc's 350 and the port's own.

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<!-- Made by tests/reference.rs; do not edit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rcalc-web manual</title>
+<style>
+:root { color-scheme: light dark; --ink: #1f2933; --soft: #52606d; --paper: #fff; --code: #f3f5f8; --line: #d9dfe6; --link: #1d5fbf; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e4e8ed; --soft: #a3afbc; --paper: #14181d; --code: #1f252c; --line: #333c46; --link: #86b4f5; }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1rem; }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.6 system-ui, sans-serif; }
+a { color: var(--link); }
+.page { display: grid; grid-template-columns: 15rem minmax(0, 1fr); max-width: 72rem; margin: 0 auto; }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 1.5rem 1rem; border-right: 1px solid var(--line); }
+nav ul { list-style: none; margin: 1rem 0 0; padding: 0; }
+nav li a { display: block; padding: .15rem 0; text-decoration: none; }
+.programs a { display: block; font-weight: 600; }
+.programs a[aria-current] { color: var(--ink); text-decoration: none; }
+label { display: block; margin-top: 1rem; font-size: .875rem; color: var(--soft); }
+input { width: 100%; margin-top: .25rem; padding: .4rem .5rem; font: inherit; color: inherit; background: var(--code); border: 1px solid var(--line); border-radius: 4px; }
+main { padding: 1.5rem 2rem 4rem; }
+h1 { margin: 0; line-height: 1.2; }
+h2 { margin: 2.5rem 0 .75rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line); }
+h3 { margin: 1.5rem 0 0; font-size: 1rem; }
+h3 + p { margin: .1rem 0 .5rem; }
+p { max-width: 65ch; }
+.inner { margin-left: 1.5rem; }
+pre, code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; }
+pre { margin: .5rem 0; padding: .75rem 1rem; overflow-x: auto; background: var(--code); border-radius: 4px; line-height: 1.5; }
+.soft { color: var(--soft); }
+[hidden] { display: none; }
+@media (max-width: 45rem) {
+  .page { display: block; }
+  nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav ul { columns: 2; }
+  main { padding: 1rem; }
+}
+@media print { nav { display: none; } .page { display: block; } }
+</style>
+</head>
+<body>
+<div class="page">
+<nav aria-label="Manual">
+<div class="programs">
+<a href="rcalc.html">rcalc</a>
+<a href="rcalc-web.html" aria-current="page">rcalc-web</a>
+<a href="toRustCalcMCP.html">toRustCalcMCP</a>
+</div>
+<label>Find a word
+<input type="search" id="find" autocomplete="off"></label>
+<p class="soft" id="found" role="status"></p>
+<ul>
+<li><a href="#description">Description</a></li>
+<li><a href="#the-page">The page</a></li>
+<li><a href="#addresses">Addresses</a></li>
+<li><a href="#security">Security</a></li>
+<li><a href="#authors">Authors</a></li>
+</ul>
+</nav>
+<main>
+<h1>rcalc-web</h1>
+<p>the calculator rcalc in a web browser</p>
+<pre>rcalc-web</pre>
+<section id="description">
+<h2>Description</h2>
+<p>rcalc-web starts a small web server on this computer and serves a page where calc's language can be typed, with the engine of rcalc behind it. Open http://localhost:8888 in a browser. Ctrl-C stops the server.</p>
+<p>It takes no options and reads no startup files. If port 8888 is in use it stops with an error.</p>
+<p>There is one session: every page that is open shares its variables, functions and settings, and they last until the server stops.</p>
+</section>
+<section id="the-page">
+<h2>The page</h2>
+<article>
+<h3><code>Enter</code></h3>
+<p>run the line</p>
+</article>
+<article>
+<h3><code>Up, Down</code></h3>
+<p>go through the lines that were run before</p>
+</article>
+<article>
+<h3><code>Ctrl-L</code></h3>
+<p>clear what is shown</p>
+</article>
+<article>
+<h3><code>rhelp [name]</code></h3>
+<p>this port's help on a topic, a command or a function, with examples; without a name, the list of topics, which can be clicked on</p>
+</article>
+<article>
+<h3><code>help [name], ? [name]</code></h3>
+<p>calc's own help</p>
+</article>
+<article>
+<h3><code>Help box</code></h3>
+<p>look up a name with rhelp or help without typing the command</p>
+</article>
+<article>
+<h3><code>Manual</code></h3>
+<p>this manual and those of rcalc and toRustCalcMCP</p>
+</article>
+</section>
+<section id="addresses">
+<h2>Addresses</h2>
+<article>
+<h3><code>GET /</code></h3>
+<p>the page</p>
+</article>
+<article>
+<h3><code>GET /manual/</code></h3>
+<p>the manual of rcalc</p>
+</article>
+<article>
+<h3><code>GET /manual/NAME.html</code></h3>
+<p>the manual of rcalc, rcalc-web or toRustCalcMCP</p>
+</article>
+<article>
+<h3><code>POST /api/calc</code></h3>
+<p>run an expression, given as JSON; the answer has success, expression, and result or error</p>
+<pre>$ curl -d '{&quot;expression&quot;: &quot;2^100&quot;}' http://localhost:8888/api/calc
+{&quot;expression&quot;:&quot;2^100&quot;,&quot;result&quot;:&quot;1267650600228229401496703205376&quot;,&quot;success&quot;:true}
+</pre>
+</article>
+</section>
+<section id="security">
+<h2>Security</h2>
+<p>The server listens on 127.0.0.1 only, so other computers cannot reach it. It asks for no password, and calc's language can read and write files and run programs with the rights of whoever started it.</p>
+<p>It does not check which page a request comes from. A web site that is open in a browser on this computer could send it commands. Stop the server when it is not in use.</p>
+</section>
+<section id="authors">
+<h2>Authors</h2>
+<pre>calc was first written by David I. Bell. Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work. Others are named in calc's own
+help credit. calc is under LGPL-2.1: https://github.com/lcn2/calc
+
+This port is separate Rust code under the MIT License, except for the parts
+taken from calc in src/calc/, which are under calc's LGPL 2.1.</pre>
+</section>
+<p class="soft">toRustCalcMCP 0.9.0. <a href="https://github.com/carlomagnoglobal/toRustCalcMCP">https://github.com/carlomagnoglobal/toRustCalcMCP</a></p>
+</main>
+</div>
+<script>
+// Show only the entries and sections that hold the word.
+const find = document.getElementById('find');
+find.addEventListener('input', () => {
+  const word = find.value.trim().toLowerCase();
+  const has = (node) => node.textContent.toLowerCase().includes(word);
+  let count = 0;
+  for (const section of document.querySelectorAll('main section')) {
+    const parts = [...section.querySelectorAll('article')];
+    for (const part of parts) part.hidden = !has(part);
+    const left = parts.length ? parts.filter((part) => !part.hidden).length : Number(has(section));
+    section.hidden = left === 0;
+    count += left;
+  }
+  document.getElementById('found').textContent = word ? `${count} found` : '';
+});
+</script>
+</body>
+</html>

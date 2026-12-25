@@ -1,6 +1,6 @@
 //! Every command and function with its usage and examples. `rhelp` shows them,
-//! and `docs/functions`, `docs/commands` and `docs/man/rcalc.1` are made from
-//! them.
+//! and `docs/functions`, `docs/commands` and the manuals (see `manual.rs`) are
+//! made from them.
 //!
 //! The examples are in `examples.txt`. `= name` begins a function, whose usage
 //! is in `builtins::catalog()`, and `= name | usage | about` a command. `> `
@@ -8,8 +8,6 @@
 //! whose result varies. `tests/reference.rs` runs them all.
 
 use std::sync::OnceLock;
-
-use crate::help;
 
 /// A command or a function.
 pub struct Entry {
@@ -111,7 +109,8 @@ impl Entry {
         format!("{}\n{}", self.brief(), self.session("  > ", "  "))
     }
 
-    fn session(&self, prompt: &str, margin: &str) -> String {
+    /// The examples, each line of input after `prompt`.
+    pub fn session(&self, prompt: &str, margin: &str) -> String {
         let mut text = String::new();
         for example in &self.examples {
             text.push_str(&format!("{prompt}{}\n", example.input));
@@ -200,69 +199,4 @@ pub fn index(entries: &[Entry], commands: bool) -> String {
         }
     }
     text
-}
-
-/// The manual page `rcalc(1)`.
-pub fn man(entries: &[Entry]) -> String {
-    let mut text = format!(
-        ".\\\" Made by tests/reference.rs; do not edit.\n\
-         .TH RCALC 1 \"\" \"toRustCalcMCP {}\" \"User Commands\"\n\
-         .SH NAME\nrcalc \\- arbitrary\\-precision calculator, a Rust port of calc\n\
-         .SH SYNOPSIS\n.B rcalc\n[options] [\\-\\-] [commands ...]\n",
-        env!("CARGO_PKG_VERSION")
-    );
-    let section = |name: &str, heading: &str| {
-        let topic = help::topic(name).unwrap_or_default().trim_start();
-        let body = topic.split_once('\n').map_or("", |(_, body)| body);
-        let body: String = body.trim().lines().map(roff_line).collect();
-        format!(".SH {heading}\n.nf\n{body}.fi\n")
-    };
-    text.push_str(&section("intro", "DESCRIPTION"));
-    text.push_str(&section("usage", "OPTIONS"));
-    for commands in [true, false] {
-        let heading = if commands { "COMMANDS" } else { "FUNCTIONS" };
-        text.push_str(&format!(".SH {heading}\n"));
-        let mut listed: Vec<&Entry> = entries.iter().filter(|e| e.command == commands).collect();
-        if !commands {
-            listed.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        for entry in listed {
-            for (usage, about) in &entry.usages {
-                let (usage, about) = (roff_line(usage), roff_line(about));
-                text.push_str(&format!(".TP\n.B {usage}{about}"));
-            }
-            let session: String = entry.session("> ", "").lines().map(roff_line).collect();
-            text.push_str(&format!(".RS\n.PP\n.nf\n{session}.fi\n.RE\n"));
-        }
-    }
-    let told = [
-        "intro",
-        "usage",
-        "command",
-        "builtin",
-        "environment",
-        "credit",
-    ];
-    for name in help::TOPICS.iter().filter(|name| !told.contains(name)) {
-        let topic = help::topic(name).unwrap_or_default().trim_start();
-        text.push_str(&section(name, topic.lines().next().unwrap_or_default()));
-    }
-    text.push_str(&section("environment", "ENVIRONMENT"));
-    text.push_str(&section("credit", "AUTHORS"));
-    text.push_str(
-        ".SH SEE ALSO\n.BR calc (1),\n.BR bc (1),\n.BR dc (1)\n.PP\n\
-         https://github.com/carlomagnoglobal/toRustCalcMCP\n",
-    );
-    text
-}
-
-/// A line of text for `roff`, to be shown as it is.
-fn roff_line(line: &str) -> String {
-    let line = line.trim_end().replace('\\', "\\e").replace('-', "\\-");
-    let guard = if line.starts_with(['.', '\'']) {
-        "\\&"
-    } else {
-        ""
-    };
-    format!("{guard}{line}\n")
 }
