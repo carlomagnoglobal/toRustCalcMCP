@@ -185,8 +185,11 @@ pub fn sqrt(x: &Num, epsilon: &Num) -> Result<Num, String> {
         _ => x.clone() / Num::from_integer(bi(2)),
     };
     let two = Num::from_integer(bi(2));
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
     for _ in 0..200 {
+        // Each step would otherwise double the digits of the fraction.
         let next = (&g + x / &g) / &two;
+        let next = round_to_epsilon(&next, &work);
         let diff = (&next * &next - x).abs();
         g = next;
         if &diff < epsilon {
@@ -580,17 +583,20 @@ pub fn ilogn(x: &Num, n: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Sine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: sin(x) = sum((-1)^n * x^(2n+1) / (2n+1)!) for n=0..∞
 pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let y = reduce_angle(x, epsilon);
+    // Round as the series goes, or the fractions grow without end.
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
+    let y = round_to_epsilon(&reduce_angle(x, epsilon), &work);
 
     // Taylor series: sin(y) = sum((-1)^n * y^(2n+1) / (2n+1)!)
     let mut result = y.clone();
     let mut term = y.clone();
-    let y_sq = &y * &y;
+    let y_sq = round_to_epsilon(&(&y * &y), &work);
     let neg_y_sq = -&y_sq;
 
     for n in 1..500 {
-        term = &term * &neg_y_sq
+        let next = &term * &neg_y_sq
             / (Num::from_integer(bi(2 * n as i64)) * Num::from_integer(bi(2 * n as i64 + 1)));
+        term = round_to_epsilon(&next, &work);
         result += &term;
         if &term.abs() < epsilon {
             break;
@@ -603,17 +609,20 @@ pub fn sin(x: &Num, epsilon: &Num) -> Result<Num, String> {
 /// Cosine to within `epsilon`, computed via Taylor series with range reduction.
 /// Uses: cos(x) = sum((-1)^n * x^(2n) / (2n)!) for n=0..∞
 pub fn cos(x: &Num, epsilon: &Num) -> Result<Num, String> {
-    let y = reduce_angle(x, epsilon);
+    // Round as the series goes, or the fractions grow without end.
+    let work = epsilon / Num::from_integer(bi(10_000_000_000));
+    let y = round_to_epsilon(&reduce_angle(x, epsilon), &work);
 
     // Taylor series: cos(y) = sum((-1)^n * y^(2n) / (2n)!)
     let mut result = Num::one();
     let mut term = Num::one();
-    let y_sq = &y * &y;
+    let y_sq = round_to_epsilon(&(&y * &y), &work);
     let neg_y_sq = -&y_sq;
 
     for n in 1..500 {
-        term = &term * &neg_y_sq
+        let next = &term * &neg_y_sq
             / (Num::from_integer(bi(2 * n as i64 - 1)) * Num::from_integer(bi(2 * n as i64)));
+        term = round_to_epsilon(&next, &work);
         result += &term;
         if &term.abs() < epsilon {
             break;

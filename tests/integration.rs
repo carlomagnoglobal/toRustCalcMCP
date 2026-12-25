@@ -5048,3 +5048,11 @@ fn test_levels_names_and_saveval() {
     assert_eq!(render("obj pr {one,two} = {1,2}\nprint . .one"), "1");
     assert_eq!(render("x = \"abc\"; sizeof(x) < memsize(x)"), "1");
 }
+
+#[test]
+fn test_complex_as_fractions() {
+    assert_eq!(
+        render("strprintf(\"%r\", -1/2-3/7i); strprintf(\"%r\", 4i/3)"),
+        "\"-1/2+3i/7\"\n\"4i/3\""
+    );
+}

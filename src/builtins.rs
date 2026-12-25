@@ -7379,6 +7379,22 @@ fn format_value(
             let bar = if cfg.fraction_space { " / " } else { "/" };
             format!("{}{bar}{}", x.numer(), x.denom())
         }
+        // Both parts as fractions, so that `%r` can be read back exactly.
+        Value::Complex(re, im) if conversion == 'r' => {
+            // The `i` follows the numerator: `3i/7`.
+            let part = |x: &Num, unit: &str| {
+                let bar = if cfg.fraction_space { " / " } else { "/" };
+                match x.is_integer() {
+                    true => format!("{}{unit}", x.numer()),
+                    false => format!("{}{unit}{bar}{}", x.numer(), x.denom()),
+                }
+            };
+            match (re.is_zero(), im.is_negative()) {
+                (true, _) => part(im, "i"),
+                (false, true) => format!("{}-{}", part(re, ""), part(&-im, "i")),
+                (false, false) => format!("{}+{}", part(re, ""), part(im, "i")),
+            }
+        }
         Value::Number(x) if conversion == 'e' && !x.is_zero() => {
             crate::value::scientific(x, &cfg, 1)
         }
