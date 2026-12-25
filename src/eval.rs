@@ -250,6 +250,8 @@ pub(crate) struct Frame {
     body: Rc<Expr>,
     /// The local holding each argument, for `param`.
     pub(crate) args: Vec<String>,
+    /// Where each argument passed by reference came from, for `&a`.
+    referred: HashMap<String, Place>,
     /// Names this call has declared `static`.
     statics: std::collections::HashSet<String>,
 }
@@ -661,6 +663,12 @@ impl Interp {
         if self.scope_stack.len() >= MAX_CALL_DEPTH {
             return Err("recursion too deep".to_string());
         }
+        let mut referred = HashMap::new();
+        for (param, place, _) in references.iter() {
+            let mut fixed = place.clone();
+            self.fix_root(&mut fixed);
+            referred.insert(param.clone(), fixed);
+        }
         let names = argument_names(params, args.len());
         let passed = args.iter().cloned().chain(std::iter::repeat(Value::Null));
         let local_scope = names.iter().cloned().zip(passed).collect();
@@ -668,6 +676,7 @@ impl Interp {
         self.frames.push(Frame {
             body: body.clone(),
             args: names[..args.len()].to_vec(),
+            referred,
             statics: Default::default(),
         });
         // A failure inside the function is reported, not captured.
@@ -929,9 +938,8 @@ impl Interp {
         Ok(place)
     }
 
-    /// `&x`: the place of `x`, fixed to the variable it names now.
-    fn address(&mut self, e: &Expr) -> Result<Value, String> {
-        let mut place = self.resolve(e)?;
+    /// Name the variable `place` means here, wherever it is then used.
+    fn fix_root(&self, place: &mut Place) {
         if place.root == Root::Current {
             let depth = self.scope_stack.len().checked_sub(1);
             let local = depth.filter(|&d| self.scope_stack[d].contains_key(&place.name));
@@ -940,6 +948,18 @@ impl Interp {
                 None => Root::Global,
             };
         }
+    }
+
+    /// `&x`: the place of `x`, fixed to the variable it names now.
+    fn address(&mut self, e: &Expr) -> Result<Value, String> {
+        let mut place = self.resolve(e)?;
+        let referred = self.frames.last().and_then(|f| f.referred.get(&place.name));
+        if let Some(target) = referred.filter(|_| place.root == Root::Current) {
+            let mut target = target.clone();
+            target.path.extend(place.path);
+            place = target;
+        }
+        self.fix_root(&mut place);
         Ok(Value::Pointer(Box::new(place)))
     }
 
@@ -1261,6 +1281,13 @@ impl Interp {
             }
             Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
             Expr::Store(place, op, rhs) => {
+                // As in calc, `*m = {..}` of what is not a pointer fills a copy.
+                if let (Expr::Deref(inner), Expr::InitList(items)) = (&**place, &**rhs) {
+                    let value = self.eval(inner)?;
+                    if !matches!(value, Value::Pointer(_)) {
+                        return self.initialise(value, items, None);
+                    }
+                }
                 let place = self.resolve(place)?;
                 // The right side is worked out before the old value is read.
                 let mut new = match &**rhs {

@@ -5208,7 +5208,7 @@ fn f_israndom(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 fn f_isconfig(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isconfig", a, 1)?;
-    Ok(Value::boolean(false))
+    Ok(Value::boolean(matches!(a[0], Value::Settings(_))))
 }
 fn f_isobj(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isobj", a, 1)?;

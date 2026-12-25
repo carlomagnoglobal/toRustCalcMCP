@@ -5001,5 +5001,20 @@ fn test_fscanf_into_variables() {
     );
     let out = render(&code);
     std::fs::remove_file(&path).ok();
-    assert_eq!(out, "2\n\"ab\"\n12.5\n3\n\"ab|\"\n3\n~2.33333333333333333333");
+    assert_eq!(
+        out,
+        "2\n\"ab\"\n12.5\n3\n\"ab|\"\n3\n~2.33333333333333333333"
+    );
+}
+
+#[test]
+fn test_address_of_referred_argument_and_braces_through_a_value() {
+    assert_eq!(
+        render("define g(a) = &a; mat A[3] = {1,2,3}; p = &A[1]; g(`A[0]) == &A[0]; g(`*p) == p"),
+        "1\n1"
+    );
+    assert_eq!(
+        render("mat M[2] = {1,2}; B = *M = {7,8}; M[0]; B[0]; isconfig(config(\"all\"))"),
+        "1\n7\n1"
+    );
 }
