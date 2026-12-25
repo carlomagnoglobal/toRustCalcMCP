@@ -10,6 +10,9 @@ use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub enum Value {
+    /// A stored value and the status `protect()` gave it. Only variables and
+    /// elements hold these; `Interp::eval` hands out the value inside.
+    Guarded(Box<(Value, u16)>),
     Number(Num),
     Complex(Num, Num), // real, imaginary
     Str(String),
@@ -108,9 +111,115 @@ impl Atom {
 /// An association, in the order of its indices.
 pub type Assoc = std::collections::BTreeMap<Vec<Atom>, Value>;
 
+/// What `protect()` can forbid; see `help protect`.
+pub mod guard {
+    pub const NO_ASSIGN_TO: u16 = 1;
+    pub const NO_NEW_VALUE: u16 = 2;
+    pub const NO_NEW_TYPE: u16 = 4;
+    pub const NO_ERROR: u16 = 8;
+    pub const NO_COPY_TO: u16 = 16;
+    pub const NO_ASSIGN_FROM: u16 = 64;
+    pub const NO_COPY_FROM: u16 = 128;
+}
+
+/// calc keeps a protection status with each value it stores.
+impl Value {
+    pub fn status(&self) -> u16 {
+        match self {
+            Value::Guarded(inner) => inner.1,
+            _ => 0,
+        }
+    }
+
+    /// The value without its own status; its elements keep theirs.
+    pub fn bare(self) -> Value {
+        match self {
+            Value::Guarded(inner) => inner.0,
+            other => other,
+        }
+    }
+
+    pub fn bare_ref(&self) -> &Value {
+        match self {
+            Value::Guarded(inner) => &inner.0,
+            other => other,
+        }
+    }
+
+    pub fn bare_mut(&mut self) -> &mut Value {
+        match self {
+            Value::Guarded(inner) => &mut inner.0,
+            other => other,
+        }
+    }
+
+    pub fn guarded(self, status: u16) -> Value {
+        match status {
+            0 => self.bare(),
+            _ => Value::Guarded(Box::new((self.bare(), status))),
+        }
+    }
+
+    /// The elements of a value that has some.
+    fn elements_mut(&mut self) -> Vec<&mut Value> {
+        match self.bare_mut() {
+            Value::List(items) => items.iter_mut().collect(),
+            Value::Matrix(m) => m.data.iter_mut().collect(),
+            Value::Object(o) => o.values.iter_mut().collect(),
+            Value::Hash(map) => map.values_mut().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The value without any status, down to its last element.
+    pub fn stripped(self) -> Value {
+        let mut value = self.bare();
+        for slot in value.elements_mut() {
+            *slot = std::mem::replace(slot, Value::Null).stripped();
+        }
+        value
+    }
+
+    /// Change the status as `protect` does, `depth` levels down.
+    pub fn protect(&mut self, change: i32, depth: usize) {
+        let bits = change.unsigned_abs() as u16;
+        let status = match change {
+            0 => 0,
+            1.. => self.status() | bits,
+            _ => self.status() & !bits,
+        };
+        *self = std::mem::replace(self, Value::Null).guarded(status);
+        if depth > 0 {
+            for slot in self.elements_mut() {
+                slot.protect(change, depth - 1);
+            }
+        }
+    }
+
+    /// What `new` becomes when stored over this value, or which protection
+    /// forbids it.
+    pub fn replaced_by(&self, new: Value) -> Result<Value, u16> {
+        let status = self.status();
+        let kind = |v: &Value| std::mem::discriminant(v.bare_ref());
+        let forbids = |bit: u16| status & bit != 0;
+        if forbids(guard::NO_ASSIGN_TO) {
+            Err(guard::NO_ASSIGN_TO)
+        } else if forbids(guard::NO_NEW_VALUE) && *self != new {
+            Err(guard::NO_NEW_VALUE)
+        } else if forbids(guard::NO_NEW_TYPE) && kind(self) != kind(&new) {
+            Err(guard::NO_NEW_TYPE)
+        } else if forbids(guard::NO_ERROR) && matches!(new.bare_ref(), Value::Error(_)) {
+            Err(guard::NO_ERROR)
+        } else {
+            let status = status | new.status();
+            Ok(new.guarded(status))
+        }
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
+        match (self.bare_ref(), other.bare_ref()) {
             (Value::Number(a), Value::Number(b)) => a == b,
             (Value::Complex(ar, ai), Value::Complex(br, bi)) => ar == br && ai == bi,
             (Value::Str(a), Value::Str(b)) => a == b,
@@ -158,13 +267,15 @@ impl Value {
             Value::Str(s) => s.split('\0').next().unwrap_or_default().to_string(),
             Value::File(fd) => format!("file({fd})"),
             Value::Sha1(_) => "sha1 hash state".to_string(),
-            Value::Matrix(m) => matrix::matrix_text(m, cfg),
+            Value::Matrix(m) => framed(matrix::matrix_text(m, cfg), cfg),
             Value::Object(o) => matrix::object_text(o, cfg),
+            Value::Guarded(inner) => inner.0.render(cfg),
             Value::Null => String::new(),
             Value::Function(_, _) => String::new(), // Functions don't render
             Value::Error(code) => crate::errors::text(*code),
-            Value::List(items) => matrix::list_text(items, cfg),
-            Value::Hash(map) => matrix::assoc_text(map, cfg),
+            Value::List(items) if items.is_empty() => matrix::list_text(items, cfg),
+            Value::List(items) => framed(matrix::list_text(items, cfg), cfg),
+            Value::Hash(map) => framed(matrix::assoc_text(map, cfg), cfg),
             Value::Settings(_) => "config state".to_string(),
             Value::Block(b) => b.show(),
             Value::Pointer(_) | Value::Literal(_) => "ptr".to_string(),
@@ -175,6 +286,13 @@ impl Value {
 }
 
 /// One real number in the given display mode.
+fn framed(text: String, cfg: &Config) -> String {
+    match cfg.framed {
+        true => format!("\n{text}\n"),
+        false => text,
+    }
+}
+
 /// calc's `estr`: a value as text that gives it again when evaluated.
 pub fn source_text(value: &Value, cfg: &Config) -> String {
     let exact = Config {

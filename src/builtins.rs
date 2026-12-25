@@ -4154,6 +4154,9 @@ fn f_push(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Pop value from evaluation stack
 fn f_pop(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if a.len() == 1 {
+        return Err("E_POP".to_string());
+    }
     argc("pop", a, 0)?;
     match it.eval_stack.pop() {
         Some(val) => Ok(val),
@@ -5146,7 +5149,8 @@ fn f_isspace(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get type of value
 fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("typeof", a, 1)?;
-    let type_str = match &a[0] {
+    let type_str = match a[0].bare_ref() {
+        Value::Guarded(_) => "guarded", // never outermost here
         Value::Number(_) => "number",
         Value::Complex(_, _) => "complex",
         Value::Str(_) => "string",
@@ -6562,7 +6566,7 @@ fn f_sort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("sort: argument must be list".to_string()),
     };
 
-    items.sort_by(|a, b| match (a, b) {
+    items.sort_by(|a, b| match (a.bare_ref(), b.bare_ref()) {
         (Value::Number(n1), Value::Number(n2)) => n1.cmp(n2),
         (Value::Str(s1), Value::Str(s2)) => s1.cmp(s2),
         (Value::Number(_), Value::Str(_)) => std::cmp::Ordering::Less,
@@ -6573,6 +6577,12 @@ fn f_sort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => std::cmp::Ordering::Equal,
     });
     Ok(Value::List(items))
+}
+
+/// `protect` and its arguments are handled where the variable is known.
+fn f_protect(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc_range("protect", a, 1, 3)?;
+    Err("E_PROTECT_1".to_string())
 }
 
 // Sort list in descending order
@@ -7042,7 +7052,8 @@ fn f_swap(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // test(x): 1 if x is "true" (nonzero / nonempty), else 0
 fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("test", a, 1)?;
-    Ok(Value::boolean(match &a[0] {
+    Ok(Value::boolean(match a[0].bare_ref() {
+        Value::Guarded(_) => false, // never outermost here
         Value::Number(v) => !v.is_zero(),
         Value::Complex(r, i) => !(r.is_zero() && i.is_zero()),
         Value::Str(s) => !s.is_empty(),
@@ -7244,7 +7255,8 @@ fn f_del(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get type name of value
 fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("type", a, 1)?;
-    let type_str = match &a[0] {
+    let type_str = match a[0].bare_ref() {
+        Value::Guarded(_) => "guarded", // never outermost here
         Value::Number(_) => "number",
         Value::Complex(_, _) => "complex",
         Value::Str(_) => "string",
@@ -7338,7 +7350,8 @@ fn storage_size(v: &Value) -> u64 {
         };
         int_size(x.numer()) + denom
     }
-    match v {
+    match v.bare_ref() {
+        Value::Guarded(_) => 0, // never outermost here
         Value::Number(x) => num_size(x),
         Value::Complex(re, im) => num_size(re) + num_size(im),
         Value::Str(s) => s.split('\0').next().map_or(0, str::len) as u64 + 1,
@@ -8860,6 +8873,20 @@ fn through(it: &mut Interp, name: &str, x: Value) -> Result<Value, String> {
 /// Call a builtin. With calc's trailing `eps` argument, the function runs at a
 /// finer precision and its result is rounded to a multiple of `eps`.
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    if !it.protecting {
+        return call_bare(it, name, f, a);
+    }
+    // Only what moves values into or within a list keeps their statuses.
+    let plain = |v: &Value| match name {
+        "list" | "append" | "push" | "insert" => v.clone(),
+        "sort" | "reverse" | "head" | "tail" | "segment" | "join" => v.clone().bare(),
+        _ => v.clone().stripped(),
+    };
+    let a: Vec<Value> = a.iter().map(plain).collect();
+    call_bare(it, name, f, &a)
+}
+
+fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
     // calc gives up on these for a huge imaginary part.
     if let ("tan" | "cot" | "sec" | "csc", Some(Value::Complex(_, im))) = (name, a.first()) {
         if im.abs() > Num::from_integer(BigInt::from(1_000_000_000)) {
@@ -9079,6 +9106,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("estr".to_string(), f_estr as BuiltinFn);
     builtins.insert("prompt".to_string(), f_prompt as BuiltinFn);
     builtins.insert("stoponerror".to_string(), f_stoponerror as BuiltinFn);
+    builtins.insert("protect".to_string(), f_protect as BuiltinFn);
     builtins.insert("isatty".to_string(), f_isatty as BuiltinFn);
     builtins.insert("ungetc".to_string(), f_ungetc as BuiltinFn);
     builtins.insert("cp".to_string(), f_cp as BuiltinFn);
@@ -9697,6 +9725,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "stoponerror",
             "stoponerror([n])",
             "set whether errors end the program",
+        ),
+        (
+            "protect",
+            "protect(x [,status [,depth]])",
+            "the protection status of a variable, or change it",
         ),
         ("isatty", "isatty(fd)", "1 if descriptor is a terminal"),
         ("ungetc", "ungetc(fd)", "push last-read byte back"),

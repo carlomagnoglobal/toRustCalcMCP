@@ -10,9 +10,8 @@ use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
 use crate::place::{Access, Place, Root};
 use crate::scan::{self, Scanned};
-use crate::value::Atom;
-use crate::value::Value;
-use num_traits::{ToPrimitive, Zero};
+use crate::value::{guard, Atom, Value};
+use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -51,7 +50,7 @@ fn child<'a>(
             .filter(|&at| at < len)
             .ok_or_else(out_of_bounds)
     };
-    match (value, step) {
+    match (value.bare_mut(), step) {
         (Value::Matrix(m), Access::Index(all)) => {
             let indices = &all[used..];
             let take = m.dims.len().min(indices.len());
@@ -186,7 +185,7 @@ fn load(value: &mut Value, path: &[Access], create: bool) -> Result<Value, Strin
     let Some((last, rest)) = path.split_last() else {
         return Ok(value.clone());
     };
-    let container = walk(value, rest, create)?;
+    let container = walk(value, rest, create)?.bare_mut();
     if let Value::Block(b) = container {
         let octet = b.get(octet_index(last)?)?;
         return Ok(Value::Number(Num::from_integer(octet.into())));
@@ -342,11 +341,14 @@ pub struct Interp {
     /// Whether `custom()` may be used, as `-C` says.
     pub allow_custom: bool,
     pub custom_registers: Vec<Value>,
-    capturing: u32,              // Depth of places that collect what is printed
-    catching: u32,               // Depth of places where a failure becomes an error value
-    line_open: bool,             // Whether the last output line is unfinished
-    read_done: HashSet<PathBuf>, // Files already read, for `read -once`
-    read_stack: Vec<PathBuf>,    // Directories of the files being read
+    /// Whether `protect` has been used, so that values may have a status.
+    pub(crate) protecting: bool,
+    block_guards: HashMap<usize, u16>, // Statuses of named blocks
+    capturing: u32,                    // Depth of places that collect what is printed
+    catching: u32,                     // Depth of places where a failure becomes an error value
+    line_open: bool,                   // Whether the last output line is unfinished
+    read_done: HashSet<PathBuf>,       // Files already read, for `read -once`
+    read_stack: Vec<PathBuf>,          // Directories of the files being read
     /// Whether values become `.`, which `saveval` sets.
     pub(crate) saving: bool,
     /// How many `eval` calls are running.
@@ -393,6 +395,8 @@ impl Default for Interp {
             stop_on_error: 0,
             allow_custom: false,
             custom_registers: vec![Value::Number(Num::zero()); 32],
+            protecting: false,
+            block_guards: HashMap::new(),
             capturing: 0,
             catching: 0,
             line_open: false,
@@ -407,12 +411,73 @@ impl Default for Interp {
 }
 
 /// The elements a `{..}` initialiser fills.
-fn slots(value: &mut Value) -> Result<&mut Vec<Value>, String> {
-    match value {
-        Value::Matrix(m) => Ok(&mut m.data),
-        Value::Object(o) => Ok(&mut o.values),
-        Value::List(list) => Ok(list),
-        _ => Err("only a matrix, object or list takes {..}".to_string()),
+/// Store the item `at` of `{..}` in `value`, or name calc's error.
+fn set_item(value: &mut Value, at: usize, new: Value) -> Result<(), String> {
+    if value.status() & guard::NO_COPY_TO != 0 {
+        return Err("E_INIT_02".to_string());
+    }
+    let outside = || "E_INIT_03".to_string();
+    match value.bare_mut() {
+        Value::Error(_) => return Err("E_INIT_01".to_string()),
+        Value::Str(text) => {
+            let mut octets = crate::octets::bytes(text);
+            let slot = octets.get_mut(at).ok_or_else(outside)?;
+            *slot = match new.bare_ref() {
+                Value::Str(v) => crate::octets::bytes(v).first().copied().unwrap_or(0),
+                other => block::octet(other)?,
+            };
+            *text = crate::octets::string(&octets);
+            return Ok(());
+        }
+        Value::Block(b) => {
+            let octet = block::octet(new.bare_ref())?;
+            return b.write(at, &[octet]).map_err(|_| outside());
+        }
+        _ => {}
+    }
+    let all = slots(value).ok_or("E_INIT_05")?;
+    let slot = all.get_mut(at).ok_or_else(outside)?;
+    let source = new.status();
+    let new = slot.replaced_by(new).map_err(|forbidden| {
+        let number = match forbidden {
+            guard::NO_ASSIGN_TO => 6,
+            guard::NO_NEW_VALUE => 7,
+            guard::NO_NEW_TYPE => 8,
+            _ => 9,
+        };
+        format!("E_INIT_0{number}")
+    })?;
+    if source & (guard::NO_ASSIGN_FROM | guard::NO_COPY_FROM) != 0 {
+        return Err("E_INIT_10".to_string());
+    }
+    *slot = new;
+    Ok(())
+}
+
+/// calc's error for an assignment that a status forbids.
+fn assign_error(forbidden: u16) -> String {
+    let number = match forbidden {
+        guard::NO_ASSIGN_TO => 5,
+        guard::NO_NEW_VALUE => 7,
+        guard::NO_NEW_TYPE => 8,
+        _ => 9,
+    };
+    format!("E_ASSIGN_{number}")
+}
+
+/// Its error for `x++` and the like, `number` telling what `x` is.
+fn step_error(delta: i8, prefix: bool, number: u8) -> String {
+    let when = if prefix { "PRE" } else { "POST" };
+    let step = if delta > 0 { "INC" } else { "DEC" };
+    format!("E_{when}{step}_{number}")
+}
+
+fn slots(value: &mut Value) -> Option<&mut Vec<Value>> {
+    match value.bare_mut() {
+        Value::Matrix(m) => Some(&mut m.data),
+        Value::Object(o) => Some(&mut o.values),
+        Value::List(list) => Some(list),
+        _ => None,
     }
 }
 
@@ -425,6 +490,7 @@ fn is_assignment(expr: &Expr) -> bool {
         | Expr::Store(..)
         | Expr::PlaceStep(..)
         | Expr::Init(..)
+        | Expr::MatNew(..)
         | Expr::Decl(..)
         | Expr::ObjDef(..)
         // Nor does a loop.
@@ -447,6 +513,11 @@ impl Interp {
 
     // Get a variable from the current scope or parent scopes
     fn get_var(&self, name: &str) -> Option<Value> {
+        self.raw_var(name).map(Value::bare)
+    }
+
+    /// The variable with its status.
+    fn raw_var(&self, name: &str) -> Option<Value> {
         // Only the current function's locals are visible, not the caller's.
         if let Some(v) = self.scope_stack.last().and_then(|s| s.get(name)) {
             return Some(v.clone());
@@ -485,6 +556,17 @@ impl Interp {
         } else {
             self.global_vars.insert(name, value);
         }
+    }
+
+    /// Assign to a variable as far as its status allows.
+    fn assign_var(&mut self, name: &str, value: Value) -> Result<(), String> {
+        let old = self.protecting.then(|| self.raw_var(name)).flatten();
+        let value = match old {
+            Some(old) => old.replaced_by(value).map_err(assign_error)?,
+            None => value,
+        };
+        self.set_var(name.to_string(), value);
+        Ok(())
     }
 
     /// The `static` variable that `name` means in the running call.
@@ -688,11 +770,35 @@ impl Interp {
             (_, Value::Str(text)) => {
                 format!("\"{}\"", text.split('\0').next().unwrap_or_default())
             }
+            (Expr::Print(..), _) => self.show(value)?,
+            (_, Value::File(fd)) => self.file_details(*fd)?,
             _ => self.show(value)?,
         };
         let open = matches!(stmt, Expr::Print(_, Some(_)));
         self.emit(&(text + if open { "" } else { "\n" }));
         Ok(())
+    }
+
+    /// An open file as a statement of its own shows it.
+    fn file_details(&mut self, fd: i64) -> Result<String, String> {
+        let name = self.show(&Value::File(fd))?;
+        let at = usize::try_from(fd - 3).ok();
+        let file = at.and_then(|at| Some((self.open_files.get(at)?, self.file_modes.get(at)?)));
+        Ok(match (fd, file) {
+            (0, _) => format!("FILE 0 {name} (r)"),
+            (1 | 2, _) => format!("FILE {fd} {name} (w) fileno: {fd}"),
+            (_, Some(((path, position), mode))) if !path.is_empty() => {
+                let mode = match (mode.append, mode.read, mode.write) {
+                    (true, false, _) => "a",
+                    (true, true, _) => "a+",
+                    (_, true, true) => "r+",
+                    (_, true, false) => "r",
+                    _ => "w",
+                };
+                format!("FILE {fd} {name} ({mode}, pos {position}) fileno: {fd}")
+            }
+            _ => format!("FILE {fd} closed"),
+        })
     }
 
     /// The user function of this name, if one is defined.
@@ -706,6 +812,14 @@ impl Interp {
 
     /// The text of a value; an object with a `type_print` function prints itself.
     pub fn show(&mut self, value: &Value) -> Result<String, String> {
+        if self.protecting {
+            let bare = value.clone().stripped();
+            return self.show_bare(&bare);
+        }
+        self.show_bare(value)
+    }
+
+    fn show_bare(&mut self, value: &Value) -> Result<String, String> {
         if matches!(value, Value::Object(_)) {
             let before = std::mem::take(&mut self.output);
             let open = std::mem::take(&mut self.line_open);
@@ -721,6 +835,19 @@ impl Interp {
                     _ => printed.join(""),
                 });
             }
+        }
+        // calc prints the name of a file, or nothing once it is closed.
+        if let Value::File(fd) = value {
+            let name = match fd {
+                0 => "(stdin)",
+                1 => "(stdout)",
+                2 => "(stderr)",
+                _ => usize::try_from(fd - 3)
+                    .ok()
+                    .and_then(|at| self.open_files.get(at))
+                    .map_or("", |file| &file.0),
+            };
+            return Ok(format!("\"{name}\""));
         }
         Ok(value.render(&self.cfg))
     }
@@ -758,7 +885,7 @@ impl Interp {
         let result = self.apply_keeping(params, body, args, &mut references)?;
         for (_, place, value) in references {
             if let Some(value) = value {
-                self.store(&place, value)?;
+                self.put(&place, value)?;
             }
         }
         Ok(result)
@@ -803,7 +930,7 @@ impl Interp {
         });
         // A failure inside the function is reported, not captured.
         let catching = std::mem::take(&mut self.catching);
-        let result = self.eval(body);
+        let result = self.eval_raw(body);
         self.catching = catching;
         if let Some(mut locals) = self.scope_stack.pop() {
             for (param, _, value) in references {
@@ -864,25 +991,39 @@ impl Interp {
     /// `quomod(x, y, q, r[, rnd])`: store the quotient and remainder in the
     /// variables `q` and `r`; 1 if the remainder is nonzero.
     fn quomod_into(&mut self, args: &[Expr]) -> Result<Value, String> {
-        let (x, y, q, r, rnd) = match args {
-            [x, y, q, r] if writable(q) && writable(r) => (x, y, q, r, None),
-            [x, y, q, r, rnd] if writable(q) && writable(r) => (x, y, q, r, Some(rnd)),
-            _ => return Err("quomod: expected (x, y, q, r[, rnd])".to_string()),
+        let [x, y, q, r, rest @ ..] = args else {
+            return Err("quomod: expected (x, y, q, r[, rnd])".to_string());
         };
-        let x = self.eval(x)?.as_number()?.clone();
-        let y = self.eval(y)?.as_number()?.clone();
-        let mode = match rnd {
-            Some(e) => {
-                let mode = self.eval(e)?.as_number()?.clone();
-                if !mode.is_integer() {
-                    return Err("quomod: rnd must be an integer".to_string());
+        let (x, y) = (self.eval(x)?, self.eval(y)?);
+        let places = match writable(q) && writable(r) {
+            true => Some((self.resolve(q)?, self.resolve(r)?)),
+            false => None,
+        };
+        let Some((q, r)) = places.filter(|(q, r)| q != r) else {
+            return self.raise_or("E_QUOMOD_1", "quomod: needs two variables");
+        };
+        let mode = match rest {
+            [] => Some(builtins::config_mode(self, "quomod")),
+            [rnd] => match self.eval(rnd)? {
+                Value::Number(n) if n.is_integer() && !n.is_negative() => {
+                    (n.to_integer() & num_bigint::BigInt::from(31)).to_u8()
                 }
-                (mode.to_integer() & num_bigint::BigInt::from(31))
-                    .to_u8()
-                    .ok_or("quomod: bad rnd")?
-            }
-            None => builtins::config_mode(self, "quomod"),
+                _ => None,
+            },
+            _ => return Err("quomod: too many arguments".to_string()),
         };
+        // A variable not set yet counts as null.
+        let mut takes = |place: &Place| {
+            let old = self.load(place, true).unwrap_or(Value::Null);
+            matches!(old, Value::Number(_) | Value::Null)
+        };
+        let fits = takes(&q) && takes(&r);
+        let (Value::Number(x), Value::Number(y), Some(mode), true) = (x, y, mode, fits) else {
+            return self.raise_or("E_QUOMOD_2", "quomod: needs numbers");
+        };
+        if (self.status_at(&q) | self.status_at(&r)) & guard::NO_ASSIGN_TO != 0 {
+            return self.raise_or("E_QUOMOD_3", "quomod: a variable is protected");
+        }
         // calc rounds the quotient by the same rules as `appr`.
         let (quotient, remainder) = if y.is_zero() {
             (Num::zero(), x)
@@ -892,7 +1033,6 @@ impl Interp {
             (quotient, remainder)
         };
         let inexact = !remainder.is_zero();
-        let (q, r) = (self.resolve(q)?, self.resolve(r)?);
         self.store(&q, Value::Number(quotient))?;
         self.store(&r, Value::Number(remainder))?;
         Ok(Value::boolean(inexact))
@@ -900,7 +1040,7 @@ impl Interp {
 
     /// Evaluate a statement inside a block or loop, keeping what it prints.
     fn exec(&mut self, stmt: &Expr) -> Result<Value, String> {
-        let value = self.eval(stmt)?;
+        let value = self.eval_raw(stmt)?;
         if let (Expr::Print(_, open), Value::Str(text)) = (stmt, &value) {
             let end = if open.is_some() { "" } else { "\n" };
             self.emit(&format!("{text}{end}"));
@@ -1125,18 +1265,74 @@ impl Interp {
     /// The element or member at a place, for changing it in place. An octet
     /// of a block is not a value; `load` and `store` handle those.
     pub(crate) fn at(&mut self, place: &Place, create: bool) -> Result<&mut Value, String> {
-        walk(self.root_mut(place)?, &place.path, create)
+        walk(self.root_mut(place)?, &place.path, create).map(Value::bare_mut)
     }
 
     /// The value at a place.
     pub(crate) fn load(&mut self, place: &Place, create: bool) -> Result<Value, String> {
+        self.load_raw(place, create).map(Value::bare)
+    }
+
+    /// The value at a place with its status.
+    fn load_raw(&mut self, place: &Place, create: bool) -> Result<Value, String> {
         load(self.root_mut(place)?, &place.path, create)
     }
 
-    /// Store a value at a place.
+    /// The status that decides what may be stored at a place: an octet has
+    /// that of what it is in.
+    fn status_at(&mut self, place: &Place) -> u16 {
+        if !self.protecting {
+            return 0;
+        }
+        let mut holder = place.clone();
+        if self.is_octet(place) {
+            holder.path.pop();
+        }
+        self.load_raw(&holder, false).map_or(0, |v| v.status())
+    }
+
+    /// Assign to a place as far as its status allows.
     pub(crate) fn store(&mut self, place: &Place, value: Value) -> Result<(), String> {
+        if !self.protecting {
+            return self.put(place, value);
+        }
+        if self.is_octet(place) {
+            let status = self.status_at(place);
+            if status & guard::NO_COPY_TO != 0 {
+                return Err("E_ASSIGN_1".to_string());
+            }
+            if value.status() & guard::NO_COPY_FROM != 0 {
+                return Err("E_ASSIGN_2".to_string());
+            }
+            if status & guard::NO_NEW_VALUE != 0 {
+                let old = self.load(place, false)?;
+                let new = match value.bare_ref() {
+                    Value::Str(v) => crate::octets::bytes(v).first().copied().unwrap_or(0),
+                    other => block::octet(other)?,
+                };
+                if old != Value::Number(Num::from_integer(new.into())) {
+                    return Err("E_ASSIGN_3".to_string());
+                }
+            }
+            return self.put(place, value);
+        }
+        // A new element of an association has no status yet.
+        let old = self.load_raw(place, false).unwrap_or(Value::Null);
+        let value = match old.status() {
+            0 => value,
+            _ => old.replaced_by(value).map_err(assign_error)?,
+        };
+        self.put(place, value)
+    }
+
+    /// Replace what is at a place, status and all.
+    fn put(&mut self, place: &Place, value: Value) -> Result<(), String> {
         if let Some((last, path)) = place.path.split_last() {
-            let container = walk(self.root_mut(place)?, path, true)?;
+            let container = walk(self.root_mut(place)?, path, true)?.bare_mut();
+            let value = match container {
+                Value::Block(_) | Value::Str(_) => value.bare(),
+                _ => value,
+            };
             if let Value::Block(b) = container {
                 return b
                     .write(octet_index(last)?, &[block::octet(&value)?])
@@ -1168,7 +1364,7 @@ impl Interp {
     fn element(&mut self, e: &Expr) -> Result<Value, String> {
         if is_place(e) {
             let place = self.resolve(e)?;
-            return absent_is_null(self.load(&place, false));
+            return absent_is_null(self.load_raw(&place, false));
         }
         // An element of a temporary value, as in `f()[0]`.
         let (base, rest): (&Expr, Expr) = match e {
@@ -1200,34 +1396,36 @@ impl Interp {
         items: &[Option<Expr>],
         into: Option<&Place>,
     ) -> Result<Value, String> {
-        if let Value::Block(b) = &value {
-            for (at, item) in items.iter().enumerate() {
-                if let Some(e) = item {
-                    let octet = block::octet(&self.eval(e)?)?;
-                    b.write(at, &[octet])
-                        .map_err(|_| "too many initialiser values".to_string())?;
-                }
-            }
-            return Ok(value);
-        }
-        if items.len() > slots(&mut value)?.len() {
-            return Err("too many initialiser values".to_string());
-        }
         // Constants cannot see the variable, so need no storing on the way.
         let constant = |item: &Option<Expr>| matches!(item, None | Some(Expr::Number(_)));
         let into = into.filter(|_| !items.iter().all(constant));
+        let fixed = value.status() & guard::NO_COPY_TO != 0;
         for (at, item) in items.iter().enumerate() {
+            let Some(item) = item else { continue };
+            // As in calc, every item is worked out, and one that cannot be
+            // stored only counts as an error.
             let new = match item {
-                Some(Expr::InitList(inner)) => {
-                    let old = std::mem::replace(&mut slots(&mut value)?[at], Value::Null);
-                    self.initialise(old, inner, None)?
+                Expr::InitList(inner) => {
+                    match slots(&mut value).and_then(|all| all.get_mut(at)) {
+                        Some(slot) if !fixed => {
+                            let old = std::mem::replace(slot, Value::Null);
+                            let new = self.initialise(old, inner, None)?;
+                            if let Some(slot) = slots(&mut value).and_then(|a| a.get_mut(at)) {
+                                *slot = new;
+                            }
+                        }
+                        _ => self.note("E_INIT_03")?,
+                    }
+                    continue;
                 }
-                Some(e) => self.eval(e)?,
-                None => continue,
+                other => self.eval_raw(other)?,
             };
-            slots(&mut value)?[at] = new;
+            if let Err(error) = set_item(&mut value, at, new) {
+                self.note(&error)?;
+                continue;
+            }
             if let Some(place) = into {
-                self.store(place, value.clone())?;
+                self.put(place, value.clone())?;
             }
         }
         Ok(value)
@@ -1406,6 +1604,11 @@ impl Interp {
     }
 
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
+        self.eval_raw(e).map(Value::bare)
+    }
+
+    /// The value with the status it is stored with, for where it is copied.
+    fn eval_raw(&mut self, e: &Expr) -> Result<Value, String> {
         match e {
             Expr::Number(s) => {
                 let (digits, imaginary) = match s.strip_suffix('i') {
@@ -1430,23 +1633,36 @@ impl Interp {
             }
             Expr::Str(s) => Ok(Value::Str(s.clone())),
             Expr::Var(name) => self
-                .get_var(name)
+                .raw_var(name)
                 .ok_or_else(|| format!("undefined variable: {name}")),
             Expr::Assign(name, rhs) => {
-                let v = self.catching(|it| match it.own_initialiser(name, rhs) {
+                if let Some(items) = self.own_initialiser(name, rhs) {
                     // `x = {..}` fills `x` as it goes.
-                    Some(items) => {
-                        let place = it.resolve(&Expr::Var(name.clone()))?;
-                        let old = it.load(&place, true)?;
-                        it.initialise(old, items, Some(&place))
-                    }
-                    None => it.eval(rhs),
-                })?;
-                if let Some(result) = self.assign_object(name, &v) {
+                    let place = self.resolve(&Expr::Var(name.clone()))?;
+                    let old = self.load_raw(&place, true)?;
+                    let new = self.catching(|it| it.initialise(old, items, Some(&place)))?;
+                    self.set_var(name.clone(), new.clone());
+                    return Ok(new);
+                }
+                let v = self.catching(|it| it.eval_raw(rhs))?;
+                if let Some(result) = self.assign_object(name, v.bare_ref()) {
                     return result;
                 }
-                self.set_var(name.clone(), v.clone());
-                Ok(v)
+                if v.status() & guard::NO_ASSIGN_FROM != 0 && writable(rhs) {
+                    if self.raw_var(name).is_none() {
+                        // calc makes the variable before it assigns.
+                        self.set_var(name.clone(), Value::Number(Num::zero()));
+                    }
+                    return self.raise_or("E_ASSIGN_6", "the value is protected");
+                }
+                if !self.protecting {
+                    self.set_var(name.clone(), v.clone());
+                    return Ok(v);
+                }
+                match self.assign_var(name, v) {
+                    Ok(()) => Ok(self.raw_var(name).unwrap_or(Value::Null)),
+                    Err(error) => self.raise_or(&error, "the variable is protected"),
+                }
             }
             // `~B[i]` is the character with those bits.
             Expr::Unary(UnOp::BitNot, inner) if self.octet_at(inner).is_some() => {
@@ -1470,20 +1686,41 @@ impl Interp {
                 // The right side is worked out before the old value is read.
                 let mut new = match &**rhs {
                     Expr::InitList(items) => {
-                        let old = self.load(&place, true)?;
-                        self.initialise(old, items, Some(&place))?
+                        let old = self.load_raw(&place, true)?;
+                        let new = self.initialise(old, items, Some(&place))?;
+                        self.put(&place, new.clone())?;
+                        return Ok(new);
                     }
-                    other => self.eval(other)?,
+                    other => self.eval_raw(other)?,
                 };
+                if new.status() & guard::NO_ASSIGN_FROM != 0 && writable(rhs) {
+                    return self.raise_or("E_ASSIGN_6", "the value is protected");
+                }
                 let old = self.load(&place, true)?;
                 if let Some(op) = op {
                     new = self.binary_values(*op, old, new)?;
                 }
-                self.store(&place, new.clone())?;
+                if let Err(error) = self.store(&place, new.clone()) {
+                    return match error.starts_with("E_") {
+                        true => self.raise_or(&error, "the element is protected"),
+                        false => Err(error),
+                    };
+                }
                 Ok(new)
             }
             Expr::PlaceStep(place, delta, prefix) => {
                 let place = self.resolve(place)?;
+                let status = self.status_at(&place);
+                let octet = status != 0 && self.is_octet(&place);
+                let also = if octet {
+                    guard::NO_COPY_TO
+                } else {
+                    guard::NO_ASSIGN_TO
+                };
+                if status & (guard::NO_NEW_VALUE | also) != 0 {
+                    let error = step_error(*delta, *prefix, if octet { 1 } else { 3 });
+                    return self.raise_or(&error, "the element is protected");
+                }
                 let old = self.load(&place, true)?;
                 let new = self.step_value(old.clone(), *delta)?;
                 self.store(&place, new.clone())?;
@@ -1559,13 +1796,27 @@ impl Interp {
             {
                 self.quomod_into(args)
             }
+            Expr::Call(name, args) if name == "protect" && (1..=3).contains(&args.len()) => {
+                self.protect(args)
+            }
+            Expr::Call(name, args) if name == "modify" && args.len() == 2 => {
+                match self.eval_raw(&args[1])? {
+                    // The port's own: a function value gives a new list.
+                    function @ Value::Function(..) => {
+                        let list = self.eval(&args[0])?;
+                        let modify = self.builtins["modify"];
+                        builtins::call(self, name, modify, &[list, function])
+                    }
+                    other => self.modify(args, other.bare()),
+                }
+            }
             // `free(a, b)` frees the values of variables.
             Expr::Call(name, args)
                 if name == "free" && !args.is_empty() && args.iter().all(writable) =>
             {
                 for target in args {
                     let place = self.resolve(target)?;
-                    self.store(&place, Value::Null)?;
+                    self.put(&place, Value::Null)?;
                 }
                 Ok(Value::Null)
             }
@@ -1639,7 +1890,7 @@ impl Interp {
             }
             Expr::AddrOf(target) => self.address(target),
             Expr::Deref(inner) => match self.eval(inner)? {
-                Value::Pointer(place) => self.load(&place, false),
+                Value::Pointer(place) => self.load_raw(&place, false),
                 Value::Literal(value) => Ok(*value),
                 other => Ok(other),
             },
@@ -1657,7 +1908,7 @@ impl Interp {
                 let inspects = matches!(name.as_str(), "iserror" | "errsym" | "strerror");
                 let eval_args = |it: &mut Self| {
                     args.iter()
-                        .map(|a| it.eval(a))
+                        .map(|a| it.eval_raw(a))
                         .collect::<Result<Vec<Value>, String>>()
                 };
                 let argv = match inspects {
@@ -1857,7 +2108,7 @@ impl Interp {
             }
             Expr::Return(value) => {
                 let value = match value {
-                    Some(e) => self.eval(e)?,
+                    Some(e) => self.eval_raw(e)?,
                     None => Value::Null,
                 };
                 self.flow = Some(Flow::Return(value));
@@ -1875,6 +2126,17 @@ impl Interp {
                 let old = self
                     .get_var(name)
                     .ok_or_else(|| format!("undefined variable: {name}"))?;
+                let status = match self.protecting {
+                    true => self.raw_var(name).map_or(0, |v| v.status()),
+                    false => 0,
+                };
+                // calc lets `x++` past a status that forbids assigning.
+                let lax = *delta > 0 && !prefix;
+                let forbidden = guard::NO_NEW_VALUE | if lax { 0 } else { guard::NO_ASSIGN_TO };
+                if status & forbidden != 0 {
+                    let error = step_error(*delta, *prefix, 3);
+                    return self.raise_or(&error, "the variable is protected");
+                }
                 // `x++--` adds nothing.
                 if *delta == 0 {
                     return Ok(old);
@@ -1887,7 +2149,7 @@ impl Interp {
                         self.catching(|it| it.failure(site, std::slice::from_ref(&old), message))?
                     }
                 };
-                self.set_var(name.clone(), new.clone());
+                self.set_var(name.clone(), new.clone().guarded(status));
                 Ok(if *prefix { new } else { old })
             }
             Expr::Print(args, open) => {
@@ -1925,13 +2187,14 @@ impl Interp {
     fn change_list(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
         let mut values = Vec::new();
         for a in &args[1..] {
-            values.push(self.eval(a)?);
+            values.push(self.eval_raw(a)?);
         }
         let place = self.resolve(&args[0])?;
         let Value::List(items) = self.at(&place, false)? else {
             return Err(format!("{name}: not a list"));
         };
         let index = |v: &Value, len: usize| {
+            let v = v.bare_ref();
             let at = v.as_number()?.is_integer().then(|| v.as_number());
             let at = at.transpose()?.and_then(|n| n.numer().to_usize());
             at.filter(|&i| i <= len)
@@ -1980,6 +2243,12 @@ impl Interp {
             places.push(self.resolve(a)?);
         }
         let (reduced, values) = builtins::split_angle(self, name, &argv)?;
+        for place in &places {
+            if self.status_at(place) & guard::NO_ASSIGN_TO != 0 {
+                let error = format!("E_{}_3", name.to_uppercase());
+                return self.raise_or(&error, &format!("{name}: a variable is protected"));
+            }
+        }
         for (place, value) in places.iter().zip(values) {
             self.store(place, Value::Number(value))?;
         }
@@ -2005,23 +2274,149 @@ impl Interp {
         }
         let place = self.resolve(&target)?;
         argv[at] = self.load(&place, false)?;
+        if self.protecting && matches!(name, "copy" | "blkcpy") {
+            let source = args.get(1 - at).filter(|a| writable(a));
+            let source = source.map(|a| self.resolve(a)).transpose()?;
+            let source = source.map_or(0, |a| self.status_at(&a));
+            let blocked = [&argv[1 - at], &argv[at]].map(|v| self.block_status(v));
+            let error = match (source, self.status_at(&place)) {
+                (from, _) if from & guard::NO_COPY_FROM != 0 => "E_COPY_13",
+                (_, to) if to & guard::NO_COPY_TO != 0 => "E_COPY_14",
+                _ if blocked[0] & guard::NO_COPY_FROM != 0 => "E_COPY_15",
+                _ if blocked[1] & guard::NO_COPY_TO != 0 => "E_COPY_16",
+                _ => "",
+            };
+            if !error.is_empty() {
+                return self.raise_or(error, "copy: protected");
+            }
+        }
         match builtins::write_into(self, name, &argv) {
             Ok(changed) => {
-                self.store(&place, changed)?;
+                let status = self.load_raw(&place, false)?.status();
+                self.put(&place, changed.guarded(status))?;
                 Ok(Value::Null)
             }
             Err(message) => self.failure("COPY", &argv, message),
         }
     }
 
+    /// The status of a named block, which all its users share.
+    fn block_status(&self, value: &Value) -> u16 {
+        let number = match value.bare_ref() {
+            Value::Block(b) => b.named.as_ref().map(|named| named.0),
+            _ => None,
+        };
+        let status = number.and_then(|number| self.block_guards.get(&number));
+        status.copied().unwrap_or(0)
+    }
+
+    /// `protect(x)` gives the status of what is stored at `x`;
+    /// `protect(x, change, depth)` changes it.
+    fn protect(&mut self, args: &[Expr]) -> Result<Value, String> {
+        let held = match writable(&args[0]) {
+            true => {
+                let place = self.resolve(&args[0])?;
+                let value = self.load_raw(&place, false)?;
+                Some((place, value))
+            }
+            false => None,
+        };
+        let value = match &held {
+            Some((_, value)) => value.clone(),
+            None => self.eval(&args[0])?,
+        };
+        let named = match value.bare_ref() {
+            Value::Block(b) => b.named.as_ref().map(|named| named.0),
+            _ => None,
+        };
+        let status = match (&held, named) {
+            // calc gives the variable's own status, though it changes the block's.
+            (Some(_), _) => value.status(),
+            (None, Some(_)) => self.block_status(&value),
+            (None, None) => return self.raise_or("E_PROTECT_1", "protect: needs a variable"),
+        };
+        if args.len() == 1 {
+            return Ok(Value::Number(Num::from_integer(status.into())));
+        }
+        let mut whole = |arg: &Expr| -> Result<Option<i64>, String> {
+            Ok(match self.eval(arg)? {
+                Value::Number(n) if n.is_integer() => n.numer().to_i64(),
+                _ => None,
+            })
+        };
+        let change = whole(&args[1])?.filter(|n| n.abs() < 1 << 16);
+        let depth = match args.get(2) {
+            Some(depth) => whole(depth)?.filter(|n| (0..1 << 31).contains(n)),
+            None => Some(0),
+        };
+        let Some(change) = change else {
+            return self.raise_or("E_PROTECT_2", "protect: bad status");
+        };
+        let Some(depth) = depth else {
+            return self.raise_or("E_PROTECT_3", "protect: bad depth");
+        };
+        self.protecting = true;
+        if let Some(number) = named {
+            let mut block = Value::Null.guarded(self.block_status(&value));
+            block.protect(change as i32, 0);
+            self.block_guards.insert(number, block.status());
+        } else if let Some((place, mut value)) = held {
+            value.protect(change as i32, depth as usize);
+            self.put(&place, value)?;
+        }
+        Ok(Value::Null)
+    }
+
+    /// `modify(x, "f")` puts `f` of each element of `x` in its place.
+    fn modify(&mut self, args: &[Expr], function: Value) -> Result<Value, String> {
+        if !writable(&args[0]) {
+            return self.raise_or("E_MODIFY_1", "modify: needs a variable");
+        }
+        let Value::Str(name) = function else {
+            return self.raise_or("E_MODIFY_2", "modify: needs the name of a function");
+        };
+        let place = self.resolve(&args[0])?;
+        let mut value = self.load_raw(&place, false)?;
+        if value.status() & guard::NO_NEW_VALUE != 0 {
+            return self.raise_or("E_MODIFY_3", "modify: the variable is protected");
+        }
+        let Some(function) = self.function(&name) else {
+            return self.raise_or("E_MODIFY_4", "modify: no such function");
+        };
+        let Some(count) = slots(&mut value).map(|all| all.len()) else {
+            return self.raise_or("E_MODIFY_5", "modify: needs a list, matrix or object");
+        };
+        for at in 0..count {
+            let old = slots(&mut value).map_or(Value::Null, |all| all[at].clone());
+            let status = old.status();
+            let new = self.call_value(&function, &[old])?;
+            let status = status | new.status();
+            if let Some(all) = slots(&mut value) {
+                all[at] = new.guarded(status);
+            }
+        }
+        self.put(&place, value)?;
+        Ok(Value::Null)
+    }
+
     /// `swap(a, b)` exchanges two places.
     fn swap_places(&mut self, args: &[Expr]) -> Result<Value, String> {
         let a = self.resolve(&args[0])?;
         let b = self.resolve(&args[1])?;
-        let first = self.load(&a, false)?;
-        let second = self.load(&b, false)?;
-        self.store(&a, second)?;
-        self.store(&b, first)?;
+        let status = self.status_at(&a) | self.status_at(&b);
+        if status != 0 && a != b {
+            let (error, forbidden) = match self.is_octet(&a) && self.is_octet(&b) {
+                true => ("E_SWAP_1", guard::NO_COPY_TO | guard::NO_COPY_FROM),
+                false => ("E_SWAP_2", guard::NO_ASSIGN_TO | guard::NO_ASSIGN_FROM),
+            };
+            if status & forbidden != 0 {
+                return self.raise_or(error, "swap: protected");
+            }
+        }
+        let first = self.load_raw(&a, false)?;
+        let second = self.load_raw(&b, false)?;
+        self.put(&a, second)?;
+        self.put(&b, first)?;
         Ok(Value::Null)
     }
 
@@ -2241,6 +2636,11 @@ impl Interp {
 
     /// The string of the number `e` gave, if `e` reads an octet.
     fn as_character(&mut self, e: &Expr, n: Num) -> Value {
+        // So does `++s[0]`, which gives the octet itself.
+        let e = match e {
+            Expr::PlaceStep(place, _, true) => place,
+            other => other,
+        };
         match (self.octet_at(e), n.to_integer().to_u8()) {
             (Some(_), Some(byte)) => Value::Str(crate::octets::string(&[byte])),
             _ => Value::Number(n),
@@ -2277,6 +2677,17 @@ impl Interp {
         }
     }
 
+    /// Count an error that gives no value.
+    fn note(&mut self, error: &str) -> Result<(), String> {
+        let message = match error {
+            "E_INIT_01" | "E_INIT_05" => "only a matrix, object or list takes {..}",
+            "E_INIT_03" => "too many items in {..}",
+            _ if error.starts_with("E_INIT") => "{..}: protected",
+            other => other,
+        };
+        self.raise_or(error, message).map(|_| ())
+    }
+
     /// Count an error and make its value.
     pub fn raise(&mut self, code: i64) -> Result<Value, String> {
         self.error_count += 1;
@@ -2289,6 +2700,10 @@ impl Interp {
 
     /// Apply an operator other than `&&` and `||` to two values.
     pub fn binary_values(&mut self, op: BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        let (lv, rv) = match self.protecting {
+            true => (lv.stripped(), rv.stripped()),
+            false => (lv, rv),
+        };
         // As in calc, what `1/0` gives is taken for infinite: a number over
         // it, or it to a negative power, is zero.
         let infinite = |v: &Value| matches!(v, Value::Error(10001));

@@ -1662,7 +1662,7 @@ fn test_fopen_write() {
         .eval_render("fopen(\"/tmp/test_calc.txt\", \"w\")")
         .unwrap();
     // The first file opened is descriptor 3
-    assert_eq!(result, "file(3)");
+    assert_eq!(result, "FILE 3 \"/tmp/test_calc.txt\" (w, pos 0) fileno: 3");
 }
 
 #[test]
@@ -4447,6 +4447,57 @@ fn test_values_that_used_to_hang_are_errors() {
     ] {
         assert!(Interp::new().eval_str(src).is_err(), "{src}");
     }
+}
+
+#[test]
+fn test_protect() {
+    // Each result is what calc 2.15.1 gives.
+    for (src, expected) in [
+        (
+            "x = 5; protect(x, 65); print protect(x); protect(x, -1); print protect(x)",
+            "65\n64",
+        ),
+        (
+            "x = 5; protect(x, 1); c = errcount(0); y = iserror(x = 6); print x, errno()",
+            "5 10366",
+        ),
+        (
+            "x = 5; protect(x, 2); e = iserror(x = 5); e = iserror(x = 6); print x, errno()",
+            "5 10368",
+        ),
+        (
+            "x = 5; protect(x, 4); x = 6; e = iserror(x = \"a\"); print x, errno()",
+            "6 10369",
+        ),
+        (
+            "x = 5; protect(x, 1024); y = x; ++y; print protect(y), y",
+            "1024 6",
+        ),
+        (
+            "mat m[2] = {1,2}; protect(m, 4, 1); print protect(m), protect(m[1]), m[0] + m[1]",
+            "4 4 3",
+        ),
+        (
+            "l = list(3,1,2); protect(l[0], 4); s = sort(l); print protect(s[2]), l[0] > 2",
+            "4 1",
+        ),
+        (
+            "s = \"abc\"; protect(s, 16); e = iserror(s[0] = 65); print s, errno()",
+            "abc 10362",
+        ),
+        (
+            "x = 5; protect(x, 1); y = 2; e = iserror(swap(x, y)); print x, y",
+            "5 2",
+        ),
+        (
+            "define dbl(a) = 2 * a; l = list(1,2); modify(l, \"dbl\"); print l[0], l[1]",
+            "2 4",
+        ),
+        ("x = 5; protect(x, 1); protect(x, 0); x = 7; print x", "7"),
+    ] {
+        assert_eq!(render(src), expected, "{src}");
+    }
+    assert!(Interp::new().eval_str("protect(3)").is_err());
 }
 
 #[test]

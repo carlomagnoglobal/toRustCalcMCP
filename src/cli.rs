@@ -326,6 +326,7 @@ pub fn run(cfg: CliConfig, args: Vec<String>) -> Result<i32, String> {
     }
     let mut it = Interp::new();
     it.console = true;
+    it.cfg.framed = true;
     it.allow_custom = cfg.custom;
     if cfg.old_settings {
         it.eval_str("config(\"all\", \"oldstd\");")?;
