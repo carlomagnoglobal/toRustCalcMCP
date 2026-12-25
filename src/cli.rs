@@ -417,13 +417,11 @@ fn repl(session: &mut Session) -> Result<i32, String> {
             continue;
         }
         let _ = rl.add_history_entry(line.trim());
-        if !pending {
-            let mut words = line.trim().splitn(2, char::is_whitespace);
-            if matches!(words.next(), Some("help" | "man" | "?")) {
-                print_function_help(words.next().map(str::trim));
-                continue;
-            }
-        }
+        // `? name` is short for `help name`.
+        let line = match (pending, line.trim_start().strip_prefix('?')) {
+            (false, Some(name)) => format!("help {name}"),
+            _ => line,
+        };
         // `!command` runs a command of the system.
         if let (true, Some(command)) = (!pending, line.trim_start().strip_prefix('!')) {
             let command = match command.trim() {
@@ -466,40 +464,4 @@ fn dirs_home() -> Option<String> {
         return Some(home);
     }
     None
-}
-
-fn print_function_help(filter: Option<&str>) {
-    let name = filter.unwrap_or_default();
-    let missing = match crate::help::find(name) {
-        Ok(text) => return crate::help::page(&text),
-        Err(missing) => missing,
-    };
-    let f = name;
-
-    // Not a topic, search functions
-    let filter_lower = f.to_ascii_lowercase();
-    let mut matches = Vec::new();
-    for (name, sig, desc) in crate::builtins::catalog() {
-        if name.contains(filter_lower.as_str())
-            || sig.contains(filter_lower.as_str())
-            || desc.to_ascii_lowercase().contains(filter_lower.as_str())
-        {
-            matches.push((name, sig, desc));
-        }
-    }
-
-    if matches.is_empty() {
-        eprintln!("{missing}");
-        return;
-    }
-
-    let title = format!("📚 Functions matching '{}' ({} found)", f, matches.len());
-    println!("\n{}\n", title);
-    println!("{:<20} {:<40} Description", "Function", "Signature");
-    println!("{}", "─".repeat(100));
-
-    for (name, sig, desc) in &matches {
-        println!("{:<20} {:<40} {}", name, sig, desc);
-    }
-    println!();
 }

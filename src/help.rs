@@ -1,5 +1,5 @@
 //! Help: calc's own texts (see `calc/help.rs`), and this port's topics, which
-//! `help rcalc` lists.
+//! `rhelp` shows.
 //!
 //! In a topic, a line that starts with `  > ` is input and what follows it is
 //! the output; the tests run them all.
@@ -44,10 +44,7 @@ pub fn find(name: &str) -> Result<String, String> {
         Err(missing) => missing,
     };
     if wanted == "rcalc" {
-        let intro = "This port's own topics; help rcalc/TOPIC shows one:\n\n";
-        let names: Vec<String> = TOPICS.iter().map(|t| format!("  rcalc/{t}\n")).collect();
-        let rest = "\nhelp NAME also knows the functions that only this port has.\n";
-        return Ok(format!("{intro}{}{rest}", names.concat()));
+        return own("");
     }
     if let Some(text) = topic(wanted.strip_prefix("rcalc/").unwrap_or(wanted)) {
         return Ok(format!("{text}\n"));
@@ -57,6 +54,52 @@ pub fn find(name: &str) -> Result<String, String> {
     entry
         .map(|(_, usage, about)| format!("{usage}\n    {about}\n"))
         .ok_or(missing)
+}
+
+/// This port's own help on `name`, as `rhelp` shows it: the function and the
+/// topic of that name, or else the functions that have to do with it.
+pub fn own(name: &str) -> Result<String, String> {
+    let wanted = name.trim();
+    if wanted.is_empty() {
+        let title = |topic: &&str| {
+            let text = self::topic(topic).unwrap_or_default().trim_start();
+            let title = text.lines().next().unwrap_or_default().to_lowercase();
+            format!("  {topic:<13}{}\n", title.replace("mcp", "MCP"))
+        };
+        let topics: String = TOPICS.iter().map(title).collect();
+        return Ok(format!(
+            "This port's own help. rhelp NAME shows a topic or a function:\n\n{topics}\n\
+             rhelp WORD finds the functions about something; help NAME shows calc's help.\n"
+        ));
+    }
+    let catalog = crate::builtins::catalog();
+    let entry = catalog.iter().find(|(known, ..)| *known == wanted);
+    let entry = entry.map(|(_, usage, about)| format!("{usage}\n    {about}\n"));
+    let sign = wanted.chars().all(|c| c.is_ascii_punctuation());
+    let topic = topic(if sign { "operator" } else { wanted }).map(|text| format!("{text}\n"));
+    if entry.is_some() || topic.is_some() {
+        return Ok(entry.into_iter().chain(topic).collect());
+    }
+    let part = wanted.to_lowercase();
+    let found: String = catalog
+        .iter()
+        .filter(|(known, _, about)| known.contains(&part) || about.to_lowercase().contains(&part))
+        .map(|(_, usage, about)| format!("  {usage}\n      {about}\n"))
+        .collect();
+    match found.is_empty() {
+        true => Err(format!("no help on \"{wanted}\"; rhelp lists the topics")),
+        false => Ok(format!("Functions about \"{wanted}\":\n\n{found}")),
+    }
+}
+
+/// Whether `rest`, what follows the word `rhelp`, makes it the command and not
+/// a variable of that name.
+pub fn asks_own(rest: &str, variable: bool) -> bool {
+    let rest = rest.trim_start_matches([' ', '\t']);
+    match rest.chars().next() {
+        None | Some('\n' | ';') => !variable,
+        Some(c) => c.is_alphanumeric() || "_\"'$".contains(c),
+    }
 }
 
 /// Show a text on the terminal, through `$PAGER` as calc does.
@@ -161,9 +204,9 @@ A number that had to be cut short is printed with a leading ~:
 
 Leave with quit, exit or Ctrl-D.
 
-help TOPIC and help NAME show calc's own help; help rcalc lists this port's
-topics, such as this one. show builtin lists every builtin. Start with: help
-rcalc/usage, help rcalc/statement, help rcalc/operator.
+help NAME shows calc's own help. rhelp lists this port's topics, such as this
+one, and rhelp NAME shows one, or a function in short. show builtin lists every
+builtin. Start with: rhelp usage, rhelp statement, rhelp operator.
 "##;
 
 const USAGE: &str = r##"
@@ -208,7 +251,8 @@ See also: help environment, help command, help mcp.
 const COMMAND: &str = r##"
 COMMANDS AT THE PROMPT
 
-  help [name]         a topic or a builtin
+  help [name]         calc's own help on a topic
+  rhelp [name]        this port's help: a topic, a function or a word to find
   show [kind]         what the session holds; see help show
   read file           run a calc script; read -once runs it only one time
   write file          save the global variables and functions as a script

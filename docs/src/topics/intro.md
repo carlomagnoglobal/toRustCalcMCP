@@ -29,7 +29,7 @@ A number that had to be cut short is printed with a leading ~:
 
 Leave with quit, exit or Ctrl-D.
 
-help TOPIC and help NAME show calc's own help; help rcalc lists this port's
-topics, such as this one. show builtin lists every builtin. Start with: help
-rcalc/usage, help rcalc/statement, help rcalc/operator.
+help NAME shows calc's own help. rhelp lists this port's topics, such as this
+one, and rhelp NAME shows one, or a function in short. show builtin lists every
+builtin. Start with: rhelp usage, rhelp statement, rhelp operator.
 ```

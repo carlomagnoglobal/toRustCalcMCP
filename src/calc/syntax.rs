@@ -848,6 +848,17 @@ impl Checker<'_> {
                     self.words();
                     return Ok(true);
                 }
+                // The port's own command.
+                Tok::Symbol(name)
+                    if name == "rhelp"
+                        && crate::help::asks_own(
+                            &self.source[self.at..],
+                            self.known(&name) != Known::Nothing,
+                        ) =>
+                {
+                    self.words();
+                    return Ok(true);
+                }
                 _ => {
                     self.unget();
                     // Errors are counted from here on, as in calc.

@@ -71,7 +71,7 @@ bytes from beyond its string.
   function must declare the variables it assigns; an error ends piped input
   without `-c`; the 21st error value ends the session (`errmax`).
 - `help` shows calc's own help files, through `$PAGER` on a terminal. This port's
-  topics are listed by `help rcalc` and shown by `help rcalc/TOPIC`.
+  own help is shown by `rhelp [NAME]`; a variable may still be called `rhelp`.
 - `m[]` of a matrix with dimensions is an error, as in calc; it gave the first
   element. `x.name` of a matrix or list is the element with that name's number.
 - `config` and `epsilon` take only what calc takes (`epsilon` must be below 1).
