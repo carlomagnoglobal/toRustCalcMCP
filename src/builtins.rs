@@ -3617,10 +3617,18 @@ fn f_fputs(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fputc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fputc", a, 2)?;
     let fd = fd_arg("fputc", a)?;
-    let ch = int(a, 1)?.to_i64().ok_or("fputc: character out of range")?;
-    let byte = (ch & 0xFF) as u8;
+    // As in calc: the first octet of a string, or the last of a number.
+    let byte = match &a[1] {
+        Value::Str(text) => text.bytes().next().unwrap_or(0),
+        Value::Null => 0,
+        Value::Number(n) if n.is_integer() => {
+            let last = n.numer().magnitude() % 256u32;
+            last.to_u8().unwrap_or(0)
+        }
+        _ => return Err("E_FPUTC_2".to_string()),
+    };
     write_file("fputc", it, fd, &[byte])?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(byte as i64))))
+    Ok(Value::Null)
 }
 
 // Seek to position in file
@@ -3749,7 +3757,10 @@ fn f_rename(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Flush a file: writes go straight to it, so nothing is waiting.
 fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("fflush", a, 1)?;
+    argc_range("fflush", a, 0, 1)?;
+    if a.is_empty() {
+        return Ok(Value::Null);
+    }
     let fd = fd_arg("fflush", a)?;
 
     if fd < 3 || (fd as usize) >= it.next_fd as usize {
@@ -3891,9 +3902,7 @@ fn f_fseek(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             new as u64
         }
         _ => {
-            return Err(
-                "fseek: whence must be 0 (SEEK_SET), 1 (SEEK_CUR), or 2 (SEEK_END)".to_string(),
-            )
+            return Err("E_FSEEK_2".to_string());
         }
     };
 

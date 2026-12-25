@@ -1401,7 +1401,9 @@ pub fn system(cmd: &str) -> Result<i32, String> {
     #[cfg(not(target_os = "windows"))]
     {
         match Command::new("sh").arg("-c").arg(cmd).status() {
-            Ok(status) => Ok(status.code().unwrap_or(-1)),
+            // As in calc, the status as the system gives it: 256 times the
+            // exit code, or the signal that ended the command.
+            Ok(status) => Ok(std::os::unix::process::ExitStatusExt::into_raw(status)),
             Err(e) => Err(format!("system: failed to execute: {}", e)),
         }
     }

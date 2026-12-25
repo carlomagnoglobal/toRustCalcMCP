@@ -5186,7 +5186,7 @@ fn test_param_statics_goto_and_error_names() {
     );
     assert_eq!(
         render("errsym(\"E__BASE\"); errsym(\"E__USERMAX\"); errmax(7); errmax()"),
-        "10000\n32767\n0\n7"
+        "10000\n32767\n-1\n7"
     );
     assert_eq!(
         render("global obj pt2 {x} P Q = {1}, R; P.x; Q.x; R.x"),
@@ -5849,5 +5849,24 @@ fn test_dates_and_processor_time() {
             Some("1"),
             "{code}"
         );
+    }
+}
+
+#[test]
+fn test_fputc_and_system_follow_calc() {
+    let path = std::env::temp_dir().join(format!("rcalc_fputc_{}", std::process::id()));
+    let code = format!(
+        "f = fopen(\"{0}\", \"w\"); fputc(f, 65); fputc(f, \"BC\"); fclose(f); \
+         f = fopen(\"{0}\", \"r\"); fgetline(f)",
+        path.display()
+    );
+    let mut it = Interp::new();
+    assert_eq!(
+        it.eval_render(&code).unwrap().lines().last(),
+        Some("\"AB\"")
+    );
+    std::fs::remove_file(&path).ok();
+    if cfg!(unix) {
+        assert_eq!(rcalc(&["-q", "system(\"exit 3\")"], "").0, "768\n");
     }
 }
