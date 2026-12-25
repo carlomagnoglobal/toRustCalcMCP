@@ -123,7 +123,7 @@ fn content(value: &Value) -> Result<Value, String> {
     let octets = |bytes: &[u8]| bytes.iter().map(|b| u64::from(b.count_ones())).sum();
     let count: u64 = match value {
         Value::Number(n) if n.is_integer() => n.numer().magnitude().count_ones(),
-        Value::Str(s) => octets(s.as_bytes()),
+        Value::Str(s) => octets(&crate::octets::bytes(s)),
         Value::Block(b) => octets(&b.bytes()),
         _ => return Err("# cannot count that".to_string()),
     };
@@ -165,6 +165,12 @@ fn load(value: &mut Value, path: &[Access], create: bool) -> Result<Value, Strin
     let container = walk(value, rest, create)?;
     if let Value::Block(b) = container {
         let octet = b.get(octet_index(last)?)?;
+        return Ok(Value::Number(Num::from_integer(octet.into())));
+    }
+    if let Value::Str(s) = container {
+        let octet = *crate::octets::bytes(s)
+            .get(octet_index(last)?)
+            .ok_or("index out of bounds for string")?;
         return Ok(Value::Number(Num::from_integer(octet.into())));
     }
     walk(container, std::slice::from_ref(last), create).map(|v| v.clone())
@@ -848,6 +854,18 @@ impl Interp {
                     .write(octet_index(last)?, &[block::octet(&value)?])
                     .map_err(|_| "index out of bounds for block".to_string());
             }
+            if let Value::Str(s) = container {
+                // A string stores its first octet; a number its low one.
+                let octet = match &value {
+                    Value::Str(v) => crate::octets::bytes(v).first().copied().unwrap_or(0),
+                    other => block::octet(other)?,
+                };
+                let mut out = crate::octets::bytes(s);
+                *out.get_mut(octet_index(last)?)
+                    .ok_or("index out of bounds for string")? = octet;
+                *s = crate::octets::string(&out);
+                return Ok(());
+            }
             *walk(container, std::slice::from_ref(last), true)? = value;
         } else {
             match place.root {
@@ -1060,6 +1078,11 @@ impl Interp {
                 self.set_var(name.clone(), v.clone());
                 Ok(v)
             }
+            // `~B[i]` is the character with those bits.
+            Expr::Unary(UnOp::BitNot, inner) if self.octet_at(inner).is_some() => {
+                let byte = block::octet(&self.eval(inner)?)?;
+                Ok(Value::Str(crate::octets::string(&[!byte])))
+            }
             Expr::Unary(op, inner) => {
                 let v = self.eval(inner)?;
                 self.unary_value(*op, v)
@@ -1163,6 +1186,15 @@ impl Interp {
                 if name == "copy" && matches!(args.len(), 2..=5) && writable(&args[1]) =>
             {
                 self.change_in_place(name, args, 1)
+            }
+            // `setbit(s, n[, v])` changes a string.
+            Expr::Call(name, args)
+                if name == "setbit"
+                    && matches!(args.len(), 2 | 3)
+                    && writable(&args[0])
+                    && matches!(self.eval(&args[0])?, Value::Str(_)) =>
+            {
+                self.change_in_place(name, args, 0)
             }
             // So do `blkcpy(dst, src, ...)` and `poke(dst, ...)`.
             Expr::Call(name, args)
@@ -1491,22 +1523,34 @@ impl Interp {
         Ok(Value::Null)
     }
 
-    /// Where `B[i]` reads from, when `B` is a block: calc's octet, which some
-    /// builtins treat differently from the number it holds. The index must be
-    /// a constant or a variable, so that reading it twice does nothing.
-    fn octet_at(&mut self, e: &Expr) -> Option<(crate::block::Block, usize)> {
-        let (base, index) = match e {
-            Expr::Index(base, index) if index.len() == 1 => (base, &index[0]),
+    /// What `a[i]` or `*p` reads from, when that is an octet of a block or a
+    /// string: calc's octet, which behaves unlike the number it holds. The
+    /// index must be a constant or a variable, so that reading it twice does
+    /// nothing. Gives the block or string and the position.
+    fn octet_at(&mut self, e: &Expr) -> Option<(Value, usize)> {
+        let (holder, at) = match e {
+            Expr::Index(base, index) if index.len() == 1 => {
+                let (Expr::Var(name), Expr::Number(_) | Expr::Var(_)) = (&**base, &index[0]) else {
+                    return None;
+                };
+                let holder = self.get_var(name)?;
+                let at = self.eval(&index[0]).ok()?.as_number().ok()?.to_integer();
+                (holder, at.try_into().ok()?)
+            }
+            Expr::Deref(inner) => {
+                let Expr::Var(name) = &**inner else {
+                    return None;
+                };
+                let Value::Pointer(place) = self.get_var(name)? else {
+                    return None;
+                };
+                let mut whole = (*place).clone();
+                let last = whole.path.pop()?;
+                (self.load(&whole, false).ok()?, octet_index(&last).ok()?)
+            }
             _ => return None,
         };
-        let (Expr::Var(name), Expr::Number(_) | Expr::Var(_)) = (&**base, index) else {
-            return None;
-        };
-        let Some(Value::Block(block)) = self.get_var(name) else {
-            return None;
-        };
-        let at = self.eval(index).ok()?.as_number().ok()?.to_integer();
-        Some((*block, at.try_into().ok()?))
+        matches!(holder, Value::Block(_) | Value::Str(_)).then_some((holder, at))
     }
 
     /// Answer a type test of an octet, or give `printf` the text that starts
@@ -1514,6 +1558,12 @@ impl Interp {
     fn octet_call(&mut self, name: &str, args: &[Expr], argv: &mut [Value]) -> Option<Value> {
         let answer = match name {
             "isoctet" => true,
+            "ord" => {
+                return match args {
+                    [arg] if self.octet_at(arg).is_some() => argv.first().cloned(),
+                    _ => None,
+                }
+            }
             "isint" | "isnum" | "isreal" | "iseven" | "isodd" | "size" => false,
             "printf" | "strprintf" | "fprintf" => {
                 let format = usize::from(name == "fprintf");
@@ -1527,8 +1577,16 @@ impl Interp {
                     if conversion == 'c' {
                         continue;
                     }
-                    if let Some((block, at)) = self.octet_at(arg) {
-                        *value = Value::Str(block.text_from(at));
+                    match self.octet_at(arg) {
+                        Some((Value::Block(block), at)) => {
+                            *value = Value::Str(block.text_from(at));
+                        }
+                        Some((Value::Str(s), at)) => {
+                            let octets = crate::octets::bytes(&s);
+                            let rest = octets.get(at..).unwrap_or_default();
+                            *value = Value::Str(crate::octets::text(rest));
+                        }
+                        _ => {}
                     }
                 }
                 return None;
@@ -1553,9 +1611,21 @@ impl Interp {
             (UnOp::BitNot, Value::Number(n)) if n.is_integer() => {
                 Value::Number(Num::from_integer(-n.to_integer() - 1))
             }
+            (UnOp::BitNot, Value::Str(s)) => {
+                let out: Vec<u8> = crate::octets::bytes(&s).iter().map(|b| !b).collect();
+                Value::Str(crate::octets::string(&out))
+            }
             (UnOp::BitNot, _) => return Err("~ needs an integer".to_string()),
+            (UnOp::Count, v @ Value::Object(_)) => {
+                match matrix::user_op(self, "content", std::slice::from_ref(&v)) {
+                    Some(result) => result?,
+                    None => return Err("no content function for this object".to_string()),
+                }
+            }
             (UnOp::Count, v) => content(&v)?,
             (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
+            (UnOp::Neg, Value::Str(s)) => Value::Str(s.chars().rev().collect()),
+            (UnOp::Pos, v @ Value::Str(_)) => v,
             (UnOp::Neg, Value::Number(n)) => Value::Number(-n),
             (UnOp::Neg, Value::Complex(r, i)) => Value::Complex(-r, -i),
             (UnOp::Neg, Value::Matrix(mut m)) => {
@@ -1588,6 +1658,16 @@ impl Interp {
             };
         }
         let rv = self.eval(r)?;
+        // An octet equals the one-character string that holds it.
+        let (lv, rv) = match (op, lv, rv) {
+            (BinOp::Eq | BinOp::Ne, Value::Number(n), v @ Value::Str(_)) => {
+                (self.as_character(l, n), v)
+            }
+            (BinOp::Eq | BinOp::Ne, v @ Value::Str(_), Value::Number(n)) => {
+                (v, self.as_character(r, n))
+            }
+            (_, lv, rv) => (lv, rv),
+        };
         if self.catching == 0 {
             return self.binary_values(op, lv, rv);
         }
@@ -1608,6 +1688,14 @@ impl Interp {
                 };
                 self.failure(site, &args, message)
             })
+    }
+
+    /// The string of the number `e` gave, if `e` reads an octet.
+    fn as_character(&mut self, e: &Expr, n: Num) -> Value {
+        match (self.octet_at(e), n.to_integer().to_u8()) {
+            (Some(_), Some(byte)) => Value::Str(crate::octets::string(&[byte])),
+            _ => Value::Number(n),
+        }
     }
 
     /// Run `f` so that a failure calc has an error value for yields one.
@@ -1647,11 +1735,10 @@ impl Interp {
         if matches!(lv, Value::Pointer(_)) || matches!(rv, Value::Pointer(_)) {
             return pointer_op(op, &lv, &rv);
         }
-        if let (BinOp::AndNot, Value::Str(a), Value::Str(b)) = (op, &lv, &rv) {
-            // Octet by octet, as sets of bits.
-            let mask = b.bytes().chain(std::iter::repeat(0));
-            let out: Vec<u8> = a.bytes().zip(mask).map(|(x, y)| x & !y).collect();
-            return Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()));
+        if matches!(lv, Value::Str(_)) || matches!(rv, Value::Str(_)) {
+            if let Some(result) = crate::octets::binary(op, &lv, &rv) {
+                return result;
+            }
         }
         if op == BinOp::AbsDiff {
             let difference = self.binary_values(BinOp::Sub, lv, rv)?;

@@ -251,7 +251,8 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
                 id = format!("{id}#{n}");
             }
             group.push(Stmt {
-                code: expr,
+                // As inside `vrfy(...)`: `#x` must not start the line.
+                code: format!("({expr})"),
                 case: Some(id),
             });
         }

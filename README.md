@@ -95,6 +95,10 @@ operator precedence (`-7^2` is `-49`), and `c ? a : b`. `^` with a fractional or
 complex exponent gives the principal value to within epsilon. As in calc, a
 braced function returns nothing unless it says `return`.
 
+Strings take calc's operators: `+` joins, `-` joins the reverse, `*` and `/` by
+a number repeat or cut, `|`, `&`, `~`, `\`, `<<`, `>>` and `#` work on the bits,
+and `s[i]` reads or writes one octet.
+
 - Operators: `+ - * /` (exact), `//` (integer divide), `%` (modulus), `^`/`**`
   (power), comparisons `== != < <= > >=` (yield `1`/`0`), unary `-`/`+`.
 - Results print as in `calc`: a string in quotes (`print` shows it bare), and a
@@ -198,6 +202,8 @@ Without either, `rand()` is the port's own 32-bit generator.
 - The matrix builtins also accept lists of lists, and lists and matrices keep
   negative indices for lists only.
 - `#` starts a comment unless it stands mid-line directly before a value.
+- Octets above 127, as `~"abc"` makes, print as UTF-8 characters; calc writes
+  the raw bytes.
 - Associative arrays list their keys in sorted order.
 - `free*()` are no-ops: nothing is cached, values are computed on demand.
 
@@ -217,7 +223,7 @@ Without either, `rand()` is the port's own 32-bit generator.
 ### Upstream test suite
 
 The original `calc` tests (`regress.cal` and `test*.cal`) are vendored in
-[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,010
+[`tests/upstream/`](tests/upstream/README.md). Of 3,753 `vrfy` assertions, 3,119
 currently pass in a release build, so "parity" here refers to builtin **names**,
 not behaviour or the scripting language.
 

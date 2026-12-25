@@ -99,6 +99,7 @@ pub fn is_true(value: &Value) -> bool {
         Value::Pointer(_) => true,
         Value::Number(n) => !n.is_zero(),
         Value::Null => false,
+        Value::Str(s) => s.chars().any(|c| c != '\0'),
         Value::Matrix(m) => m.data.iter().any(is_true),
         Value::Object(o) => o.values.iter().any(is_true),
         _ => true,
