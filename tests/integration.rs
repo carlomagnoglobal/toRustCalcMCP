@@ -287,7 +287,7 @@ fn test_list_indexing() {
 fn test_list_append() {
     let mut it = Interp::new();
     let result = it
-        .eval_render("x = list(1, 2); y = append(x, 3, 4); size(y)")
+        .eval_render("x = list(1, 2); y = append(x, 3, 4); size(x)")
         .unwrap();
     let lines: Vec<&str> = result.lines().collect();
     assert_eq!(lines[lines.len() - 1], "4");
@@ -4197,10 +4197,11 @@ fn test_last_result_value() {
     assert_eq!(it.eval_render("print .").unwrap(), "");
     it.eval_str("2 + 3; 10").unwrap();
     assert_eq!(it.eval_render(".").unwrap(), "10");
-    // Assignments leave `.` alone, and it changes once a line has run.
+    // Assignments set `.` too, and it changes once a line has run.
     it.eval_str("x = 9").unwrap();
-    assert_eq!(it.eval_render(". + 1; .").unwrap(), "11\n10");
-    assert_eq!(it.eval_render(".").unwrap(), "10");
+    assert_eq!(it.eval_render(". + 1; .").unwrap(), "10\n9");
+    assert_eq!(it.eval_render(".").unwrap(), "9");
+    it.eval_str("x = 10").unwrap();
     it.eval_str(". += 3").unwrap();
     assert_eq!(it.eval_render(".5 + .").unwrap(), "13.5");
 }
@@ -4789,5 +4790,61 @@ fn test_double_pointers_and_stepping() {
     assert_eq!(
         render("B = blk() = {1, 2}; define f(a) = a = 9; y = f(B[0]); B[0]"),
         "9"
+    );
+}
+
+#[test]
+fn test_list_functions_change_their_variable() {
+    // Expected values are calc's.
+    let setup = "x = list(1, 2); y = push(x, 3, 4);";
+    assert_eq!(
+        render(&format!("{setup} size(x); x[0]; pop(x); x[0]")),
+        "4\n4\n4\n3"
+    );
+    assert_eq!(
+        render(&format!("{setup} z = append(x, 9); remove(x); size(x)")),
+        "9\n4"
+    );
+    assert_eq!(
+        render(&format!(
+            "{setup} z = insert(x, 1, 7, 8); delete(x, 1); x[1]"
+        )),
+        "7\n8"
+    );
+}
+
+#[test]
+fn test_dot_poly_and_char() {
+    let mut it = Interp::new();
+    it.eval_str("a = 2").unwrap();
+    assert_eq!(it.eval_render(". == 2").unwrap(), "1");
+    it.eval_str("7").unwrap();
+    it.eval_str("print 9").unwrap();
+    assert_eq!(it.eval_render(".").unwrap(), "7");
+    assert_eq!(
+        render("poly(list(list(1,2,3), list(4,5), 6), 7, 8); poly(list(5,3,2), list(2,3))"),
+        "811\n19"
+    );
+    assert_eq!(render("char(-1) == char(255)"), "1");
+}
+
+#[test]
+fn test_head_tail_join_and_sort_follow_calc() {
+    let d = "d = list(1,2,3,4,5);";
+    assert_eq!(
+        render(&format!(
+            "{d} head(d,-2) == list(2,1); tail(d,-2) == list(5,4); head(d,-9) == list(5,4,3,2,1)"
+        )),
+        "1\n1\n1"
+    );
+    assert_eq!(
+        render(&format!(
+            "{d} join(d, list(9), d) == list(1,2,3,4,5,9,1,2,3,4,5)"
+        )),
+        "1"
+    );
+    assert_eq!(
+        render("sort(list(3,\"a\",1,\"A\",2)) == list(1,2,3,\"A\",\"a\")"),
+        "1"
     );
 }
