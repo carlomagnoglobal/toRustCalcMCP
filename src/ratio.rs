@@ -4,10 +4,262 @@
 //! bit by bit, which takes most of the time of a script that works with
 //! fractions. Lehmer's method does about 30 bits of that at a time.
 
-use num_bigint::{BigInt, BigUint, Sign};
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Rem, Sub, SubAssign};
+use std::rc::{Rc, Weak};
 
-use crate::number::Num;
+use num_bigint::{BigInt, BigUint, Sign};
+use num_rational::BigRational;
+use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
+
+/// An exact fraction. Copies share one number, as in calc, so that an address
+/// can tell a number from another of the same value.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Num(Rc<BigRational>);
+
+thread_local! {
+    /// The numbers 0 and 1, which calc keeps one of each.
+    static ZERO: Num = Num::from(BigRational::zero());
+    static ONE: Num = Num::from(BigRational::one());
+}
+
+impl Num {
+    /// `over / under` in lowest terms; `under` is not zero.
+    pub fn new(over: BigInt, under: BigInt) -> Num {
+        let shared = gcd(&over, &under);
+        let (over, under) = (part(&over, &shared), part(&under, &shared));
+        match under.is_negative() {
+            true => Num::new_raw(-over, -under),
+            false => Num::new_raw(over, under),
+        }
+    }
+
+    /// `over / under`, known to be in lowest terms with a positive `under`.
+    pub fn new_raw(over: BigInt, under: BigInt) -> Num {
+        BigRational::new_raw(over, under).into()
+    }
+
+    pub fn from_integer(n: BigInt) -> Num {
+        BigRational::from_integer(n).into()
+    }
+
+    pub fn from_float(x: f64) -> Option<Num> {
+        BigRational::from_float(x).map(Num::from)
+    }
+
+    pub fn floor(&self) -> Num {
+        self.to_whole(BigRational::floor)
+    }
+
+    pub fn ceil(&self) -> Num {
+        self.to_whole(BigRational::ceil)
+    }
+
+    pub fn trunc(&self) -> Num {
+        self.to_whole(BigRational::trunc)
+    }
+
+    /// The nearest whole number, halves away from zero.
+    pub fn round(&self) -> Num {
+        self.to_whole(BigRational::round)
+    }
+
+    pub fn fract(&self) -> Num {
+        self - &self.trunc()
+    }
+
+    pub fn recip(&self) -> Num {
+        self.0.recip().into()
+    }
+
+    pub fn pow(&self, exponent: i32) -> Num {
+        self.0.pow(exponent).into()
+    }
+
+    pub fn is_integer(&self) -> bool {
+        self.0.is_integer()
+    }
+
+    fn to_whole(&self, how: fn(&BigRational) -> BigRational) -> Num {
+        match self.is_integer() {
+            true => self.clone(),
+            false => how(&self.0).into(),
+        }
+    }
+
+    /// A reference that does not keep the number.
+    pub fn downgrade(&self) -> Weak<BigRational> {
+        Rc::downgrade(&self.0)
+    }
+
+    /// The number of a reference, unless it is gone.
+    pub fn upgrade(reference: &Weak<BigRational>) -> Option<Num> {
+        reference.upgrade().map(Num)
+    }
+}
+
+impl std::ops::Deref for Num {
+    type Target = BigRational;
+    fn deref(&self) -> &BigRational {
+        &self.0
+    }
+}
+
+impl From<BigRational> for Num {
+    fn from(n: BigRational) -> Num {
+        Num(Rc::new(n))
+    }
+}
+
+impl std::fmt::Display for Num {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// `$op` of numbers and references to them, by the function `$by`.
+macro_rules! operator {
+    ($op:ident, $method:ident, $by:path) => {
+        impl $op<&Num> for &Num {
+            type Output = Num;
+            fn $method(self, other: &Num) -> Num {
+                $by(self, other)
+            }
+        }
+        impl $op<Num> for &Num {
+            type Output = Num;
+            fn $method(self, other: Num) -> Num {
+                $by(self, &other)
+            }
+        }
+        impl $op<&Num> for Num {
+            type Output = Num;
+            fn $method(self, other: &Num) -> Num {
+                $by(&self, other)
+            }
+        }
+        impl $op<Num> for Num {
+            type Output = Num;
+            fn $method(self, other: Num) -> Num {
+                $by(&self, &other)
+            }
+        }
+        impl $op<BigInt> for Num {
+            type Output = Num;
+            fn $method(self, other: BigInt) -> Num {
+                $by(&self, &Num::from_integer(other))
+            }
+        }
+        impl $op<&BigInt> for &Num {
+            type Output = Num;
+            fn $method(self, other: &BigInt) -> Num {
+                $by(self, &Num::from_integer(other.clone()))
+            }
+        }
+    };
+}
+operator!(Add, add, add);
+operator!(Sub, sub, sub);
+operator!(Mul, mul, mul);
+operator!(Div, div, div);
+operator!(Rem, rem, remainder);
+
+/// `a op= b`.
+macro_rules! assigning {
+    ($op:ident, $method:ident, $by:path) => {
+        impl $op<&Num> for Num {
+            fn $method(&mut self, other: &Num) {
+                *self = $by(self, other);
+            }
+        }
+        impl $op<Num> for Num {
+            fn $method(&mut self, other: Num) {
+                *self = $by(self, &other);
+            }
+        }
+    };
+}
+assigning!(AddAssign, add_assign, add);
+assigning!(SubAssign, sub_assign, sub);
+assigning!(MulAssign, mul_assign, mul);
+assigning!(DivAssign, div_assign, div);
+
+impl Neg for &Num {
+    type Output = Num;
+    fn neg(self) -> Num {
+        Num::new_raw(-self.numer(), self.denom().clone())
+    }
+}
+
+impl Neg for Num {
+    type Output = Num;
+    fn neg(self) -> Num {
+        -&self
+    }
+}
+
+impl std::iter::Sum for Num {
+    fn sum<I: Iterator<Item = Num>>(all: I) -> Num {
+        all.fold(Num::zero(), |a, b| a + b)
+    }
+}
+
+impl Zero for Num {
+    fn zero() -> Num {
+        ZERO.with(Num::clone)
+    }
+    fn is_zero(&self) -> bool {
+        self.0.is_zero()
+    }
+}
+
+impl One for Num {
+    fn one() -> Num {
+        ONE.with(Num::clone)
+    }
+}
+
+impl num_traits::Num for Num {
+    type FromStrRadixErr = <BigRational as num_traits::Num>::FromStrRadixErr;
+    fn from_str_radix(text: &str, radix: u32) -> Result<Num, Self::FromStrRadixErr> {
+        BigRational::from_str_radix(text, radix).map(Num::from)
+    }
+}
+
+impl Signed for Num {
+    fn abs(&self) -> Num {
+        match self.is_negative() {
+            true => -self,
+            false => self.clone(),
+        }
+    }
+    fn abs_sub(&self, other: &Num) -> Num {
+        match self > other {
+            true => self - other,
+            false => Num::zero(),
+        }
+    }
+    fn signum(&self) -> Num {
+        self.0.signum().into()
+    }
+    fn is_positive(&self) -> bool {
+        self.0.is_positive()
+    }
+    fn is_negative(&self) -> bool {
+        self.0.is_negative()
+    }
+}
+
+impl FromPrimitive for Num {
+    fn from_i64(n: i64) -> Option<Num> {
+        BigRational::from_i64(n).map(Num::from)
+    }
+    fn from_u64(n: u64) -> Option<Num> {
+        BigRational::from_u64(n).map(Num::from)
+    }
+    fn from_f64(n: f64) -> Option<Num> {
+        Num::from_float(n)
+    }
+}
 
 /// The greatest common divisor of two natural numbers.
 fn gcd_natural(a: &BigUint, b: &BigUint) -> BigUint {
@@ -71,9 +323,18 @@ fn part(a: &BigInt, b: &BigInt) -> BigInt {
 }
 
 pub fn add(a: &Num, b: &Num) -> Num {
+    // As in calc, what changes nothing gives the same number.
+    if a.is_zero() || b.is_zero() {
+        return if b.is_zero() { a.clone() } else { b.clone() };
+    }
     let ((n, d), (m, e)) = ((a.numer(), a.denom()), (b.numer(), b.denom()));
     if d.is_one() && e.is_one() {
-        return Num::from_integer(n + m);
+        let sum = n + m;
+        return if sum.is_zero() {
+            Num::zero()
+        } else {
+            Num::from_integer(sum)
+        };
     }
     // Only a factor common to the denominators can be common to the result.
     let common = if d == e { d.clone() } else { gcd(d, e) };
@@ -87,16 +348,22 @@ pub fn add(a: &Num, b: &Num) -> Num {
 }
 
 pub fn sub(a: &Num, b: &Num) -> Num {
-    add(a, &-b)
+    match b.is_zero() {
+        true => a.clone(),
+        false => add(a, &-b),
+    }
 }
 
 pub fn mul(a: &Num, b: &Num) -> Num {
     let ((n, d), (m, e)) = ((a.numer(), a.denom()), (b.numer(), b.denom()));
-    if d.is_one() && e.is_one() {
-        return Num::from_integer(n * m);
-    }
     if n.is_zero() || m.is_zero() {
         return Num::zero();
+    }
+    if a.is_one() || b.is_one() {
+        return if b.is_one() { a.clone() } else { b.clone() };
+    }
+    if d.is_one() && e.is_one() {
+        return Num::from_integer(n * m);
     }
     let (first, second) = (gcd(n, e), gcd(m, d));
     Num::new_raw(
@@ -107,12 +374,21 @@ pub fn mul(a: &Num, b: &Num) -> Num {
 
 /// `a / b`; `b` is not zero.
 pub fn div(a: &Num, b: &Num) -> Num {
+    if a == b {
+        return Num::one();
+    }
     let (n, d) = (b.numer(), b.denom());
     let inverse = match n.is_negative() {
         true => Num::new_raw(-d, -n),
         false => Num::new_raw(d.clone(), n.clone()),
     };
     mul(a, &inverse)
+}
+
+/// What is left of `a` after taking away `b` as often as it fits, with the sign
+/// of `a`.
+fn remainder(a: &Num, b: &Num) -> Num {
+    a - &(&div(a, b).trunc() * b)
 }
 
 #[cfg(test)]
@@ -138,14 +414,15 @@ mod tests {
             let mut fraction = || {
                 let sign = if round % 3 == 0 { -1 } else { 1 };
                 let over = next(round % 300) * &common * sign;
-                Num::new(over, next((round * 7) % 400) * &common)
+                BigRational::new(over, next((round * 7) % 400) * &common)
             };
             let (a, b) = (fraction(), fraction());
+            let (x, y) = (Num::from(a.clone()), Num::from(b.clone()));
             for (ours, theirs) in [
-                (add(&a, &b), &a + &b),
-                (sub(&a, &b), &a - &b),
-                (mul(&a, &b), &a * &b),
-                (div(&a, &b), &a / &b),
+                (add(&x, &y), &a + &b),
+                (sub(&x, &y), &a - &b),
+                (mul(&x, &y), &a * &b),
+                (div(&x, &y), &a / &b),
             ] {
                 assert_eq!(ours.numer(), theirs.numer());
                 assert_eq!(ours.denom(), theirs.denom());

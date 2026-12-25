@@ -11,10 +11,9 @@
 use crate::fixed;
 use num_bigint::BigInt;
 use num_integer::Integer;
-use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
-pub type Num = BigRational;
+pub use crate::ratio::Num;
 
 fn bi(n: i64) -> BigInt {
     BigInt::from(n)
@@ -2023,15 +2022,15 @@ pub fn round_to_epsilon(x: &Num, epsilon: &Num) -> Num {
 
 /// floor(x) as a rational integer.
 pub fn floor(x: &Num) -> Num {
-    Num::from_integer(x.floor().to_integer())
+    x.floor()
 }
 /// ceil(x).
 pub fn ceil(x: &Num) -> Num {
-    Num::from_integer(x.ceil().to_integer())
+    x.ceil()
 }
 /// truncate toward zero (calc's int()).
 pub fn trunc(x: &Num) -> Num {
-    Num::from_integer(x.trunc().to_integer())
+    x.trunc()
 }
 /// fractional part x - int(x).
 pub fn frac(x: &Num) -> Num {

@@ -11,8 +11,8 @@ use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
 use crate::place::{Access, Place, Root};
 use crate::ratio;
 use crate::scan::{self, Scanned};
-use crate::value::{guard, Atom, Value};
-use num_traits::{Signed, ToPrimitive, Zero};
+use crate::value::{guard, Atom, Itself, Text, Value};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -349,6 +349,10 @@ pub struct Interp {
     pub stop_on_error: i64,
     /// Whether `custom()` may be used, as `-C` says.
     pub allow_custom: bool,
+    /// The constants met so far, by how they are written and by value.
+    literals: HashMap<String, Value>,
+    numbers: HashSet<Num>,
+    texts: HashSet<Text>,
     /// Go on after an error, as `-c` asks.
     pub keep_going: bool,
     pub custom_registers: Vec<Value>,
@@ -406,6 +410,9 @@ impl Default for Interp {
             },
             stop_on_error: 0,
             allow_custom: false,
+            literals: HashMap::new(),
+            numbers: HashSet::new(),
+            texts: HashSet::new(),
             keep_going: false,
             custom_registers: vec![Value::Number(Num::zero()); 32],
             protecting: false,
@@ -439,7 +446,7 @@ fn set_item(value: &mut Value, at: usize, new: Value) -> Result<(), String> {
                 Value::Str(v) => crate::octets::bytes(v).first().copied().unwrap_or(0),
                 other => block::octet(other)?,
             };
-            *text = crate::octets::string(&octets);
+            *text = crate::octets::string(&octets).into();
             return Ok(());
         }
         Value::Block(b) => {
@@ -805,7 +812,7 @@ impl Interp {
             return Ok(());
         }
         let text = match (stmt, value) {
-            (Expr::Print(..), Value::Str(text)) => text.clone(),
+            (Expr::Print(..), Value::Str(text)) => text.to_string(),
             // As in calc, writing stops at a NUL.
             (_, Value::Str(text)) => {
                 format!("\"{}\"", text.split('\0').next().unwrap_or_default())
@@ -906,7 +913,7 @@ impl Interp {
             if let Some(result) = result {
                 let result = result?;
                 return Ok(match result {
-                    Value::Str(text) if printed.is_empty() => text,
+                    Value::Str(text) if printed.is_empty() => text.into_string(),
                     _ => printed.join(""),
                 });
             }
@@ -1060,7 +1067,9 @@ impl Interp {
         let count = found.len();
         for (target, value) in targets.iter().zip(found) {
             let value = match value {
-                Scanned::Text(bytes) => Value::Str(String::from_utf8_lossy(&bytes).into_owned()),
+                Scanned::Text(bytes) => {
+                    Value::Str(String::from_utf8_lossy(&bytes).into_owned().into())
+                }
                 Scanned::Position(at) => Value::Number(Num::from_integer(at.into())),
                 // A failure, such as `1/0`, is stored as an error value.
                 Scanned::Number(sum) => self.catching(|it| it.eval_copy(&sum))?,
@@ -1107,7 +1116,7 @@ impl Interp {
             }
             let field = String::from_utf8_lossy(&input[start..at]).into_owned();
             let eval = *self.builtins.get("eval").ok_or("missing builtin")?;
-            let value = builtins::call(self, "eval", eval, &[Value::Str(field)])
+            let value = builtins::call(self, "eval", eval, &[Value::Str(field.into())])
                 .or_else(|message| self.raise_or("E_EVAL", &message))?;
             self.store_scanned(target, value)?;
             count += 1;
@@ -1399,17 +1408,15 @@ impl Interp {
         let itself = match e {
             Expr::Deref(inner) => match self.eval(inner)? {
                 Value::Pointer(place) => return Ok(Value::Pointer(place)),
-                Value::Literal(value) => Some(*value),
+                Value::Literal(address) => return Ok(Value::Literal(address)),
                 other => Some(other),
             },
             e if writable(e) => None,
             other => Some(self.eval(other)?),
         };
         if let Some(value) = itself {
-            return match value {
-                Value::Number(_) | Value::Str(_) => Ok(Value::Literal(Box::new(value))),
-                _ => Err("this has no address".to_string()),
-            };
+            let address = Itself::of(&value).map(Value::Literal);
+            return address.ok_or_else(|| "this has no address".to_string());
         }
         let mut place = self.resolve(e)?;
         let referred = self.frames.last().and_then(|f| f.referred.get(&place.name));
@@ -1518,7 +1525,7 @@ impl Interp {
                 let mut out = crate::octets::bytes(s);
                 *out.get_mut(octet_index(last)?)
                     .ok_or("index out of bounds for string")? = octet;
-                *s = crate::octets::string(&out);
+                *s = crate::octets::string(&out).into();
                 return Ok(());
             }
             *walk(container, std::slice::from_ref(last), true)? = value;
@@ -1791,6 +1798,35 @@ impl Interp {
         Ok(())
     }
 
+    /// The one number or string that stands for all constants of this value.
+    fn constant(&mut self, value: Value) -> Value {
+        // Scripts that make up code as they run must not fill the memory.
+        if self.literals.len() + self.numbers.len() + self.texts.len() > 100_000 {
+            self.literals.clear();
+            self.numbers.clear();
+            self.texts.clear();
+        }
+        match value {
+            Value::Number(n) if n.is_zero() => Value::Number(Num::zero()),
+            Value::Number(n) if n.is_one() => Value::Number(Num::one()),
+            Value::Number(n) => Value::Number(match self.numbers.get(&n) {
+                Some(known) => known.clone(),
+                None => {
+                    self.numbers.insert(n.clone());
+                    n
+                }
+            }),
+            Value::Str(text) => Value::Str(match self.texts.get(&text) {
+                Some(known) => known.clone(),
+                None => {
+                    self.texts.insert(text.clone());
+                    text
+                }
+            }),
+            other => other,
+        }
+    }
+
     /// Make every `static` variable of functions null.
     pub fn free_statics(&mut self) {
         self.statics.values_mut().for_each(|v| *v = Value::Null);
@@ -1849,27 +1885,19 @@ impl Interp {
     fn eval_raw(&mut self, e: &Expr) -> Result<Value, String> {
         match e {
             Expr::Number(s) => {
-                let (digits, imaginary) = match s.strip_suffix('i') {
-                    Some(digits) => (digits, true),
-                    None => (s.as_str(), false),
-                };
-                // As in calc, a leading zero marks an octal integer.
-                let octal = digits.len() > 1
-                    && digits.starts_with('0')
-                    && digits.bytes().all(|b| b.is_ascii_digit());
-                let value = if octal {
-                    num_bigint::BigInt::parse_bytes(digits.as_bytes(), 8).map(Num::from_integer)
-                } else {
-                    number::parse_number(digits)
-                };
-                let n = value.ok_or_else(|| format!("invalid number literal: {s}"))?;
-                Ok(if imaginary && !n.is_zero() {
-                    Value::Complex(Num::zero(), n)
-                } else {
-                    Value::Number(n)
-                })
+                if let Some(known) = self.literals.get(s) {
+                    return Ok(known.clone());
+                }
+                let value = self.constant(literal_value(s)?);
+                self.literals.insert(s.clone(), value.clone());
+                Ok(value)
             }
-            Expr::Str(s) => Ok(Value::Str(s.clone())),
+            Expr::Str(s) => {
+                if let Some(known) = self.texts.get(s.as_str()) {
+                    return Ok(Value::Str(known.clone()));
+                }
+                Ok(self.constant(Value::text(s.as_str())))
+            }
             Expr::Var(name) => self
                 .raw_var(name)
                 .ok_or_else(|| format!("undefined variable: {name}")),
@@ -1905,11 +1933,15 @@ impl Interp {
             // `~B[i]` is the character with those bits.
             Expr::Unary(UnOp::BitNot, inner) if self.octet_at(inner).is_some() => {
                 let byte = block::octet(&self.eval(inner)?)?;
-                Ok(Value::Str(crate::octets::string(&[!byte])))
+                Ok(Value::Str(crate::octets::string(&[!byte]).into()))
             }
             Expr::Unary(op, inner) => {
                 let v = self.eval(inner)?;
-                self.unary_value(*op, v)
+                let value = self.unary_value(*op, v)?;
+                Ok(match is_constant(e) {
+                    true => self.constant(value),
+                    false => value,
+                })
             }
             Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
             Expr::Store(place, op, rhs) => {
@@ -2025,7 +2057,13 @@ impl Interp {
             Expr::Binary(op, l, r) if matches!(op, BinOp::Eq | BinOp::Ne) => {
                 self.catching(|it| it.eval_binary(*op, l, r))
             }
-            Expr::Binary(op, l, r) => self.eval_binary(*op, l, r),
+            Expr::Binary(op, l, r) => {
+                let value = self.eval_binary(*op, l, r)?;
+                Ok(match matches!(value, Value::Number(_)) && is_constant(e) {
+                    true => self.constant(value),
+                    false => value,
+                })
+            }
             Expr::Compound(op, l, r) => {
                 let rv = self.eval(r)?;
                 let lv = self.eval(l)?;
@@ -2138,7 +2176,7 @@ impl Interp {
             Expr::AddrOf(target) => self.address(target),
             Expr::Deref(inner) => match self.eval(inner)? {
                 Value::Pointer(place) => self.load_raw(&place, false),
-                Value::Literal(value) => Ok(*value),
+                Value::Literal(address) => Ok(address.value()),
                 other => Ok(other),
             },
             // `matfill(m, x[, diagonal])` changes the matrix it is given.
@@ -2241,9 +2279,9 @@ impl Interp {
                 let text = match message {
                     Some(e) => match self.eval(e)? {
                         Value::Str(text) => text,
-                        other => self.show(&other)?,
+                        other => self.show(&other)?.into(),
                     },
-                    None => String::new(),
+                    None => String::new().into(),
                 };
                 self.halted = Some(match (abort, self.frames.is_empty()) {
                     (true, _) => Halt::Everything,
@@ -2256,7 +2294,7 @@ impl Interp {
                 }
                 Err(match text.is_empty() {
                     true => "quit".to_string(),
-                    false => text,
+                    false => text.into_string(),
                 })
             }
             Expr::For(var, start, end, body) => {
@@ -2477,7 +2515,7 @@ impl Interp {
                 if *open == Some(true) {
                     output.push(' ');
                 }
-                Ok(Value::Str(output))
+                Ok(Value::Str(output.into()))
             }
         }
     }
@@ -2830,12 +2868,12 @@ impl Interp {
                     }
                     match self.octet_at(arg) {
                         Some((Value::Block(block), at)) => {
-                            *value = Value::Str(block.text_from(at));
+                            *value = Value::Str(block.text_from(at).into());
                         }
                         Some((Value::Str(s), at)) => {
                             let octets = crate::octets::bytes(&s);
                             let rest = octets.get(at..).unwrap_or_default();
-                            *value = Value::Str(crate::octets::text(rest));
+                            *value = Value::Str(crate::octets::text(rest).into());
                         }
                         _ => {}
                     }
@@ -2866,7 +2904,7 @@ impl Interp {
             (UnOp::BitNot, Value::Number(n)) => Value::Number(-n),
             (UnOp::BitNot, Value::Str(s)) => {
                 let out: Vec<u8> = crate::octets::bytes(&s).iter().map(|b| !b).collect();
-                Value::Str(crate::octets::string(&out))
+                Value::Str(crate::octets::string(&out).into())
             }
             (UnOp::BitNot, v @ Value::Object(_)) => {
                 match matrix::user_op(self, "comp", std::slice::from_ref(&v)) {
@@ -2988,7 +3026,7 @@ impl Interp {
             other => other,
         };
         match (self.octet_at(e), n.to_integer().to_u8()) {
-            (Some(_), Some(byte)) => Value::Str(crate::octets::string(&[byte])),
+            (Some(_), Some(byte)) => Value::Str(crate::octets::string(&[byte]).into()),
             _ => Value::Number(n),
         }
     }
@@ -3266,6 +3304,39 @@ impl Interp {
 
     pub fn epsilon(&self) -> Num {
         self.cfg.epsilon.clone()
+    }
+}
+
+/// The value of a number as written in a script.
+fn literal_value(s: &str) -> Result<Value, String> {
+    let (digits, imaginary) = match s.strip_suffix('i') {
+        Some(digits) => (digits, true),
+        None => (s, false),
+    };
+    // As in calc, a leading zero marks an octal integer.
+    let octal =
+        digits.len() > 1 && digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
+    let value = if octal {
+        num_bigint::BigInt::parse_bytes(digits.as_bytes(), 8).map(Num::from_integer)
+    } else {
+        number::parse_number(digits)
+    };
+    let n = value.ok_or_else(|| format!("invalid number literal: {s}"))?;
+    Ok(if imaginary && !n.is_zero() {
+        Value::Complex(Num::zero(), n)
+    } else {
+        Value::Number(n)
+    })
+}
+
+/// Whether an expression is made of numbers alone, which calc works out once,
+/// when it reads the script.
+fn is_constant(e: &Expr) -> bool {
+    match e {
+        Expr::Number(_) => true,
+        Expr::Unary(_, inner) => is_constant(inner),
+        Expr::Binary(_, l, r) => is_constant(l) && is_constant(r),
+        _ => false,
     }
 }
 

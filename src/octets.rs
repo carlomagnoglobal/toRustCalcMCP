@@ -51,7 +51,7 @@ fn repeat(s: &str, by: &Num) -> Result<Value, String> {
         .filter(|&n| n <= MAX)
         .ok_or("string too long")?;
     let out: Vec<u8> = octets.iter().copied().cycle().take(length).collect();
-    Ok(Value::Str(string(&out)))
+    Ok(Value::Str(string(&out).into()))
 }
 
 /// Shift the bits of a string, whose first octet holds the lowest, keeping its
@@ -69,7 +69,7 @@ fn shift(s: &str, by: i64) -> Value {
             })
         })
         .collect();
-    Value::Str(string(&out))
+    Value::Str(string(&out).into())
 }
 
 /// Combine two strings octet by octet over `length` octets, short ones being
@@ -78,7 +78,7 @@ fn each(a: &str, b: &str, length: usize, f: impl Fn(u8, u8) -> u8) -> Value {
     let (a, b) = (bytes(a), bytes(b));
     let at = |s: &[u8], i: usize| s.get(i).copied().unwrap_or(0);
     let out: Vec<u8> = (0..length).map(|i| f(at(&a, i), at(&b, i))).collect();
-    Value::Str(string(&out))
+    Value::Str(string(&out).into())
 }
 
 /// An operator with a string on either side, if strings take it.
@@ -89,12 +89,12 @@ pub fn binary(op: BinOp, lv: &Value, rv: &Value) -> Option<Result<Value, String>
     };
     Some(match (op, lv, rv) {
         (BinOp::Add, Value::Str(a), Value::Str(b)) => {
-            Ok(Value::Str(string(&[bytes(a), bytes(b)].concat())))
+            Ok(Value::Str(string(&[bytes(a), bytes(b)].concat()).into()))
         }
         (BinOp::Sub, Value::Str(a), Value::Str(b)) => {
             let mut out = bytes(a);
             out.extend(bytes(b).into_iter().rev());
-            Ok(Value::Str(string(&out)))
+            Ok(Value::Str(string(&out).into()))
         }
         (BinOp::Mul, Value::Str(s), n) | (BinOp::Mul, n, Value::Str(s)) => repeat(s, &real(n)?),
         (BinOp::Div, Value::Str(s), n) => {
@@ -135,6 +135,6 @@ mod tests {
     fn keeps_every_octet() {
         let all: Vec<u8> = (0..=255).collect();
         assert_eq!(bytes(&string(&all)), all);
-        assert_eq!(shift("ab", 8), Value::Str("\0a".to_string()));
+        assert_eq!(shift("ab", 8), Value::text("\0a"));
     }
 }

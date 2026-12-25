@@ -63,7 +63,7 @@ pub fn call(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let Value::Str(name) = name else {
         return Err("custom: the first argument must be a name".to_string());
     };
-    let entry = FUNCTIONS.iter().find(|f| f.0 == name);
+    let entry = FUNCTIONS.iter().find(|f| *f.0 == ***name);
     let &(_, least, most, _) = entry.ok_or("E_UNK_CUSTOM")?;
     if args.len() < least || most.is_some_and(|most| args.len() > most) {
         return Err(format!("custom: wrong number of arguments for {name}"));
@@ -95,7 +95,7 @@ pub fn call(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         "help" => {
             let about = FUNCTIONS
                 .iter()
-                .find(|f| matches!(&args[0], Value::Str(name) if name == f.0));
+                .find(|f| matches!(&args[0], Value::Str(name) if **name == f.0));
             let about = about.ok_or("custom: no help on that")?;
             it.emit(&format!("{}: {}\n", about.0, about.3));
             Value::Null

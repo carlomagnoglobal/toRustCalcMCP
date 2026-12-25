@@ -6,7 +6,124 @@ use crate::number::{self, Num};
 use crate::parser::Expr;
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+/// A string. Copies share it, as in calc, so that an address can tell one
+/// from another with the same text.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Text(Rc<String>);
+
+impl Text {
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.into_string().into_bytes()
+    }
+
+    /// The text by itself.
+    pub fn into_string(self) -> String {
+        Rc::try_unwrap(self.0).unwrap_or_else(|shared| (*shared).clone())
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = String;
+    fn deref(&self) -> &String {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Text {
+    fn deref_mut(&mut self) -> &mut String {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromIterator<char> for Text {
+    fn from_iter<I: IntoIterator<Item = char>>(all: I) -> Text {
+        all.into_iter().collect::<String>().into()
+    }
+}
+
+/// A `Text` can be used where a file name or an argument is wanted.
+impl<T: ?Sized> AsRef<T> for Text
+where
+    String: AsRef<T>,
+{
+    fn as_ref(&self) -> &T {
+        (*self.0).as_ref()
+    }
+}
+
+impl std::borrow::Borrow<str> for Text {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Text {
+        Text(Rc::new(text))
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Text {
+        text.to_string().into()
+    }
+}
+
+impl From<Text> for String {
+    fn from(text: Text) -> String {
+        text.into_string()
+    }
+}
+
+/// The address of a number or string itself. It does not keep what it points
+/// at: once every holder is gone, it gives null.
+#[derive(Clone, Debug)]
+pub enum Itself {
+    Number(Weak<num_rational::BigRational>),
+    Text(Weak<String>),
+}
+
+impl Itself {
+    pub fn of(value: &Value) -> Option<Itself> {
+        match value {
+            Value::Number(n) => Some(Itself::Number(n.downgrade())),
+            Value::Str(text) => Some(Itself::Text(Rc::downgrade(&text.0))),
+            _ => None,
+        }
+    }
+
+    pub fn value(&self) -> Value {
+        match self {
+            Itself::Number(n) => Num::upgrade(n).map(Value::Number),
+            Itself::Text(text) => text.upgrade().map(|text| Value::Str(Text(text))),
+        }
+        .unwrap_or(Value::Null)
+    }
+}
+
+impl PartialEq for Itself {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Itself::Number(a), Itself::Number(b)) => Weak::ptr_eq(a, b),
+            (Itself::Text(a), Itself::Text(b)) => Weak::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -15,7 +132,7 @@ pub enum Value {
     Guarded(Box<(Value, u16)>),
     Number(Num),
     Complex(Num, Num), // real, imaginary
-    Str(String),
+    Str(Text),
     Null,
     /// calc's error value, by code.
     Error(i64),
@@ -32,9 +149,7 @@ pub enum Value {
     Block(Box<crate::block::Block>),
     Pointer(Box<crate::place::Place>),
     /// calc's pointer to a number or string itself, as `&*a` and `&24` give.
-    /// Two are equal if what they point at is: calc also tells apart equal
-    /// values that were worked out separately.
-    Literal(Box<Value>),
+    Literal(Itself),
     /// A state of calc's `rand()`.
     Rand(Box<crate::rand::Generator>),
     /// A state of calc's `random()`.
@@ -85,7 +200,7 @@ impl Atom {
     pub fn from_value(value: &Value) -> Result<Atom, String> {
         match value {
             Value::Number(n) => Ok(Atom::Num(n.clone())),
-            Value::Str(s) => Ok(Atom::Str(s.clone())),
+            Value::Str(s) => Ok(Atom::Str(s.to_string())),
             _ => Ok(Atom::Other(format!("{value:?}"), Box::new(value.clone()))),
         }
     }
@@ -93,7 +208,7 @@ impl Atom {
     pub fn value(&self) -> Value {
         match self {
             Atom::Num(n) => Value::Number(n.clone()),
-            Atom::Str(s) => Value::Str(s.clone()),
+            Atom::Str(s) => Value::Str(s.clone().into()),
             Atom::Other(_, value) => (**value).clone(),
         }
     }
@@ -251,12 +366,13 @@ impl Value {
         }
     }
 
+    /// A string.
+    pub fn text(text: impl Into<Text>) -> Value {
+        Value::Str(text.into())
+    }
+
     pub fn boolean(b: bool) -> Value {
-        Value::Number(if b {
-            Num::from_integer(BigInt::from(1))
-        } else {
-            Num::from_integer(BigInt::from(0))
-        })
+        Value::Number(if b { Num::one() } else { Num::zero() })
     }
 
     pub fn render(&self, cfg: &Config) -> String {
@@ -278,7 +394,10 @@ impl Value {
             Value::Hash(map) => framed(matrix::assoc_text(map, cfg), cfg),
             Value::Settings(all) => matrix::settings_text(all, cfg),
             Value::Block(b) => b.show(),
-            Value::Pointer(_) | Value::Literal(_) => "ptr".to_string(),
+            // As in calc, whose variables have an address to show as well.
+            Value::Pointer(_) => "v-ptr".to_string(),
+            Value::Literal(Itself::Number(n)) => format!("n_ptr: {:p}", n.as_ptr()),
+            Value::Literal(Itself::Text(text)) => format!("s_ptr: {:p}", text.as_ptr()),
             Value::Rand(_) => "RAND state".to_string(),
             Value::Random(_) => "RANDOM state".to_string(),
         }

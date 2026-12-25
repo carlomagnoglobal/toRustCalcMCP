@@ -56,18 +56,28 @@ pub fn in_range(code: i64) -> bool {
     (0..=32767).contains(&code)
 }
 
-/// What an error means: the system's own words for its errors, else the name.
+/// calc's own texts for its errors: LGPL-2.1, see `calc/errmsgs.txt`.
+const MESSAGES: &str = include_str!("calc/errmsgs.txt");
+
+/// What an error means: calc's text for its errors, the system's for its own.
 pub fn meaning(code: i64) -> String {
+    let ours = || {
+        let lines = MESSAGES.lines().filter(|line| !line.starts_with('#'));
+        let mut split = lines.filter_map(|line| line.split_once(' '));
+        split.find(|(number, _)| number.parse() == Ok(code))
+    };
     match code {
-        0 | 10000 => "No error".to_string(),
+        0 => "No error".to_string(),
         1..=9999 => {
             let text = std::io::Error::from_raw_os_error(code as i32).to_string();
             let end = text.rfind(" (os error").unwrap_or(text.len());
             text[..end].to_string()
         }
-        10001 => "Division by zero".to_string(),
-        20000..=32767 => format!("Error {code} of the user's own"),
-        _ => name(code),
+        20000..=32767 => format!("Unknown user error {code}"),
+        _ => ours().map_or_else(
+            || format!("Unknown error {code}"),
+            |(_, text)| text.to_string(),
+        ),
     }
 }
 

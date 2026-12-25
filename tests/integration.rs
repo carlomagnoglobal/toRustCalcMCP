@@ -4117,7 +4117,7 @@ fn test_imaginary_literals() {
 /// The string value of an expression, without rendering.
 fn text(src: &str) -> String {
     match Interp::new().eval_str(src).unwrap() {
-        torustcalcmcp::value::Value::Str(s) => s,
+        torustcalcmcp::value::Value::Str(s) => s.into_string(),
         other => panic!("not a string: {other:?}"),
     }
 }
