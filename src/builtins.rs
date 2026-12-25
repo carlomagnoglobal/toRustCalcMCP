@@ -5161,7 +5161,7 @@ fn f_typeof(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::Settings(_) => "config",
         Value::Block(_) => "block",
-        Value::Pointer(_) => "pointer",
+        Value::Pointer(_) | Value::Literal(_) => "pointer",
         Value::Rand(_) => "rand",
         Value::Random(_) => "random",
         Value::File(_) => "file",
@@ -5412,13 +5412,8 @@ fn f_isptr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("isptr", a, 1)?;
     // 1 for a pointer to an octet, 2 for one to a value, as calc.
     let kind = match &a[0] {
-        Value::Pointer(place) => {
-            let mut container = (**place).clone();
-            container.path.pop();
-            let in_block =
-                !place.path.is_empty() && matches!(it.load(&container, false), Ok(Value::Block(_)));
-            2 - i64::from(in_block)
-        }
+        Value::Pointer(place) => 2 - i64::from(it.is_octet(place)),
+        Value::Literal(value) => 3 + i64::from(matches!(**value, Value::Number(_))),
         _ => 0,
     };
     Ok(integer(BigInt::from(kind)))
@@ -6180,6 +6175,7 @@ fn f_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Get size of a list
+        | Value::Literal(_)
 fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("size", a, 1)?;
     let size = match &a[0] {
@@ -7059,7 +7055,8 @@ fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(h) => !h.is_empty(),
         Value::Settings(_) => true,
         Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
-        Value::Pointer(_) | Value::Rand(_) | Value::Random(_) => true,
+        Value::Pointer(_) | Value::Literal(_) => true,
+        Value::Rand(_) | Value::Random(_) => true,
         Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
         Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
         Value::Null => false,
@@ -7261,7 +7258,7 @@ fn f_type_name(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         Value::Hash(_) => "hash",
         Value::Settings(_) => "config",
         Value::Block(_) => "block",
-        Value::Pointer(_) => "pointer",
+        Value::Pointer(_) | Value::Literal(_) => "pointer",
         Value::Rand(_) => "rand",
         Value::Random(_) => "random",
         Value::File(_) => "file",
@@ -7354,7 +7351,7 @@ fn storage_size(v: &Value) -> u64 {
         Value::Hash(map) | Value::Settings(map) => map.values().map(storage_size).sum(),
         Value::Matrix(m) => m.data.iter().map(storage_size).sum(),
         Value::Block(b) => b.capacity() as u64,
-        Value::Pointer(_) | Value::Rand(_) | Value::Random(_) => 1,
+        Value::Pointer(_) | Value::Literal(_) | Value::Rand(_) | Value::Random(_) => 1,
         Value::Object(o) => o.values.iter().map(storage_size).sum(),
         Value::Null | Value::Error(_) | Value::File(_) | Value::Function(_, _) | Value::Sha1(_) => {
             0

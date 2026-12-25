@@ -96,7 +96,7 @@ impl Matrix {
 pub fn is_true(value: &Value) -> bool {
     match value {
         Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
-        Value::Pointer(_) => true,
+        Value::Pointer(_) | Value::Literal(_) => true,
         Value::Number(n) => !n.is_zero(),
         Value::Null => false,
         Value::Str(s) => s.chars().any(|c| c != '\0'),

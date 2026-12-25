@@ -4728,8 +4728,8 @@ fn test_blocks_and_pointers() {
         "100\n2\n0"
     );
     assert_eq!(
-        render("a = list(1,2,3); p = &a[0]; s = 0; for (i = 0; i < 3; i++) s += *p++; s"),
-        "6"
+        render("mat M[4]; p = &M[1]; q = &M[3]; q - p; x = ++p; iserror(p); errno()"),
+        "2\n10611\n10611"
     );
     assert_eq!(
         render("b = blk() = {1,2}; p = &b[0]; isptr(p); *(p + 1) = 9; b[1]; x = swap(b[0], b[1]); b[0]"),

@@ -200,8 +200,9 @@ fn load(value: &mut Value, path: &[Access], create: bool) -> Result<Value, Strin
     walk(container, std::slice::from_ref(last), create).map(|v| v.clone())
 }
 
-/// Arithmetic and comparison with pointers, which count elements.
-fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
+/// Arithmetic and comparison with pointers, which count elements. `octets`
+/// tells that the left one points into a block or string.
+fn pointer_op(op: BinOp, lv: &Value, rv: &Value, octets: bool) -> Result<Value, String> {
     let number = |n: i64| Value::Number(Num::from_integer(n.into()));
     let whole = |n: &Num| {
         let n = n.is_integer().then(|| n.numer().to_i64()).flatten();
@@ -210,8 +211,11 @@ fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
     match (op, lv, rv) {
         (BinOp::Eq, a, b) => Ok(Value::boolean(a == b)),
         (BinOp::Ne, a, b) => Ok(Value::boolean(a != b)),
-        (BinOp::Add, Value::Pointer(p), Value::Number(n))
-        | (BinOp::Add, Value::Number(n), Value::Pointer(p)) => {
+        // Later versions than calc 2.15.1 only let pointers to octets move.
+        (BinOp::Add | BinOp::Sub, Value::Pointer(_), Value::Number(_)) if !octets => {
+            Err("E_INVALID_ADDR_OP".to_string())
+        }
+        (BinOp::Add, Value::Pointer(p), Value::Number(n)) => {
             Ok(Value::Pointer(Box::new(p.offset(whole(n)?)?)))
         }
         (BinOp::Sub, Value::Pointer(p), Value::Number(n)) => {
@@ -225,10 +229,12 @@ fn pointer_op(op: BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
                 BinOp::Le => Ok(Value::boolean(by <= 0)),
                 BinOp::Gt => Ok(Value::boolean(by > 0)),
                 BinOp::Ge => Ok(Value::boolean(by >= 0)),
-                _ => Err("E_INVALID_ADDR_OP".to_string()),
+                BinOp::Add => Err("E_INVALID_ADDR_OP".to_string()),
+                _ => Err("pointers do not take this operator".to_string()),
             }
         }
-        _ => Err("E_INVALID_ADDR_OP".to_string()),
+        (BinOp::Add, Value::Pointer(_), Value::Pointer(_)) => Err("E_INVALID_ADDR_OP".to_string()),
+        _ => Err("pointers do not take this operator".to_string()),
     }
 }
 
@@ -968,8 +974,34 @@ impl Interp {
         }
     }
 
+    /// Whether a place is an octet of a block or string.
+    pub(crate) fn is_octet(&mut self, place: &Place) -> bool {
+        let mut holder = place.clone();
+        holder.path.pop().is_some()
+            && matches!(
+                self.load(&holder, false),
+                Ok(Value::Block(_) | Value::Str(_))
+            )
+    }
+
     /// `&x`: the place of `x`, fixed to the variable it names now.
     fn address(&mut self, e: &Expr) -> Result<Value, String> {
+        // What is not a variable or in one can be a number or string.
+        let itself = match e {
+            Expr::Deref(inner) => match self.eval(inner)? {
+                Value::Pointer(place) => return Ok(Value::Pointer(place)),
+                Value::Literal(value) => Some(*value),
+                other => Some(other),
+            },
+            e if writable(e) => None,
+            other => Some(self.eval(other)?),
+        };
+        if let Some(value) = itself {
+            return match value {
+                Value::Number(_) | Value::Str(_) => Ok(Value::Literal(Box::new(value))),
+                _ => Err("this has no address".to_string()),
+            };
+        }
         let mut place = self.resolve(e)?;
         let referred = self.frames.last().and_then(|f| f.referred.get(&place.name));
         if let Some(target) = referred.filter(|_| place.root == Root::Current) {
@@ -1496,6 +1528,7 @@ impl Interp {
             Expr::AddrOf(target) => self.address(target),
             Expr::Deref(inner) => match self.eval(inner)? {
                 Value::Pointer(place) => self.load(&place, false),
+                Value::Literal(value) => Ok(*value),
                 other => Ok(other),
             },
             // `matfill(m, x[, diagonal])` changes the matrix it is given.
@@ -1713,7 +1746,8 @@ impl Interp {
                     Ok(new) => new,
                     Err(message) => {
                         let site = if *delta > 0 { "INCV" } else { "DECV" };
-                        self.failure(site, std::slice::from_ref(&old), message)?
+                        // As in calc, the variable takes the error value.
+                        self.catching(|it| it.failure(site, std::slice::from_ref(&old), message))?
                     }
                 };
                 self.set_var(name.clone(), new.clone());
@@ -2109,8 +2143,10 @@ impl Interp {
                 return Ok((*error).clone());
             }
         }
-        if matches!(lv, Value::Pointer(_)) || matches!(rv, Value::Pointer(_)) {
-            return pointer_op(op, &lv, &rv);
+        let pointer = |v: &Value| matches!(v, Value::Pointer(_) | Value::Literal(_));
+        if pointer(&lv) || pointer(&rv) {
+            let octets = matches!(&lv, Value::Pointer(place) if self.is_octet(place));
+            return pointer_op(op, &lv, &rv, octets);
         }
         if matches!(lv, Value::Str(_)) || matches!(rv, Value::Str(_)) {
             if let Some(result) = crate::octets::binary(op, &lv, &rv) {

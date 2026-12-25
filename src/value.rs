@@ -27,6 +27,10 @@ pub enum Value {
     Object(Box<Object>),
     Block(Box<crate::block::Block>),
     Pointer(Box<crate::place::Place>),
+    /// calc's pointer to a number or string itself, as `&*a` and `&24` give.
+    /// Two are equal if what they point at is: calc also tells apart equal
+    /// values that were worked out separately.
+    Literal(Box<Value>),
     /// A state of calc's `rand()`.
     Rand(Box<crate::rand::Generator>),
     /// A state of calc's `random()`.
@@ -120,6 +124,7 @@ impl PartialEq for Value {
             (Value::Settings(a), Value::Settings(b)) => a == b,
             (Value::Block(a), Value::Block(b)) => a == b,
             (Value::Pointer(a), Value::Pointer(b)) => a == b,
+            (Value::Literal(a), Value::Literal(b)) => a == b,
             (Value::Rand(a), Value::Rand(b)) => a == b,
             (Value::Matrix(a), Value::Matrix(b)) => a == b,
             (Value::Object(a), Value::Object(b)) => a == b,
@@ -190,7 +195,7 @@ impl Value {
             Value::Hash(map) => matrix::assoc_text(map, cfg),
             Value::Settings(_) => "config state".to_string(),
             Value::Block(b) => b.show(),
-            Value::Pointer(_) => "ptr".to_string(),
+            Value::Pointer(_) | Value::Literal(_) => "ptr".to_string(),
             Value::Rand(_) => "RAND state".to_string(),
             Value::Random(_) => "RANDOM state".to_string(),
         }
