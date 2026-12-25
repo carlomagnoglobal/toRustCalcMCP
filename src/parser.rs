@@ -903,6 +903,17 @@ impl Parser {
                 }),
                 _ => return Ok(expr),
             };
+            // `(c ? a : b) = v`, `a || b = v` and `a && b = v` assign to the
+            // operand that would be the value.
+            if assignable_choice(&expr) {
+                self.advance();
+                let value = match op {
+                    None => self.parse_assignment()?,
+                    Some(_) => self.parse_logical_or()?,
+                };
+                expr = assign_choice(expr, op, value);
+                continue;
+            }
             let name = assigned_name(&expr).map(str::to_string);
             if name.is_none() && !is_place(&expr) {
                 // `(mat[2]) = {1,2}` fills the new value.
@@ -946,7 +957,8 @@ impl Parser {
         self.advance();
         let yes = self.parse_assignment()?;
         self.expect(Tok::Colon)?;
-        let no = self.parse_assignment()?;
+        // As in calc, `c ? a : b = v` assigns to the value chosen.
+        let no = self.parse_conditional()?;
         Ok(Expr::If(Box::new(cond), Box::new(yes), Some(Box::new(no))))
     }
 
@@ -1358,6 +1370,41 @@ fn postfix_step(target: Expr, delta: i8) -> Result<Expr, Expr> {
             Some(name) => Ok(after_target(target, Expr::Step(name, delta, false))),
             None => Err(target),
         },
+    }
+}
+
+/// Whether `expr` picks one of two variables.
+fn assignable_choice(expr: &Expr) -> bool {
+    let target = |e: &Expr| assigned_name(e).is_some() || assignable_choice(e);
+    match expr {
+        Expr::If(_, yes, Some(no)) => target(yes) && target(no),
+        Expr::Binary(BinOp::Or | BinOp::And, a, b) => target(a) && target(b),
+        _ => false,
+    }
+}
+
+/// `expr op= value`, where `expr` is one that `assignable_choice` accepts.
+fn assign_choice(expr: Expr, op: Option<BinOp>, value: Expr) -> Expr {
+    let choose = |c: Expr, yes: Expr, no: Expr| {
+        let yes = assign_choice(yes, op, value.clone());
+        let no = assign_choice(no, op, value.clone());
+        Expr::If(Box::new(c), Box::new(yes), Some(Box::new(no)))
+    };
+    match expr {
+        Expr::If(c, yes, Some(no)) => choose(*c, *yes, *no),
+        Expr::Binary(BinOp::Or, a, b) => choose((*a).clone(), *a, *b),
+        Expr::Binary(BinOp::And, a, b) => choose((*a).clone(), *b, *a),
+        target => {
+            let name = assigned_name(&target).unwrap_or_default().to_string();
+            let value = match op {
+                Some(op) => {
+                    let var = Box::new(Expr::Var(name.clone()));
+                    Expr::Compound(op, var, Box::new(value))
+                }
+                None => value,
+            };
+            after_target(target, Expr::Assign(name, Box::new(value)))
+        }
     }
 }
 

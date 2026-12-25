@@ -7303,9 +7303,18 @@ fn general_text(x: &Num, cfg: &crate::config::Config) -> String {
 }
 
 /// The format string and the arguments of a printf-style call.
-fn format_args_of(name: &str, it: &Interp, a: &[Value]) -> Result<String, String> {
+fn format_args_of(name: &str, it: &mut Interp, a: &[Value]) -> Result<String, String> {
     match a.first() {
-        Some(Value::Str(format)) => Ok(format_printf(&it.cfg, format, &a[1..])),
+        Some(Value::Str(format)) => {
+            // An object prints as its type's `_print` function has it.
+            let mut args = a[1..].to_vec();
+            for arg in &mut args {
+                if matches!(arg, Value::Object(_)) {
+                    *arg = Value::Str(it.show(arg)?);
+                }
+            }
+            Ok(format_printf(&it.cfg, format, &args))
+        }
         Some(_) => Err(format!("{name}: format must be string")),
         None => Err(format!("{name}: expects at least 1 argument")),
     }
