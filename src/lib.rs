@@ -28,6 +28,7 @@ pub mod rand;
 pub mod scan;
 pub mod sha1;
 pub mod show;
+pub mod special;
 pub mod value;
 
 /// Run `f` on a thread whose stack is large enough for the evaluator's deepest

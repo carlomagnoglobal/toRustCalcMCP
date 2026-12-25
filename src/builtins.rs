@@ -9,6 +9,7 @@ use crate::eval::{BuiltinFn, FileMode};
 use crate::number::{self, Num};
 use crate::parser::BinOp;
 use crate::rand;
+use crate::special;
 use crate::value::Value;
 use crate::value::{Assoc, Atom};
 use num_bigint::BigInt;
@@ -1358,14 +1359,14 @@ fn f_hypot(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_erf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("erf", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::erf(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::erf(n(a, 0)?, &eps)?))
 }
 
 // Complementary error function
 fn f_erfc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("erfc", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::erfc(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::erfc(n(a, 0)?, &eps)?))
 }
 
 // Gudermannian function
@@ -1390,42 +1391,42 @@ fn f_agd(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_j0(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("j0", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::j0(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_j(0, n(a, 0)?, &eps)?))
 }
 
 // Bessel J1
 fn f_j1(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("j1", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::j1(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_j(1, n(a, 0)?, &eps)?))
 }
 
 // Bessel function Y0
 fn f_y0(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("y0", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::y0(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_y(0, n(a, 0)?, &eps)?))
 }
 
 // Bessel function Y1
 fn f_y1(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("y1", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::y1(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::bessel_y(1, n(a, 0)?, &eps)?))
 }
 
 // Gamma function
 fn f_gamma(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("gamma", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::gamma(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::gamma(n(a, 0)?, &eps)?))
 }
 
 // Log-gamma function
 fn f_lgamma(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("lgamma", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::lgamma(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::lgamma(n(a, 0)?, &eps)?))
 }
 
 // Polygamma function
@@ -1433,14 +1434,14 @@ fn f_polygamma(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("polygamma", a, 2)?;
     let order = int(a, 0)?.to_i64().ok_or("polygamma: order out of range")?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::polygamma(order, n(a, 1)?, &eps)?))
+    Ok(Value::Number(special::polygamma(order, n(a, 1)?, &eps)?))
 }
 
 // Riemann zeta function
 fn f_zeta(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("zeta", a, 1)?;
     let eps = it.epsilon();
-    Ok(Value::Number(number::zeta(n(a, 0)?, &eps)?))
+    Ok(Value::Number(special::zeta(n(a, 0)?, &eps)?))
 }
 
 /// Whether `rand`, `srand` and `randbit` are calc's: calc's `zrand.c` is named, or
@@ -5579,9 +5580,6 @@ fn convert_angle(
         Some(Value::Number(e)) if e.is_positive() => e.clone(),
         Some(_) => return Err(format!("{name}: eps must be a positive number")),
     };
-    if eps < Num::new(1.into(), BigInt::from(10).pow(2000)) {
-        return Err(format!("{name}: eps below 1e-2000 is not supported"));
-    }
     let mut scale = Num::new(BigInt::from(numerator), BigInt::from(denominator));
     if power != 0 {
         let pi = number::round_to_epsilon(&number::pi_to(&eps), &eps);
@@ -8791,31 +8789,15 @@ fn f_trunc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // 2^x (exponential base 2)
 fn f_exp2(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("exp2", a, 1)?;
-    let x = match &a[0] {
-        Value::Number(n) => n.clone(),
-        _ => return Err("exp2: argument must be number".to_string()),
-    };
-
-    // exp2(x) = 2^x, computed via exp(x * ln(2))
-    let ln2 = number::ln(&Num::from_integer(BigInt::from(2)), &it.cfg.epsilon)?;
-    let x_ln2 = &x * &ln2;
-    let result = number::exp(&x_ln2, &it.cfg.epsilon)?;
-    Ok(Value::Number(result))
+    let base = Num::from_integer(BigInt::from(2));
+    it.power_of((base, Num::zero()), (n(a, 0)?.clone(), Num::zero()))
 }
 
 // 10^x (exponential base 10)
 fn f_exp10(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("exp10", a, 1)?;
-    let x = match &a[0] {
-        Value::Number(n) => n.clone(),
-        _ => return Err("exp10: argument must be number".to_string()),
-    };
-
-    // exp10(x) = 10^x, computed via exp(x * ln(10))
-    let ln10 = number::ln(&Num::from_integer(BigInt::from(10)), &it.cfg.epsilon)?;
-    let x_ln10 = &x * &ln10;
-    let result = number::exp(&x_ln10, &it.cfg.epsilon)?;
-    Ok(Value::Number(result))
+    let base = Num::from_integer(BigInt::from(10));
+    it.power_of((base, Num::zero()), (n(a, 0)?.clone(), Num::zero()))
 }
 
 // pow10 is alias for exp10
@@ -9059,14 +9041,6 @@ fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<V
         Value::Number(e) if e.is_positive() => e.clone(),
         _ => return Err(format!("{name}: eps must be a positive number")),
     };
-    // The series have only been checked this far.
-    let finest = match name {
-        "exp" | "ln" | "hypot" | "pi" => 2000,
-        _ => 400,
-    };
-    if eps < Num::new(1.into(), BigInt::from(10).pow(finest)) {
-        return Err(format!("{name}: eps below 1e-{finest} is not supported"));
-    }
     // calc's inverse sines, cosines and their relatives round their steps to
     // `eps` itself in the complex case, so there they get no finer precision.
     let rounds_at_eps = matches!(

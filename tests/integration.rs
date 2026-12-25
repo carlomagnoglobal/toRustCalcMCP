@@ -4271,12 +4271,6 @@ fn test_inverse_functions_converge_at_their_limits() {
 }
 
 #[test]
-fn test_eps_finer_than_supported_is_rejected() {
-    assert!(Interp::new().eval_str("atan(1, 1e-500)").is_err());
-    assert!(Interp::new().eval_str("exp(1, 1e-200)").is_ok());
-}
-
-#[test]
 fn test_file_update_and_append_modes() {
     let path = std::env::temp_dir().join("torustcalc_modes.txt");
     let p = path.to_str().unwrap();
@@ -5731,5 +5725,67 @@ fn test_operators_on_other_types() {
     for (input, output) in lines {
         let got = rcalc(&["-q", "-p"], &format!("{input}\n"));
         assert_eq!(got, (format!("{output}\n"), 0), "{input}");
+    }
+}
+
+/// The port's own special functions; the digits expected are mpmath's.
+#[test]
+fn test_special_functions_to_epsilon() {
+    let mut it = Interp::new();
+    for (expr, want) in [
+        ("exp2(10)", "1024"),
+        ("exp10(-3)", "0.001"),
+        ("erf(1)", "0.84270079294971486934"),
+        ("erf(25.5)", "1"),
+        ("erfc(25.5)", "0"),
+        ("gamma(1/3)", "2.67893853470774763366"),
+        ("gamma(-3.5)", "0.27008820585226910892"),
+        ("lgamma(1)", "0"),
+        ("polygamma(0,1)", "-0.57721566490153286061"),
+        ("polygamma(1,1)", "1.64493406684822643647"),
+        ("polygamma(2,3)", "-0.1541138063191885708"),
+        ("zeta(3)", "1.2020569031595942854"),
+        ("zeta(0.5)", "-1.46035450880958681289"),
+        ("zeta(-1)", "-0.08333333333333333333"),
+        ("zeta(-2)", "0"),
+        ("j0(1)", "0.76519768655796655145"),
+        ("y1(1)", "-0.78121282130028871655"),
+    ] {
+        let got = it.eval_render(expr).unwrap();
+        let got = got.trim_start_matches('~');
+        assert!(got.starts_with(want), "{expr}: {got}");
+    }
+    for bad in [
+        "gamma(0)",
+        "zeta(1)",
+        "gamma(1e9)",
+        "y0(0)",
+        "polygamma(-1,2)",
+    ] {
+        assert!(it.eval_render(bad).is_err(), "{bad}");
+    }
+}
+
+/// calc sets no limit to the precision; the digits expected are calc's.
+#[test]
+fn test_precision_beyond_400_digits() {
+    let mut it = Interp::new();
+    for (expr, want) in [
+        (
+            "sin(2.7,1e-1000)*1e1000 % 1e30",
+            "85108730231088457537437092871",
+        ),
+        (
+            "ln(2.7,1e-3000)*1e3000 % 1e30",
+            "549222520155295738974196080",
+        ),
+        ("pi(1e-3000)*1e3000 % 1e30", "691239748940907186494231962"),
+        (
+            "atan(100,1e-1000)*1e1000 % 1e30",
+            "153224344115036388487849762",
+        ),
+    ] {
+        let got = it.eval_render(expr).unwrap();
+        assert!(got.ends_with(want), "{expr}: {got}");
     }
 }
