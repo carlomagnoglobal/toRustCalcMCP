@@ -29,7 +29,7 @@ Last updated: 2026-12-25. Goal: pass the upstream `calc` tests in `tests/upstrea
 | Cases | Cause |
 |------:|-------|
 | 11 | addresses of numbers and strings (`&*a`), which depend on how `calc` shares and frees values |
-| 1 | 8703 runs `set8700.line`, which needs `protect()`, `strcpy`/`strncpy` into a value and the `#` operator |
+| 1 | 8703 runs `set8700.line`, which needs `protect()`, and `7 # 9` with spaces (the port reads `# ` as a comment) |
 
 One difference the tests don't count: after `for (..)` or `while (..)` at the
 end of a line, `calc` takes an empty body, and the port takes the next line.
