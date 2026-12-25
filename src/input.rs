@@ -73,7 +73,8 @@ struct FileName {
 }
 
 /// The command and the names after it, if `text` is a command that takes them.
-fn named(text: &str) -> Option<(&'static str, Vec<FileName>)> {
+/// `variable` tells whether there is one called `rhelp`.
+fn named(text: &str, variable: bool) -> Option<(&'static str, Vec<FileName>)> {
     let begun = text.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
     let size = begun
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -81,6 +82,7 @@ fn named(text: &str) -> Option<(&'static str, Vec<FileName>)> {
     let (word, rest) = begun.split_at(size);
     let word = match word {
         "help" | "man" => "help",
+        "rhelp" if crate::help::asks_own(rest, variable) => "rhelp",
         "read" => "read",
         "write" => "write",
         "cd" => "cd",
@@ -89,7 +91,7 @@ fn named(text: &str) -> Option<(&'static str, Vec<FileName>)> {
     let mut rest = rest.trim_start_matches([' ', '\t']);
     // In this port the others are also names for variables.
     let names_file = |c: char| c.is_alphanumeric() || "_\"'-/.$~".contains(c);
-    if word != "help" && !rest.starts_with(names_file) {
+    if !word.ends_with("help") && !rest.starts_with(names_file) {
         return None;
     }
     let mut files: Vec<FileName> = Vec::new();
@@ -122,7 +124,7 @@ fn named(text: &str) -> Option<(&'static str, Vec<FileName>)> {
     }
     if files.is_empty() {
         files.push(FileName {
-            name: "help".to_string(),
+            name: if word == "help" { "help" } else { "" }.to_string(),
             quoted: true,
             end: text.len(),
         });
@@ -201,7 +203,7 @@ impl Interp {
                 self.halted = Some(Halt::Reported);
                 return Err("the input is not correct".to_string());
             }
-            let result = match named(&text) {
+            let result = match named(&text, self.global_vars.contains_key(&names.name("rhelp"))) {
                 Some((word, files)) => self.on_files(word, &files, names).map_err(|(e, end)| {
                     // As in calc, what follows the variable is run next.
                     if let Some(source) = self.sources.last_mut() {
@@ -221,7 +223,7 @@ impl Interp {
     }
 
     /// Show calc's help on each topic, through `$PAGER` on a terminal.
-    /// Run `help`, `read`, `write` or `cd`. An error that ends the command tells
+    /// Run `help`, `rhelp`, `read`, `write` or `cd`. An error that ends the command tells
     /// where in it.
     fn on_files(
         &mut self,
@@ -238,8 +240,12 @@ impl Interp {
             };
             let run = match word {
                 "help" if name.is_empty() => continue,
-                "help" => {
-                    match crate::help::find(&name) {
+                "help" | "rhelp" => {
+                    let text = match word {
+                        "help" => crate::help::find(&name),
+                        _ => crate::help::own(&name),
+                    };
+                    match text {
                         Ok(text) => self.show_help(&text),
                         Err(e) => eprintln!("{e}"),
                     }

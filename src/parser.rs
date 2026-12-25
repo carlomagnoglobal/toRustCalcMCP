@@ -69,6 +69,7 @@ pub enum Expr {
     WriteGlobals(String),      // `write file`
     ChangeDir(Option<String>), // `cd [directory]`, home by default
     Help(String),
+    OwnHelp(String),               // `rhelp`: this port's help
     Undefine(Vec<String>),         // user functions to remove; empty for all
     DoWhile(Box<Expr>, Box<Expr>), // body, cond
     /// The value and each `case` (`None` for `default`) with its statements.
@@ -749,19 +750,35 @@ impl Parser {
         self.parse_comma_tail(first)
     }
 
-    /// `write file`, `cd [directory]` and `help topic`.
+    /// `write file`, `cd [directory]`, `help topic` and `rhelp [topic]`.
     fn parse_command(&mut self) -> Result<Option<Expr>, String> {
         let Some(Tok::Ident(word)) = self.peek() else {
             return Ok(None);
         };
         let word = word.clone();
-        if !matches!(word.as_str(), "write" | "cd" | "help") {
+        if !matches!(word.as_str(), "write" | "cd" | "help" | "rhelp") {
             return Ok(None);
         }
+        // These topics are words of the language.
+        let topic = match self.toks.get(self.pos + 1) {
+            Some(Tok::Define) => "define",
+            Some(Tok::If | Tok::For | Tok::While | Tok::Print) => "statement",
+            _ => "",
+        };
+        if word == "rhelp" && !topic.is_empty() {
+            self.pos += 2;
+            return Ok(Some(Expr::OwnHelp(topic.to_string())));
+        }
+        let ends = self
+            .breaks
+            .get(self.pos + 1)
+            .is_some_and(|new_line| *new_line);
         let named = match self.toks.get(self.pos + 1) {
+            _ if ends && word == "rhelp" => false,
+            None | Some(Tok::Semicolon) if word == "rhelp" => false,
             Some(Tok::String(_) | Tok::Ident(_)) => true,
             // `write /tmp/x`, though not `help / 2`.
-            Some(Tok::Slash | Tok::Dot) => word != "help",
+            Some(Tok::Slash | Tok::Dot) => !word.ends_with("help"),
             None | Some(Tok::Semicolon) if word == "cd" => false,
             _ => return Ok(None),
         };
@@ -773,6 +790,7 @@ impl Parser {
         Ok(Some(match (word.as_str(), name) {
             ("cd", name) => Expr::ChangeDir(name),
             ("write", Some(name)) => Expr::WriteGlobals(name),
+            ("rhelp", name) => Expr::OwnHelp(name.unwrap_or_default()),
             (_, name) => Expr::Help(name.unwrap_or_default()),
         }))
     }
@@ -1654,6 +1672,7 @@ pub fn parse_within(src: &str, files: &mut StaticNames) -> Result<Vec<Vec<Expr>>
                     | Expr::Undefine(_)
                     | Expr::Show(_)
                     | Expr::Help(_)
+                    | Expr::OwnHelp(_)
                     | Expr::WriteGlobals(_)
                     | Expr::ChangeDir(_)]
             )

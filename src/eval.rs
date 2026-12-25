@@ -2716,6 +2716,15 @@ impl Interp {
                 }
                 Ok(Value::Null)
             }
+            // A variable may have that name.
+            Expr::OwnHelp(name) if name.is_empty() && self.global_vars.contains_key("rhelp") => {
+                self.eval(&Expr::Var("rhelp".to_string()))
+            }
+            Expr::OwnHelp(name) => {
+                let text = crate::help::own(name)?;
+                self.show_help(&text);
+                Ok(Value::Null)
+            }
             Expr::Help(name) => {
                 let text = crate::help::find(name)?;
                 self.show_help(&text);

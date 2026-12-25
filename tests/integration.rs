@@ -5974,3 +5974,36 @@ fn test_undefine_outside_the_command_line() {
     );
     assert!(Interp::new().eval_str("undefine static 5").is_err());
 }
+
+/// `rhelp` shows this port's own help, on the command line and elsewhere.
+#[test]
+fn test_rhelp_shows_the_ports_own_help() {
+    for source in ["rhelp", "rhelp;", "rhelp\n1"] {
+        let list = render(source);
+        assert!(list.contains("  usage        command line\n"), "{list}");
+    }
+    assert!(render("rhelp sin").starts_with("sin(x"));
+    assert!(render("rhelp usage").contains("COMMAND LINE"));
+    assert!(render("rhelp define").contains("DEFINING FUNCTIONS"));
+    // Both the function and the topic.
+    let config = render("rhelp config");
+    assert!(config.starts_with("config(") && config.contains("SETTINGS"));
+    assert!(render("rhelp gudermann").contains("gd(x"));
+    let missing = Interp::new().eval_str("rhelp nosuchthing").unwrap_err();
+    assert_eq!(
+        missing,
+        "no help on \"nosuchthing\"; rhelp lists the topics"
+    );
+    // Still a name for a variable.
+    assert_eq!(render("rhelp = 3; rhelp * 2; rhelp"), "6\n3");
+
+    let run = |input: &str| rcalc(&["-q", "-p", "-c"], input).0;
+    assert!(run("rhelp sin\n").starts_with("sin(x"));
+    assert!(run("rhelp define; 2+3\n").ends_with("5\n"));
+    assert!(run("rhelp \"+\"\n").contains("OPERATORS"));
+    assert!(run("x = \"usage\"\nrhelp $x\n").contains("COMMAND LINE"));
+    assert_eq!(
+        run("rhelp = 3; rhelp * 2\nrhelp\nrhelp += 1; rhelp\n"),
+        "6\n3\n4\n"
+    );
+}

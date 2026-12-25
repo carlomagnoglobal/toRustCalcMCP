@@ -153,7 +153,8 @@ and `s[i]` reads or writes one octet.
 - `read [-once] file` runs a calc script, found along `CALCPATH`, beside the
   script reading it or in the current directory (`.cal` is added if missing). This
   works over MCP too, which can already run `system()`.
-- `help NAME` shows calc's own help on 390 topics; `help rcalc` lists this port's.
+- `help NAME` shows calc's own help on 390 topics; `rhelp` shows this port's
+  own, in short: `rhelp`, `rhelp usage`, `rhelp sin`, or `rhelp prime` to find functions.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
 - **About 500 builtin names**: calc's 350 and the port's own.
