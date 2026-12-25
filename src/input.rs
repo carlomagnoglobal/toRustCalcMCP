@@ -276,6 +276,34 @@ impl Interp {
         Ok(())
     }
 
+    /// The answer to `src`, if it is nothing but a `help` or `rhelp` command.
+    pub(crate) fn help_asked(&self, src: &str) -> Option<Result<String, String>> {
+        let src = src.trim();
+        let variable = |name: &str| self.global_vars.contains_key(name);
+        if src.contains(['\n', ';']) {
+            return None;
+        }
+        let (word, topics) = named(src, variable("rhelp"))?;
+        // Here `help` may be a variable, unlike on the command line.
+        let rest = src.trim_start_matches(char::is_alphabetic).trim_start();
+        let assigns = rest.starts_with('=') && rest.len() > 1;
+        if !word.ends_with("help") || variable("help") || assigns {
+            return None;
+        }
+        let names = &self.static_names;
+        let texts = topics.iter().map(|topic| {
+            let name = match topic.name.strip_prefix('$').filter(|_| !topic.quoted) {
+                Some(variable) => self.file_in(variable, names)?,
+                None => topic.name.clone(),
+            };
+            match word {
+                "help" => crate::help::find(&name),
+                _ => crate::help::own(&name),
+            }
+        });
+        Some(texts.collect::<Result<Vec<_>, _>>().map(|t| t.concat()))
+    }
+
     /// The name in a variable, for `$variable` in the place of a file's name.
     fn file_in(&self, variable: &str, names: &StaticNames) -> Result<String, String> {
         match self.global_vars.get(&names.name(variable)) {

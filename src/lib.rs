@@ -28,6 +28,7 @@ pub mod parser;
 pub mod place;
 pub mod rand;
 pub mod ratio;
+pub mod reference;
 pub mod scan;
 pub mod sha1;
 pub mod show;

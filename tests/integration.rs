@@ -6007,3 +6007,36 @@ fn test_rhelp_shows_the_ports_own_help() {
         "6\n3\n4\n"
     );
 }
+
+/// Function names as text, and help where there is no command line.
+#[test]
+fn test_function_names_as_text_and_help_elsewhere() {
+    let define = "define big(x) = x > 2; ";
+    assert_eq!(
+        render(&format!("{define}count(list(1, 3, 4), \"big\")")),
+        "2"
+    );
+    assert_eq!(
+        render(&format!(
+            "{define}mat A[3] = {{1, 3, 4}}; count(A, \"big\")"
+        )),
+        "2"
+    );
+    assert_eq!(
+        render(&format!("{define}size(select(list(1, 3), \"big\"))")),
+        "1"
+    );
+    assert!(Interp::new()
+        .eval_str("forall(list(1), \"nosuch\")")
+        .is_err());
+    // The port's own: how often a value is there.
+    assert_eq!(render("count(list(\"a\", \"b\", \"a\"), \"a\")"), "2");
+
+    assert!(render("help //").contains("quo"));
+    assert!(render("help").contains("calc"));
+    assert!(render("help sin cos").contains("cos - "));
+    assert!(render("rhelp \"!\"").starts_with("! command"));
+    assert!(render("rhelp if").starts_with("if (test)"));
+    assert!(render("rhelp all").len() > 50_000);
+    assert_eq!(render("help = 6"), render("other = 6"));
+}

@@ -15,6 +15,6 @@
 There are tests isassoc, isblk, isconfig, iserror, isfile, ishash, isident,
 isnull, isobj, isptr, israndstate, isrand, isreal and issimple too.
 
-calc's own types are described under: help number, string, list, mat, assoc,
+calc's own types are described under: rhelp number, string, list, mat, assoc,
 obj, file, block, pointer, error.
 ```

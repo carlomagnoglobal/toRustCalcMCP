@@ -17,7 +17,7 @@ character's number.
   > print strcmp("a", "b"), ("a" < "b"), ("ab" == "ab")
   -1 1 1
 
-Operators: see help operator. isalpha, isdigit, isspace and their relatives test
+Operators: see rhelp operator. isalpha, isdigit, isspace and their relatives test
 characters; strscan and strscanf take strings apart.
 
 This port adds trim, split, replace, startswith, endswith, lpad and rpad:

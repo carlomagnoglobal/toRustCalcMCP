@@ -37,7 +37,21 @@
                         <li><code>1/3 + 1/6</code> — Exact rationals</li>
                         <li><code>sin(pi()/6)</code> — Math functions</li>
                         <li><code>list(1,2,3)</code> — Lists</li>
-                        <li><code>help</code> — Show all topics</li>
+                    </ul>
+                </div>
+
+                <div class="info-section">
+                    <h3>📖 Help</h3>
+                    <form id="help-form" class="help-form">
+                        <input type="text" id="help-name" class="help-name" placeholder="sin, prime, usage..." aria-label="What to look up" autocomplete="off" />
+                        <button type="submit" value="rhelp" title="This port's help, with examples">rhelp</button>
+                        <button type="submit" value="help" title="calc's own text">help</button>
+                    </form>
+                    <ul>
+                        <li><button type="button" class="link" data-run="rhelp">rhelp</button> — Topics of this port</li>
+                        <li><button type="button" class="link" data-run="rhelp command">rhelp command</button> — Commands</li>
+                        <li><button type="button" class="link" data-run="rhelp sin">rhelp sin</button> — A function, with examples</li>
+                        <li><button type="button" class="link" data-run="help sin">help sin</button> — calc's own text</li>
                     </ul>
                 </div>
 

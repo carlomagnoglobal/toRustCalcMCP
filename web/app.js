@@ -14,6 +14,16 @@ class CalcREPL {
     setupEventListeners() {
         this.input.addEventListener('keydown', (e) => this.handleKeydown(e));
         this.input.addEventListener('keyup', (e) => this.handleKeyup(e));
+        document.addEventListener('click', (e) => {
+            const line = e.target.closest('[data-run]');
+            if (line) this.run(line.dataset.run);
+        });
+        const search = document.getElementById('help-form');
+        search.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const name = document.getElementById('help-name').value.trim();
+            this.run(`${e.submitter ? e.submitter.value : 'rhelp'} ${name}`.trim());
+        });
         this.input.focus();
     }
 
@@ -59,25 +69,19 @@ class CalcREPL {
 
     evaluate() {
         const expr = this.input.value.trim();
+        if (expr) this.run(expr);
+    }
 
-        if (!expr) return;
-
-        // Add to history
-        this.history.push(expr);
+    // Run a line, whether it was typed or clicked on.
+    run(typed) {
+        this.history.push(typed);
         this.historyIndex = -1;
+        this.addOutput(`<span class="output-expr">&gt; ${this.escapeHtml(typed)}</span>`);
 
-        // Show expression
-        this.addOutput(`<span class="output-expr">&gt; ${this.escapeHtml(expr)}</span>`);
+        // `? name` is short for `help name`, as in rcalc.
+        const expr = typed.replace(/^\?\s*/, 'help ').trim();
+        const isHelp = /^(help|man|rhelp)(\s|$)/.test(expr);
 
-        // Special case: help
-        if (expr === 'help' || expr.startsWith('help ')) {
-            this.showHelp(expr.substring(5).trim());
-            this.input.value = '';
-            this.input.focus();
-            return;
-        }
-
-        // Send to backend
         this.input.disabled = true;
         this.input.placeholder = 'Computing...';
 
@@ -88,31 +92,46 @@ class CalcREPL {
         })
             .then((response) => response.json())
             .then((data) => {
-                if (data.success) {
-                    this.addOutput(`<span class="output-result">${this.escapeHtml(data.result)}</span>`);
+                if (!data.success) {
+                    const text = this.escapeHtml(data.error);
+                    this.addOutput(`<div class="output-error">Error: ${text}</div>`);
+                } else if (isHelp) {
+                    const text = this.withLinks(expr, this.escapeHtml(data.result));
+                    const block = this.addOutput(`<div class="output-help">${text}</div>`);
+                    // Read a long text from its beginning.
+                    this.output.scrollTop = block.offsetTop - this.output.offsetTop;
                 } else {
-                    this.addOutput(
-                        `<span class="output-error">Error: ${this.escapeHtml(data.error)}</span>`
-                    );
+                    const text = this.escapeHtml(data.result);
+                    this.addOutput(`<div class="output-result">${text}</div>`);
                 }
             })
             .catch((error) => {
-                this.addOutput(`<span class="output-error">Connection error: ${error.message}</span>`);
+                const text = this.escapeHtml(error.message);
+                this.addOutput(`<div class="output-error">Connection error: ${text}</div>`);
             })
             .finally(() => {
                 this.input.disabled = false;
                 this.input.placeholder =
                     'Enter expression (e.g., 2^100, sin(pi()/6), list(1,2,3))';
                 this.input.value = '';
-                this.input.focus();
+                this.input.focus({ preventScroll: true });
             });
+    }
+
+    // In the list of topics each one can be clicked on.
+    withLinks(expr, text) {
+        if (expr !== 'rhelp') return text;
+        return text.replace(
+            /^  ([a-z]+)(?=  )/gm,
+            '  <button type="button" class="link" data-run="rhelp $1">$1</button>'
+        );
     }
 
     showWelcome() {
         this.addOutput('<span style="color: #667eea; font-weight: 600;">rcalc Web REPL</span>');
         this.addOutput('');
         this.addOutput(
-            '<span>Type <code style="background: #f0f0f0; padding: 2px 6px;">help</code> for documentation.</span>'
+            '<span>Type <code>rhelp</code> for the topics of this port, <code>rhelp sin</code> for a function with examples, or <code>help sin</code> for the text of calc itself.</span>'
         );
         this.addOutput('');
         this.addOutput('<span style="color: #999; font-size: 12px;">Examples:</span>');
@@ -123,63 +142,13 @@ class CalcREPL {
         this.addOutput('');
     }
 
-    showHelp(filter) {
-        const topics = [
-            'intro',
-            'usage',
-            'builtin',
-            'define',
-            'statement',
-            'expression',
-            'operator',
-            'variable',
-            'number',
-            'config',
-            'type',
-            'list',
-            'string',
-            'mat',
-            'assoc',
-            'file',
-            'error',
-            'resource',
-            'mcp',
-        ];
-
-        if (!filter) {
-            this.addOutput(
-                '<span class="output-help">Help topics: ' + topics.join('  ') + '\n\nUsage:\n  help &lt;topic&gt;  — show topic docs (e.g. help intro)\n  help &lt;name&gt;   — search functions (e.g. help sin)</span>'
-            );
-            return;
-        }
-
-        // For now, just show a list of topics
-        const matching = topics.filter((t) => t.includes(filter.toLowerCase()));
-        if (matching.length > 0) {
-            this.addOutput(
-                '<span class="output-help">Topics matching "' +
-                    filter +
-                    '":\n\n' +
-                    matching.join('\n') +
-                    '\n\nType "help <topic>" to see full documentation.</span>'
-            );
-        } else {
-            this.addOutput(
-                '<span class="output-help">No topics or functions found matching "' +
-                    filter +
-                    '"\n\nAvailable topics: ' +
-                    topics.join(', ') +
-                    '</span>'
-            );
-        }
-    }
-
     addOutput(html) {
         const line = document.createElement('div');
         line.className = 'output-line';
         line.innerHTML = html;
         this.output.appendChild(line);
         this.output.scrollTop = this.output.scrollHeight;
+        return line;
     }
 
     escapeHtml(text) {

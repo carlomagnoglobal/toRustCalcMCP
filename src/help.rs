@@ -56,8 +56,8 @@ pub fn find(name: &str) -> Result<String, String> {
         .ok_or(missing)
 }
 
-/// This port's own help on `name`, as `rhelp` shows it: the function and the
-/// topic of that name, or else the functions that have to do with it.
+/// This port's own help on `name`, as `rhelp` shows it: the command, the
+/// function and the topic of that name, or else what has to do with it.
 pub fn own(name: &str) -> Result<String, String> {
     let wanted = name.trim();
     if wanted.is_empty() {
@@ -68,27 +68,36 @@ pub fn own(name: &str) -> Result<String, String> {
         };
         let topics: String = TOPICS.iter().map(title).collect();
         return Ok(format!(
-            "This port's own help. rhelp NAME shows a topic or a function:\n\n{topics}\n\
-             rhelp WORD finds the functions about something; help NAME shows calc's help.\n"
+            "This port's own help. rhelp NAME shows a topic:\n\n{topics}\n\
+             rhelp NAME also shows a command or a function, with examples, rhelp WORD finds\n\
+             those about something, and rhelp all shows everything. help NAME shows calc's\n\
+             own help.\n"
         ));
     }
-    let catalog = crate::builtins::catalog();
-    let entry = catalog.iter().find(|(known, ..)| *known == wanted);
-    let entry = entry.map(|(_, usage, about)| format!("{usage}\n    {about}\n"));
-    let sign = wanted.chars().all(|c| c.is_ascii_punctuation());
-    let topic = topic(if sign { "operator" } else { wanted }).map(|text| format!("{text}\n"));
-    if entry.is_some() || topic.is_some() {
-        return Ok(entry.into_iter().chain(topic).collect());
+    let entries = crate::reference::entries();
+    if wanted == "all" {
+        let topics = TOPICS.iter().filter_map(|name| self::topic(name));
+        let topics = topics.map(|text| format!("{}\n\n", text.trim_start()));
+        let entries = entries.iter().map(|entry| format!("{}\n", entry.text()));
+        return Ok(topics.chain(entries).collect());
+    }
+    let named = entries.iter().filter(|entry| entry.name == wanted);
+    let mut parts: Vec<String> = named.map(|entry| entry.text()).collect();
+    let sign = parts.is_empty() && wanted.chars().all(|c| c.is_ascii_punctuation());
+    let topic = topic(if sign { "operator" } else { wanted });
+    parts.extend(topic.map(|text| format!("{}\n", text.trim_start())));
+    if !parts.is_empty() {
+        return Ok(parts.join("\n"));
     }
     let part = wanted.to_lowercase();
-    let found: String = catalog
+    let found: String = entries
         .iter()
-        .filter(|(known, _, about)| known.contains(&part) || about.to_lowercase().contains(&part))
-        .map(|(_, usage, about)| format!("  {usage}\n      {about}\n"))
+        .filter(|entry| entry.brief().to_lowercase().contains(&part))
+        .map(|entry| entry.brief())
         .collect();
     match found.is_empty() {
         true => Err(format!("no help on \"{wanted}\"; rhelp lists the topics")),
-        false => Ok(format!("Functions about \"{wanted}\":\n\n{found}")),
+        false => Ok(format!("About \"{wanted}\":\n\n{found}")),
     }
 }
 
@@ -98,6 +107,7 @@ pub fn asks_own(rest: &str, variable: bool) -> bool {
     let rest = rest.trim_start_matches([' ', '\t']);
     match rest.chars().next() {
         None | Some('\n' | ';') => !variable,
+        Some('!' | '?') => !variable,
         Some(c) => c.is_alphanumeric() || "_\"'$".contains(c),
     }
 }
@@ -245,7 +255,7 @@ Examples:
 
 An error ends the run, with exit status 1, unless -c is given.
 
-See also: help environment, help command, help mcp.
+See also: rhelp environment, rhelp command, rhelp mcp.
 "##;
 
 const COMMAND: &str = r##"
@@ -253,7 +263,7 @@ COMMANDS AT THE PROMPT
 
   help [name]         calc's own help on a topic
   rhelp [name]        this port's help: a topic, a function or a word to find
-  show [kind]         what the session holds; see help show
+  show [kind]         what the session holds; see rhelp show
   read file           run a calc script; read -once runs it only one time
   write file          save the global variables and functions as a script
   cd [directory]      change directory, or go home
@@ -375,7 +385,7 @@ Keep the body of an if or a loop, or its opening brace, on the same line.
   mat, obj                         declare matrices and objects
   define, undefine                 functions
   quit, exit, abort                leave
-  read, write, cd, help, show      see help command
+  read, write, cd, help, show      see rhelp command
 
 Examples:
 
@@ -389,7 +399,7 @@ Examples:
 print ends the line unless its list ends with a comma or a colon.
 
 Comments are /* ... */, and ## up to the end of the line. A single # is an
-operator; see help operator.
+operator; see rhelp operator.
 "##;
 
 const EXPRESSION: &str = r##"
@@ -496,7 +506,7 @@ Names may have letters, digits and underscores, and an extension: any length.
   show statics          the static ones
   free(x, y)            set variables to zero and free what they held
   freeglobals()         the same for all of them
-  protect(x, status)    guard a variable; see help protect
+  protect(x, status)    guard a variable; see rhelp protect
 "##;
 
 const NUMBER: &str = r##"
@@ -535,7 +545,7 @@ Complex numbers use i after a number:
   > sqrt(-4)
   2i
 
-See also: help config, for the output modes and rounding.
+See also: rhelp config, for the output modes and rounding.
 "##;
 
 const CONFIG: &str = r##"
@@ -595,7 +605,7 @@ TYPES
 There are tests isassoc, isblk, isconfig, iserror, isfile, ishash, isident,
 isnull, isobj, isptr, israndstate, isrand, isreal and issimple too.
 
-calc's own types are described under: help number, string, list, mat, assoc,
+calc's own types are described under: rhelp number, string, list, mat, assoc,
 obj, file, block, pointer, error.
 "##;
 
@@ -650,7 +660,7 @@ character's number.
   > print strcmp("a", "b"), ("a" < "b"), ("ab" == "ab")
   -1 1 1
 
-Operators: see help operator. isalpha, isdigit, isspace and their relatives test
+Operators: see rhelp operator. isalpha, isdigit, isspace and their relatives test
 characters; strscan and strscanf take strings apart.
 
 This port adds trim, split, replace, startswith, endswith, lpad and rpad:

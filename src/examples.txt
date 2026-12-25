@@ -1,0 +1,2097 @@
+= help | help [name ...] | calc's own help on a topic; $x stands for the name in the variable x
+~ help abs
+= man | man [name ...] | the same as help
+~ man abs
+= ? | ? [name] | the same as help, at the prompt only
+~ ? abs
+= rhelp | rhelp [name] | this port's help on a topic, a command or a function; rhelp all shows everything
+~ rhelp sin
+= show | show kind | what the session holds; see rhelp show
+> define double(x) = 2*x
+|double(x) defined
+> show functions
+|Name	Arguments
+|----	---------
+|double      	1 
+|
+|Number: 1
+= read | read [-once] file ... | run calc scripts; -once skips one that has been read
+> f = fopen("half.cal", "w"); fputs(f, "define half(x) = x/2;\n"); fclose(f)
+> read half.cal
+|half(x) defined
+> half(10)
+|5
+= write | write file | save the global variables and functions as a script
+> x = 5
+> write saved.cal
+> x = 0
+> read saved.cal
+> x
+|5
+= cd | cd [directory] | change directory, or go home
+~ cd photos
+= ! | ! command | run a command of the system, at the prompt only
+~ ! date
+= quit | quit ["text"] | leave, or end the script or eval that is running; the text is printed first
+~ quit "Goodbye"
+= exit | exit ["text"] | the same as quit
+~ exit
+= abort | abort ["text"] | stop whatever is running and return to the prompt
+~ abort "gave up"
+= print | print value, value : value | print values; a comma leaves a space, a colon none, and a last one keeps the line open
+> print 1, 2 : 3, "four"
+|1 23 four
+= define | define name(a, b = value) = expression;  define name(a) { ... } | make a function
+> define area(w, h = 2) = w * h
+|area(w,h) defined
+> area(3)
+|6
+> area(3, 5)
+|15
+= undefine | undefine name ... or undefine * or undefine static name | remove functions, all of them, or a static name
+> define twice(x) = 2*x
+|twice(x) defined
+> undefine twice
+|twice() undefined
+> isdefined("twice")
+|0
+= return | return [value] | leave a function with a value
+> define sign(x) { if (x < 0) return "minus"; return "plus"; }
+|sign(x) defined
+> sign(-4)
+|"minus"
+= if | if (test) statement [else statement] | choose
+> x = 5
+> if (x > 3) print "big"; else print "small"
+|big
+= for | for (start; test; step) statement | repeat with a counter
+> for (i = 1; i <= 3; i++) print i^2
+|1
+|4
+|9
+= while | while (test) statement | repeat while the test is true
+> n = 3
+> while (n > 0) print n--
+|3
+|2
+|1
+= do | do statement while (test) | repeat, testing at the end
+> n = 3
+> do print n--; while (n > 0)
+|3
+|2
+|1
+= break | break | leave the loop or the switch
+> for (i = 1; i < 10; i++) { if (i == 3) break; print i; }
+|1
+|2
+= continue | continue | go on with the next round of the loop
+> for (i = 1; i < 5; i++) { if (i == 3) continue; print i; }
+|1
+|2
+|4
+= switch | switch (value) { case a: ... default: ... } | choose by value
+> x = 2
+> switch (x) { case 1: print "one"; break; case 2: print "two"; break; default: print "many"; }
+|two
+= goto | goto label | go on at a label of the same function
+> define f(n) { again: print n; if (--n > 0) goto again; }
+|f(n) defined
+> f(2)
+|2
+|1
+= global | global name [= value], ... | declare global variables
+> global rate = 5, total
+> print rate, total
+|5 0
+= local | local name [= value], ... | declare variables of a function
+> define f(x) { local y = x + 1; return y * 2; }
+|f(x) defined
+> f(4)
+|10
+= static | static name [= value], ... | declare variables that a function or file keeps
+> define tick() { static n = 0; return ++n; }
+|tick() defined
+> tick()
+|1
+> tick()
+|2
+= mat | mat name[size, ...] [= {values}] | make a matrix
+> mat M[2,2] = {1, 2, 3, 4}
+> M[1,0]
+|3
+> M * M
+|
+|mat [2,2] (4 elements, 4 nonzero):
+|  [0,0] = 7
+|  [0,1] = 10
+|  [1,0] = 15
+|  [1,1] = 22
+|
+= obj | obj type {elements};  obj type name [= {values}] | declare a type of object, or make one
+> obj point {x, y}
+> obj point P = {3, 4}
+> P.x + P.y
+|7
+= abs
+> abs(-3.5)
+|3.5
+> abs(3+4i)
+|5
+= sgn
+> sgn(-7)
+|-1
+> sgn(0)
+|0
+= int
+> int(3.7)
+|3
+> int(-3.7)
+|-3
+= frac
+> frac(3.75)
+|0.75
+> frac(-3.75)
+|-0.75
+= floor
+> floor(-3.2)
+|-4
+= ceil
+> ceil(-3.2)
+|-3
+> ceil(3.2)
+|4
+= round
+> round(2.567, 2)
+|2.57
+> round(7/3)
+|2
+= min
+> min(4, 2, 9)
+|2
+> min(list(4, 2, 9))
+|2
+= max
+> max(4, 2, 9)
+|9
+> max(list(4, 2, 9))
+|9
+= avg
+> avg(1, 2, 6)
+|3
+= gcd
+> gcd(48, 36)
+|12
+= lcm
+> lcm(4, 6, 10)
+|60
+= mod
+> mod(17, 5)
+|2
+> mod(-17, 5)
+|3
+= sqrt
+> sqrt(2)
+|1.4142135623730950488
+> sqrt(-4)
+|2i
+> sqrt(2, 1e-5)
+|1.41421
+= root
+> root(27, 3)
+|3
+> root(2, 5)
+|1.1486983549970350068
+= cbrt
+> cbrt(27)
+|3
+= isqrt
+> isqrt(50)
+|7
+= iroot
+> iroot(100, 3)
+|4
+= re
+> re(3+4i)
+|3
+= im
+> im(3+4i)
+|4
+= arg
+> arg(1i)
+|1.57079632679489661923
+= fact
+> fact(20)
+|2432902008176640000
+= comb
+> comb(5, 2)
+|10
+= perm
+> perm(5, 2)
+|20
+= fib
+> fib(100)
+|354224848179261915075
+= isprime
+> isprime(97)
+|1
+> isprime(91)
+|0
+= nextprime
+> nextprime(100)
+|101
+= prevprime
+> prevprime(100)
+|97
+= config
+> config("display")
+|20
+> config("display", 5),;
+> 1/3
+|~0.33333
+= display
+> display()
+|20
+> display(5),;
+> 1/3
+|~0.33333
+= epsilon
+> epsilon()
+|0.00000000000000000001
+> epsilon(1e-5),;
+> sqrt(2)
+|1.41421
+= places
+> places(1.25)
+|2
+> places(1/3)
+|-1
+= base2
+> base2(16),;
+> 255
+|255 /* 0xff */
+= hash
+> hash("abc", 5)
+|4130609296
+= scan
+~ n = scan(a, b)
+= scanf
+~ n = scanf("%d %s", a, b)
+= rcin
+> rcin(5, 13)
+|6
+= rcout
+> rcout(rcin(5, 13), 13)
+|5
+= rcpow
+> rcout(rcpow(rcin(5, 13), 3, 13), 13)
+|8
+= rcsq
+> rcout(rcsq(rcin(5, 13), 13), 13)
+|12
+= freebernoulli
+> bernoulli(10)
+|~0.07575757575757575758
+> freebernoulli()
+= freeeuler
+> euler(10)
+|-50521
+> freeeuler()
+= freeredc
+> freeredc()
+= freestatics
+> define next() { static n; return ++n; }
+|next() defined
+> next(); next()
+|1
+|2
+> freestatics()
+> next()
+= runtime
+~ runtime()
+= links
+> f = fopen("notes.txt", "w"); fclose(f)
+> links("notes.txt")
+|1
+= ltol
+> ltol(0.6)
+|0.8
+= ferror
+> f = fopen("notes.txt", "w")
+> ferror(f)
+|0
+> fclose(f)
+= fgetstr
+> f = fopen("notes.txt", "w"); fputstr(f, "one", "two"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetstr(f)
+|"one"
+> fclose(f)
+= fgetfield
+> f = fopen("notes.txt", "w"); fputs(f, "one two\n"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetfield(f)
+|"one"
+> fclose(f)
+= fgetfile
+> f = fopen("notes.txt", "w"); fputs(f, "one\ntwo\n"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetfile(f)
+|"one
+|two
+|"
+> fclose(f)
+= fgetline
+> f = fopen("notes.txt", "w"); fputs(f, "one\ntwo\n"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetline(f)
+|"one"
+> fclose(f)
+= fpathopen
+> f = fopen("notes.txt", "w"); fputs(f, "found\n"); fclose(f)
+> f = fpathopen("notes.txt", "r", "nowhere:.")
+> fgetline(f)
+|"found"
+> fclose(f)
+= freopen
+> f = fopen("notes.txt", "w"); fputs(f, "one\n")
+> f = freopen(f, "r", "notes.txt")
+> fgetline(f)
+|Error E_FGETLINE_1
+> fclose(f)
+|Error E_FCLOSE_1
+= files
+> f = fopen("notes.txt", "w")
+> files(3)
+|FILE 3 "notes.txt" (w, pos 0) fileno: 3
+> fclose(f)
+= access
+> f = fopen("notes.txt", "w"); fclose(f)
+> isnull(access("notes.txt", "r"))
+|1
+> iserror(access("missing.txt")) > 0
+|1
+= calc_tty
+~ calc_tty()
+= custom
+~ custom("sysinfo", "basename")
+= estr
+> estr(list(1, "two", 1/3))
+|"list(1,"two",1/3)"
+= prompt
+~ name = prompt("Your name: ")
+= stoponerror
+> stoponerror()
+|0
+= protect
+> A = 5
+> protect(A, 1)
+> protect(A)
+|1
+= isatty
+~ isatty(files(0))
+= ungetc
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> f = fopen("notes.txt", "r")
+> c = fgetc(f); ungetc(f, c); fgetc(f)
+|"a"
+> fclose(f)
+= cp
+> mat A[3] = {1, 0, 0}; mat B[3] = {0, 1, 0}
+> cp(A, B)
+|
+|mat [3] (3 elements, 1 nonzero):
+|  [0] = 0
+|  [1] = 0
+|  [2] = 1
+|
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> cp("notes.txt", "copy.txt")
+|3
+> rm("copy.txt")
+= rm
+> f = fopen("notes.txt", "w"); fclose(f)
+> rm("notes.txt")
+> exists("notes.txt")
+|0
+= feof
+> f = fopen("notes.txt", "w"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetc(f); feof(f)
+|1
+> fclose(f)
+= ftell
+> f = fopen("notes.txt", "w")
+> fputs(f, "abc"); ftell(f)
+|3
+> fclose(f)
+= fputstr
+> f = fopen("notes.txt", "w")
+> fputstr(f, "one", "two")
+> fclose(f)
+> fsize("notes.txt")
+|8
+= head
+> head(list(1, 2, 3, 4), 2)
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|
+= tail
+> tail(list(1, 2, 3, 4), 2)
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 3
+|	[[1]] = 4
+|
+= segment
+> segment(list(1, 2, 3, 4), 1, 2)
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 2
+|	[[1]] = 3
+|
+= makelist
+> makelist(3)
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = NULL
+|	[[1]] = NULL
+|	[[2]] = NULL
+|
+= select
+> define big(x) = x > 2
+|big(x) defined
+> select(list(1, 2, 3, 4), "big")
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 3
+|	[[1]] = 4
+|
+= forall
+> define show2(x) { print x * 2; }
+|show2(x) defined
+> forall(list(1, 2, 3), "show2")
+|2
+|4
+|6
+= modify
+> define sq(x) = x^2
+|sq(x) defined
+> L = list(1, 2, 3)
+> modify(L, "sq")
+> L
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 4
+|	[[2]] = 9
+|
+= search
+> search(list(5, 6, 7), 6)
+|1
+= rsearch
+> rsearch(list(6, 5, 6), 6)
+|2
+= copy
+> S = "abcdef"
+> copy("XY", S)
+> S
+|"XYcdef"
+= cmp
+> cmp(3, 5)
+|-1
+> cmp("b", "a")
+|1
+= swap
+> a = 1; b = 2
+> swap(a, b)
+> print a, b
+|2 1
+= test
+> test(5)
+|1
+> test("")
+|0
+= null
+> isnull(null())
+|1
+= frem
+> frem(48, 2)
+|3
+= lcmfact
+> lcmfact(10)
+|2520
+= pfact
+> pfact(10)
+|210
+= pix
+> pix(100)
+|25
+= mmin
+> mmin(8, 10)
+|-2
+= minv
+> minv(3, 7)
+|5
+= meq
+> meq(17, 5, 12)
+|1
+= mne
+> mne(17, 5, 12)
+|0
+= power
+> power(2, 0.5)
+|1.4142135623730950488
+> power(2, 0.5, 1e-5)
+|1.41421
+= poly
+> poly(1, 2, 3, 10)
+|123
+= polar
+> polar(2, pi()/2)
+|2i
+= ssq
+> ssq(1, 2, 3)
+|14
+= setbit
+> S = "\0"
+> setbit(S, 1)
+> ord(S)
+|2
+= randombit
+~ randombit(8)
+= popcnt
+> popcnt(255)
+|8
+= d2dm
+> d = m = 0
+> d2dm(45.51, d, m)
+|45.51
+> print d, m
+|45 30.6
+= d2dms
+> d = m = s = 0
+> d2dms(45.2575, d, m, s)
+|45.2575
+> print d, m, s
+|45 15 27
+= dm2d
+> dm2d(45, 30)
+|45.5
+= dms2d
+> dms2d(45, 15, 27)
+|45.2575
+= g2gm
+> g = m = 0
+> g2gm(45.51, g, m)
+|45.51
+> print g, m
+|45 30.6
+= g2gms
+> g = m = s = 0
+> g2gms(45.2575, g, m, s)
+|45.2575
+> print g, m, s
+|45 15 27
+= gm2g
+> gm2g(45, 30)
+|45.5
+= gms2g
+> gms2g(45, 15, 27)
+|45.2575
+= h2hm
+> h = m = 0
+> h2hm(13.51, h, m)
+|13.51
+> print h, m
+|13 30.6
+= h2hms
+> h = m = s = 0
+> h2hms(13.2575, h, m, s)
+|13.2575
+> print h, m, s
+|13 15 27
+= hm2h
+> hm2h(13, 30)
+|13.5
+= hms2h
+> hms2h(13, 15, 27)
+|13.2575
+= r2g
+> r2g(pi()/2)
+|100
+= near
+> near(1.001, 1, 0.01)
+|-1
+> near(1.1, 1, 0.01)
+|1
+= aversin
+> aversin(0.5)
+|1.04719755119659774615
+= avercos
+> avercos(0.5)
+|2.09439510239319549231
+= acoversin
+> acoversin(0.5)
+|0.52359877559829887308
+= acovercos
+> acovercos(0.5)
+|0.52359877559829887308
+= ahaversin
+> ahaversin(0.5)
+|1.57079632679489661923
+= ahavercos
+> ahavercos(0.5)
+|1.57079632679489661923
+= ahacoversin
+> ahacoversin(0.25)
+|0.84806207898148100805
+= ahacovercos
+> ahacovercos(0.25)
+|0.72273424781341561118
+= aexsec
+> aexsec(1)
+|1.04719755119659774615
+= aexcsc
+> aexcsc(1)
+|0.52359877559829887308
+= acrd
+> acrd(1)
+|1.04719755119659774616
+= hacovercos
+> hacovercos(1)
+|~0.92073549240394825332
+= strcat
+> strcat("ab", "cd", "ef")
+|"abcdef"
+= strcmp
+> strcmp("abc", "abd")
+|-1
+= strcasecmp
+> strcasecmp("ABC", "abc")
+|0
+= strncmp
+> strncmp("abcd", "abxy", 2)
+|0
+= strncasecmp
+> strncasecmp("ABcd", "abxy", 2)
+|0
+= strcpy
+> S = "abcdef"
+> strcpy(S, "xyz")
+|"xyz"
+> strlen(S)
+|3
+= strncpy
+> S = "abcdef"
+> strncpy(S, "xyz", 2)
+|"xycdef"
+= strpos
+> strpos("hello", "l")
+|3
+= strerror
+> strerror(10001)
+|"Division by zero"
+= char
+> char(65)
+|"A"
+= digit
+> digit(1234, 0)
+|4
+> digit(1234, 3)
+|1
+= strscan
+> a = b = 0
+> strscan("3 4+5", a, b)
+|2
+> print a, b
+|3 9
+= strscanf
+> a = b = 0
+> strscanf("x=5 y=7", "x=%d y=%d", a, b)
+|0
+> print a, b
+|0 0
+= strtolower
+> strtolower("MiXed")
+|"mixed"
+= strtoupper
+> strtoupper("MiXed")
+|"MIXED"
+= strprintf
+> strprintf("%d items, %.2f each", 3, 1.5)
+|"3 items, 1.5 each"
+= iseven
+> iseven(4)
+|1
+= isodd
+> isodd(4)
+|0
+= isint
+> isint(3)
+|1
+> isint(3.5)
+|0
+= isnum
+> isnum(3+4i)
+|1
+> isnum("3")
+|0
+= isreal
+> isreal(3)
+|1
+> isreal(3+4i)
+|0
+= isstr
+> isstr("abc")
+|1
+= islist
+> islist(list(1, 2))
+|1
+= isnull
+> isnull(null())
+|1
+= isassoc
+> isassoc(assoc())
+|1
+= ishash
+> ishash(sha1())
+|2
+= ismat
+> ismat(matfill(2, 2, 0))
+|0
+= isident
+> mat M[2,2] = {1, 0, 0, 1}
+> isident(M)
+|1
+= iserror
+> iserror(1/0)
+|10001
+> iserror(5)
+|0
+= ismult
+> ismult(12, 4)
+|1
+= isrel
+> isrel(8, 9)
+|1
+= issq
+> issq(49)
+|1
+> issq(50)
+|0
+= issimple
+> issimple(5)
+|1
+> issimple(list(5))
+|0
+= istype
+> istype(2, 3)
+|1
+> istype(2, "a")
+|0
+= isfile
+> isfile(files(0))
+|1
+= isdefined
+> isdefined("sin")
+|1
+> isdefined("nosuch")
+|0
+= isrand
+> isrand(srand())
+|1
+= israndom
+> israndom(srandom())
+|1
+= isconfig
+> isconfig(config("all"))
+|1
+= isobj
+> obj point {x, y}
+> obj point P
+> isobj(P)
+|1
+= isobjtype
+> obj point {x, y}
+> isobjtype("point")
+|1
+= isptr
+> x = 5; p = &x
+> isptr(p)
+|2
+= isblk
+> isblk(blk(8))
+|1
+= isoctet
+> B = blk(8)
+> isoctet(B[0])
+|1
+= nextcand
+> nextcand(100)
+|101
+= prevcand
+> prevcand(100)
+|97
+= gcdrem
+> gcdrem(48, 6)
+|1
+= bround
+> bround(5.3, 1)
+|5.5
+= btrunc
+> btrunc(5.3, 1)
+|5
+= factor
+> factor(91)
+|7
+= factors
+> factors(360)
+|
+|list (6 elements, 6 nonzero):
+|	[[0]] = 2
+|	[[1]] = 2
+|	[[2]] = 2
+|	[[3]] = 3
+|	[[4]] = 3
+|	[[5]] = 5
+|
+= lfactor
+> lfactor(91, 10)
+|7
+= ptest
+> ptest(97, 10)
+|1
+> ptest(91, 10)
+|0
+= euler
+> euler(10)
+|-50521
+= bernoulli
+> bernoulli(10)
+|~0.07575757575757575758
+= jacobi
+> jacobi(2, 7)
+|1
+= num
+> num(6/8)
+|3
+= den
+> den(6/8)
+|4
+= pi
+> pi()
+|3.14159265358979323846
+> pi(1e-5)
+|3.14159
+= e
+> e()
+|~2.71828182845904523536
+= base
+> base()
+|10
+> base(16),;
+> 255
+|0xff
+= exp
+> exp(1)
+|2.71828182845904523536
+= ln
+> ln(10)
+|2.30258509299404568402
+= log
+> log(1000)
+|3
+= log2
+> log2(1024)
+|10
+= logn
+> logn(81, 3)
+|~3.99999999999999999998
+= ilog10
+> ilog10(12345)
+|4
+= ilog2
+> ilog2(1000)
+|9
+= ilog
+> ilog(1000, 7)
+|3
+= ilogn
+> ilogn(1000, 7)
+|3
+= sin
+> sin(1)
+|0.84147098480789650665
+> sin(1, 1e-5)
+|0.84147
+= cos
+> cos(1)
+|0.5403023058681397174
+= tan
+> tan(1)
+|1.55740772465490223051
+= cot
+> cot(1)
+|0.64209261593433070301
+= sec
+> sec(1)
+|1.85081571768092561791
+= csc
+> csc(1)
+|1.18839510577812121626
+= asin
+> asin(0.5)
+|0.52359877559829887308
+= acos
+> acos(0.5)
+|1.04719755119659774615
+= atan
+> atan(1)
+|0.78539816339744830962
+= atan2
+> atan2(1, -1)
+|2.35619449019234492885
+= acot
+> acot(2)
+|0.46364760900080611621
+= asec
+> asec(2)
+|1.04719755119659774615
+= acsc
+> acsc(2)
+|0.52359877559829887308
+= sinh
+> sinh(1)
+|1.17520119364380145688
+= cosh
+> cosh(1)
+|1.54308063481524377848
+= tanh
+> tanh(1)
+|0.76159415595576488812
+= coth
+> coth(1)
+|1.31303528549933130364
+= sech
+> sech(1)
+|0.64805427366388539958
+= csch
+> csch(1)
+|0.85091812823932154513
+= asinh
+> asinh(1)
+|0.88137358701954302523
+= acosh
+> acosh(2)
+|1.31695789692481670862
+= atanh
+> atanh(0.5)
+|0.5493061443340548457
+= acoth
+> acoth(2)
+|0.5493061443340548457
+= asech
+> asech(0.5)
+|1.31695789692481670862
+= acsch
+> acsch(2)
+|0.4812118250596034475
+= cas
+> cas(1)
+|1.38177329067603622405
+= cis
+> cis(1)
+|0.5403023058681397174+0.84147098480789650665i
+= conj
+> conj(3+4i)
+|3-4i
+= hypot
+> hypot(3, 4)
+|5
+= erf
+> erf(1)
+|0.84270079294971486934
+= erfc
+> erfc(1)
+|0.15729920705028513066
+= gd
+> gd(1)
+|0.86576948323965862429
+= agd
+> agd(1)
+|1.22619117088351707081
+= j0
+> j0(1)
+|0.76519768655796655145
+= j1
+> j1(1)
+|0.44005058574493351596
+= y0
+> y0(1)
+|0.08825696421567695798
+= y1
+> y1(1)
+|-0.78121282130028871655
+= gamma
+> gamma(5)
+|24
+> gamma(0.5)
+|1.7724538509055160273
+= lgamma
+> lgamma(10)
+|12.80182748008146961121
+= polygamma
+> polygamma(1, 2)
+|0.64493406684822643647
+= zeta
+> zeta(2)
+|1.64493406684822643647
+= rand
+> srand(1),;
+~ rand(1, 7)
+= random
+~ random(1, 7)
+= randbit
+~ randbit(8)
+= seed
+~ seed(42)
+= srand
+> srand(17),;
+~ rand(100)
+= srandom
+> srandom(2^40),;
+~ random(100)
+= randint
+~ randint(1, 6)
+= randperm
+~ randperm(5)
+= time
+~ time()
+= systime
+~ systime()
+= ctime
+~ ctime()
+= sleep
+~ sleep(1)
+= getenv
+~ getenv("HOME")
+= putenv
+> putenv("COLOUR", "blue"),;
+> getenv("COLOUR")
+|"blue"
+= system
+~ system("date")
+= usertime
+~ usertime()
+= isalnum
+> isalnum("a")
+|1
+> isalnum("-")
+|0
+= isupper
+> isupper("A")
+|1
+= islower
+> islower("A")
+|0
+= isprint
+> isprint("A")
+|1
+= isgraph
+> isgraph(" ")
+|0
+= iscntrl
+> iscntrl("\n")
+|1
+= ispunct
+> ispunct("!")
+|1
+= isxdigit
+> isxdigit("f")
+|1
+= isascii
+> isascii("a")
+|1
+= toupper
+> toupper("abc")
+|"ABC"
+= tolower
+> tolower("ABC")
+|"abc"
+= strrev
+> strrev("abc")
+|"cba"
+= pmod
+> pmod(3, 100, 7)
+|4
+= quomod
+> q = r = 0
+> quomod(17, 5, q, r)
+|1
+> print q, r
+|3 2
+= quo
+> quo(17, 5)
+|3
+= rem
+> rem(17, 5)
+|2
+= hnrmod
+> hnrmod(100, 3, 4, 1)
+|2
+= appr
+> appr(3.14159, 0.01)
+|3.14
+= cfappr
+> cfappr(pi(), 1000)
+|~3.14158305462653288740
+= cfsim
+> cfsim(355/113)
+|~3.14285714285714285714
+= scale
+> scale(5.25, 3)
+|42
+= dp
+> mat A[3] = {1, 2, 3}
+> mat B[3] = {4, 5, 6}
+> dp(A, B)
+|32
+= matdim
+> mat M[2,3]
+> matdim(M)
+|2
+= mattrans
+> mat M[2,2] = {1, 2, 3, 4}
+> mattrans(M)
+|
+|mat [2,2] (4 elements, 4 nonzero):
+|  [0,0] = 1
+|  [0,1] = 3
+|  [1,0] = 2
+|  [1,1] = 4
+|
+= mattrace
+> mat M[2,2] = {1, 2, 3, 4}
+> mattrace(M)
+|5
+= param
+> define count2() = param(0)
+|count2() defined
+> count2(7, 8, 9)
+|3
+= det
+> mat M[2,2] = {1, 2, 3, 4}
+> det(M)
+|-2
+= inverse
+> mat M[2,2] = {1, 2, 3, 4}
+> inverse(M)
+|
+|mat [2,2] (4 elements, 4 nonzero):
+|  [0,0] = -2
+|  [0,1] = 1
+|  [1,0] = 1.5
+|  [1,1] = -0.5
+|
+= matsum
+> mat M[2,2] = {1, 2, 3, 4}
+> matsum(M)
+|10
+= matmin
+> mat M[2,2] = {4, 2, 3, 1}
+> matmin(M, 1)
+|0
+= matmax
+> mat M[2,2] = {4, 2, 3, 1}
+> matmax(M, 2)
+|1
+= matfill
+> mat M[2,2]
+> matfill(M, 7),;
+> M
+|
+|mat [2,2] (4 elements, 4 nonzero):
+|  [0,0] = 7
+|  [0,1] = 7
+|  [1,0] = 7
+|  [1,1] = 7
+|
+= catalan
+> catalan(10)
+|16796
+= and
+> and(12, 10)
+|8
+= or
+> or(12, 10)
+|14
+= xor
+> xor(12, 10)
+|6
+= comp
+> comp(5)
+|-6
+= lshift
+> lshift(1, 10)
+|1024
+= rshift
+> rshift(1024, 3)
+|128
+= bit
+> bit(5, 2)
+|1
+> bit(5, 1)
+|0
+= highbit
+> highbit(1000)
+|9
+= lowbit
+> lowbit(1000)
+|3
+= fcnt
+> fcnt(48, 2)
+|4
+= digits
+> digits(12345)
+|5
+> digits(255, 2)
+|8
+= list
+> L = list(1, "two", 3)
+> L[[1]]
+|"two"
+= size
+> size(list(1, 2, 3))
+|3
+= append
+> L = list(1, 2)
+> append(L, 3)
+> L
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= first
+> first(list(5, 6, 7))
+|5
+= last
+> last(list(5, 6, 7))
+|7
+= slice
+> slice(list(5, 6, 7, 8), 1, 3)
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 6
+|	[[1]] = 7
+|
+= strlen
+> strlen("hello")
+|5
+= index
+> index("hello", "l")
+|2
+= isalpha
+> isalpha("a")
+|1
+= isdigit
+> isdigit("5")
+|1
+= isspace
+> isspace(" ")
+|1
+= typeof
+> typeof(5)
+|"number"
+> typeof(list())
+|"list"
+= isnan
+> isnan(1)
+|0
+= isinf
+> isinf(1)
+|0
+= d2r
+> d2r(180)
+|3.14159265358979323846
+= r2d
+> r2d(pi())
+|180
+= d2g
+> d2g(90)
+|100
+= g2r
+> g2r(200)
+|3.14159265358979323846
+= g2d
+> g2d(100)
+|90
+= assoc
+> A = assoc()
+> A["red"] = 1; A["blue"] = 2
+> A["blue"]
+|2
+> size(A)
+|2
+= indices
+> A = assoc(); A["red", 5] = 1
+> indices(A, 0)
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = "red"
+|	[[1]] = 5
+|
+= insert
+> L = list(1, 3)
+> insert(L, 1, 2)
+> L
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= delete
+> L = list(5, 6, 7)
+> delete(L, 1)
+|6
+> L
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 5
+|	[[1]] = 7
+|
+= count
+> define big(x) = x > 2
+|big(x) defined
+> count(list(1, 2, 3, 4), "big")
+|2
+> count(list(1, 2, 1), 1)
+|2
+= join
+> join(list(1, 2), list(3))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+> A = assoc(); A[1] = "a"; A[2] = "b"
+> join(A, "-")
+|"b-a"
+= errcount
+> 1/0
+|Error E_DIVBYZERO
+> errcount()
+|1
+= errmax
+> errmax()
+|20
+= errno
+> errno(2)
+|0
+> errno()
+|2
+= errsym
+> errsym(10001)
+|"E_DIVBYZERO"
+> errsym("E_DIVBYZERO")
+|10001
+= error
+> x = error(10001)
+> x
+|Error E_DIVBYZERO
+> iserror(x)
+|10001
+= newerror
+> E = newerror("too small")
+> E
+|Error E_20000
+> strerror(E)
+|"too small"
+= warn
+~ warn("low on memory")
+= fopen
+> f = fopen("notes.txt", "w")
+> fputs(f, "hello\n")
+> fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetline(f)
+|"hello"
+> fclose(f)
+= fclose
+> f = fopen("notes.txt", "w")
+> fclose(f)
+= fgets
+> f = fopen("notes.txt", "w"); fputs(f, "one\ntwo\n"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgets(f)
+|"one
+|"
+> fclose(f)
+= fgetc
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetc(f)
+|"a"
+> fclose(f)
+= fputs
+> f = fopen("notes.txt", "w")
+> fputs(f, "one\n", "two\n")
+> fclose(f)
+> fsize("notes.txt")
+|8
+= fputc
+> f = fopen("notes.txt", "w")
+> fputc(f, "A")
+> fclose(f)
+> fsize("notes.txt")
+|1
+= seek
+> f = fopen("notes.txt", "w"); fputs(f, "abcdef"); fclose(f)
+> f = fopen("notes.txt", "r")
+> seek(f, 3); fgetc(f)
+|3
+|"d"
+> fclose(f)
+= tell
+> f = fopen("notes.txt", "w")
+> fputs(f, "abc"); tell(f)
+|3
+> fclose(f)
+= eof
+> f = fopen("notes.txt", "w"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetc(f); eof(f)
+|1
+> fclose(f)
+= remove
+> f = fopen("notes.txt", "w"); fclose(f)
+> remove("notes.txt")
+|0
+> exists("notes.txt")
+|0
+= rename
+> f = fopen("notes.txt", "w"); fclose(f)
+> rename("notes.txt", "old.txt")
+|0
+> exists("old.txt")
+|1
+> rm("old.txt")
+= fflush
+> f = fopen("notes.txt", "w"); fputs(f, "abc")
+> fflush(f)
+> fsize("notes.txt")
+|3
+> fclose(f)
+= rewind
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> f = fopen("notes.txt", "r"); c = fgetc(f)
+> rewind(f); fgetc(f)
+|"a"
+> fclose(f)
+= fileno
+> fileno(2)
+|2
+= fread
+> f = fopen("notes.txt", "w"); fputs(f, "abcdef"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fread(f, 3)
+|"abc"
+> fclose(f)
+= fwrite
+> f = fopen("notes.txt", "w")
+> fwrite(f, "abc")
+|3
+> fclose(f)
+= fseek
+> f = fopen("notes.txt", "w"); fputs(f, "abcdef"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fseek(f, -2, 2); fgetc(f)
+|"e"
+> fclose(f)
+= fprintf
+> f = fopen("notes.txt", "w")
+> fprintf(f, "%d apples\n", 3)
+> fclose(f)
+> fsize("notes.txt")
+|9
+= fscan
+> a = b = 0
+> f = fopen("notes.txt", "w"); fputs(f, "3 4+5\n"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fscan(f, a, b)
+|2
+> print a, b
+|3 9
+> fclose(f)
+= fscanf
+> n = 0
+> f = fopen("notes.txt", "w"); fputs(f, "age 42\n"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fscanf(f, "age %d", n)
+|0
+> n
+|0
+> fclose(f)
+= fsize
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> fsize("notes.txt")
+|3
+= exists
+> exists("missing.txt")
+|0
+= isdir
+> isdir(".")
+|1
+= mkdir
+> mkdir("photos")
+|0
+> isdir("photos")
+|1
+= blk
+> B = blk(8)
+> B[0] = 255
+> B
+|chunksize = 256, maxsize = 256, datalen = 8
+|	ff00000000000000
+= blkcpy
+> A = blk(4) = {1, 2, 3, 4}; B = blk(4)
+> blkcpy(B, A, 2)
+> B
+|chunksize = 256, maxsize = 256, datalen = 6
+|	000000000102
+= blkfree
+> B = blk("work", 8)
+> blkfree("work")
+= blocks
+> B = blk("work", 8)
+> blocks()
+|1
+= free
+> x = 5
+> free(x)
+> isnull(x)
+|1
+= freeglobals
+> x = 5
+> freeglobals()
+> isnull(x)
+|1
+= push
+> L = list(2, 3)
+> push(L, 1)
+> L
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= pop
+> L = list(1, 2, 3)
+> pop(L)
+|1
+> L
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 2
+|	[[1]] = 3
+|
+= depth
+> push(7)
+|1
+> depth()
+|1
+= blksize
+> blksize(blk(100))
+|100
+= peek
+> B = blk(8); B[2] = 65
+> peek(B, 2)
+|65
+= poke
+> B = blk(8)
+> poke(B, 2, 65)
+> peek(B, 2)
+|65
+= memread
+> B = blk(); copy("hello", B)
+> memread(B, 0, 5)
+|"hello"
+= argv
+~ argv()
+~ argv(0)
+= cmdbuf
+~ cmdbuf()
+= command
+~ command("date")
+= eval
+> eval("2+3")
+|5
+> x = 4; eval("x^2")
+|16
+= haversin
+> haversin(1)
+|0.2298488470659301413
+= versin
+> versin(1)
+|0.4596976941318602826
+= coversin
+> coversin(1)
+|0.15852901519210349335
+= exsecant
+> exsecant(1)
+|0.85081571768092561791
+= chord
+> chord(1)
+|0.95885107720840600054
+= semiversin
+> semiversin(1)
+|0.2298488470659301413
+= hacoversin
+> hacoversin(1)
+|~0.07926450759605174668
+= vers
+> vers(1)
+|0.4596976941318602826
+= exsec
+> exsec(1)
+|0.85081571768092561791
+= vercosin
+> vercosin(1)
+|1.5403023058681397174
+= vercos
+> vercos(1)
+|1.5403023058681397174
+= covercosin
+> covercosin(1)
+|1.84147098480789650665
+= covercos
+> covercos(1)
+|1.84147098480789650665
+= cohaversin
+> cohaversin(1)
+|~0.07926450759605174668
+= hacovercosin
+> hacovercosin(1)
+|~0.92073549240394825332
+= excosec
+> excosec(1)
+|0.18839510577812121626
+= excsc
+> excsc(1)
+|0.18839510577812121626
+= hav
+> hav(1)
+|0.2298488470659301413
+= crd
+> crd(1)
+|0.95885107720840600054
+= cvs
+> cvs(1)
+|0.15852901519210349335
+= havercos
+> havercos(1)
+|0.7701511529340698587
+= sha1
+> h = sha1("abc")
+> hex(sha1(h))
+|"a9993e364706816aba3e25717850c26c9cd0d89d"
+= md5
+> md5("abc")
+|"900150983cd24fb0d6963f7d28e17f72"
+= crc32
+> crc32("abc")
+|3555247731
+= rc
+> rc(17, 5)
+|2
+= rcadd
+> rcadd(4, 3, 5)
+|2
+= rcsub
+> rcsub(1, 3, 5)
+|3
+= rcmul
+> rcmul(4, 3, 5)
+|2
+= rcdiv
+> rcdiv(4, 3, 5)
+|3
+= rcinv
+> rcinv(3, 7)
+|5
+= rceq
+> rceq(17, 2, 5)
+|1
+= rcneg
+> rcneg(2, 5)
+|3
+= substr
+> substr("hello", 2, 3)
+|"ell"
+= str
+> str(1/4)
+|"0.25"
+= replace
+> replace("a-b-c", "-", "+")
+|"a+b+c"
+= split
+> split("a,b,c", ",")
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = "a"
+|	[[1]] = "b"
+|	[[2]] = "c"
+|
+= ltrim
+> ltrim("  ab  ")
+|"ab  "
+= rtrim
+> rtrim("  ab  ")
+|"  ab"
+= trim
+> trim("  ab  ")
+|"ab"
+= repeat
+> repeat("ab", 3)
+|"ababab"
+= startswith
+> startswith("hello", "he")
+|1
+= endswith
+> endswith("hello", "lo")
+|1
+= lpad
+> lpad("7", 3, "0")
+|"007"
+= rpad
+> rpad("7", 3, ".")
+|"7.."
+= ord
+> ord("A")
+|65
+= chr
+> chr(65)
+|"A"
+= swapcase
+> swapcase("aBc")
+|"AbC"
+= title
+> title("hello big world")
+|"Hello Big World"
+= sort
+> sort(list(3, 1, 2))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= rsort
+> rsort(list(3, 1, 2))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 3
+|	[[1]] = 2
+|	[[2]] = 1
+|
+= reverse
+> reverse(list(1, 2, 3))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 3
+|	[[1]] = 2
+|	[[2]] = 1
+|
+= unique
+> unique(list(1, 2, 1, 3, 2))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= sum
+> sum(1, 2, 3)
+|6
+> sum(list(4, 5))
+|9
+= product
+> product(list(2, 3, 4))
+|24
+= find
+> find(list(5, 6, 7), 6)
+|1
+= contains
+> contains(list(5, 6, 7), 6)
+|1
+= flatten
+> flatten(list(1, list(2, 3)))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= zip
+> zip(list(1, 2), list("a", "b"))
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = list (2 elements, 2 nonzero)
+|	[[1]] = list (2 elements, 2 nonzero)
+|
+= range
+> range(1, 5)
+|
+|list (5 elements, 5 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|	[[3]] = 4
+|	[[4]] = 5
+|
+= vars
+> x = 5
+~ vars()
+= defined
+> x = 5
+> defined("x")
+|1
+= undefine
+> x = 5
+~ undefine("x")
+= del
+> x = 5
+> del("x"),;
+> defined("x")
+|0
+= type
+> type(1/3)
+|"number"
+> type("a")
+|"string"
+= sizeof
+> sizeof(5)
+|4
+= memsize
+~ memsize(5)
+= name
+> name(blk("work", 8))
+|"work"
+= calclevel
+> calclevel()
+|0
+= inputlevel
+> inputlevel()
+|0
+= calcpath
+~ calcpath()
+= saveval
+> 5
+|5
+> saveval(0),;
+> 6
+|6
+> .
+|5
+= env
+~ env()
+= dump
+~ dump()
+= println
+> println("a", 5)
+|a 5
+= puts
+> puts("hello")
+|hello
+= getline
+~ s = getline()
+= input
+~ s = input("Your name: ")
+= printf
+> printf("%d and %s\n", 5, "six")
+|5 and six
+= sprintf
+> sprintf("%5d and %.2f", 42, 1.5)
+|"   42 and 1.5"
+= format
+> format("{} of {}", 1/2, "it")
+|"0.5 of it"
+= debug
+~ debug(5)
+= hex
+> hex(255)
+|"ff"
+= oct
+> oct(8)
+|"10"
+= bin
+> bin(5)
+|"101"
+= mean
+> mean(list(1, 2, 6))
+|3
+= median
+> median(list(9, 1, 5))
+|5
+= variance
+> variance(list(1, 2, 3, 4))
+|1.25
+= stdev
+> stdev(list(1, 2, 3, 4))
+|1.1180339887498948482
+= clz
+> clz(1)
+|63
+= ctz
+> ctz(8)
+|3
+= nextpow2
+> nextpow2(100)
+|128
+= prevpow2
+> prevpow2(100)
+|64
+= ispow2
+> ispow2(64)
+|1
+= hammingdist
+> hammingdist(5, 6)
+|2
+= gray
+> gray(5)
+|7
+= igray
+> igray(7)
+|5
+= popcount
+> popcount(255)
+|8
+= rms
+> rms(list(1, 2, 3))
+|2.16024689946928674366
+= gmean
+> gmean(list(2, 8))
+|4
+= hmean
+> hmean(2, 6)
+|3
+= version
+~ version()
+= platform
+~ platform()
+= hostname
+~ hostname()
+= pid
+~ pid()
+= username
+~ username()
+= homedir
+~ homedir()
+= tmpdir
+~ tmpdir()
+= pwd
+~ pwd()
+= cd
+~ cd("photos")
+= getuid
+~ getuid()
+= arch
+~ arch()
+= uname
+~ uname()
+= matmul
+> matmul(list(list(1, 2), list(3, 4)), list(list(0, 1), list(1, 0)))
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = list (2 elements, 2 nonzero)
+|	[[1]] = list (2 elements, 2 nonzero)
+|
+= polyval
+> polyval(list(1, 2, 3), 10)
+|321
+= dot
+> dot(list(1, 2, 3), list(4, 5, 6))
+|32
+= norm
+> norm(3+4i)
+|25
+> norm(list(3, 4))
+|5
+= polyderiv
+> polyderiv(list(1, 2, 3))
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 2
+|	[[1]] = 6
+|
+= union
+> union(list(1, 2), list(2, 3))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 2
+|	[[2]] = 3
+|
+= intersection
+> intersection(list(1, 2), list(2, 3))
+|
+|list (1 element, 1 nonzero):
+|	[[0]] = 2
+|
+= difference
+> difference(list(1, 2), list(2, 3))
+|
+|list (1 element, 1 nonzero):
+|	[[0]] = 1
+|
+= subset
+> subset(list(1, 2), list(1, 2, 3))
+|1
+= interp
+> interp(list(0, 10), list(0, 100), 3)
+|30
+= cumsum
+> cumsum(list(1, 2, 3))
+|
+|list (3 elements, 3 nonzero):
+|	[[0]] = 1
+|	[[1]] = 3
+|	[[2]] = 6
+|
+= diff
+> diff(list(1, 4, 9))
+|
+|list (2 elements, 2 nonzero):
+|	[[0]] = 3
+|	[[1]] = 5
+|
+= mode
+> mode(list(1, 2, 2, 3))
+|2
+= trunc
+> trunc(3.789)
+|3
+> trunc(3.789, 2)
+|3.78
+= exp2
+> exp2(10)
+|1024
+= exp10
+> exp10(3)
+|1000
+= pow10
+> pow10(3)
+|1000
+= expm1
+> expm1(0.001)
+|~0.00100050016670834167
+= log1p
+> log1p(0.001)
+|~0.00099950016662500833

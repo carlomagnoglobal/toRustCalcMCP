@@ -96,6 +96,7 @@ server and web REPL are wrappers around `Interp::eval_render`.
 | `errors.rs` (`errnames.txt`), `rand.rs`, `blum.rs` | calc's error values; calc's `rand()` and `random()` |
 | `sha1.rs`, `assoc.rs`, `clock.rs`, `custom.rs`, `show.rs` | hash states; associations; times; `custom()`; `show` |
 | `config.rs`, `help.rs` | session settings; help topics |
+| `reference.rs` (`examples.txt`) | every command and function with examples, for `rhelp`, the pages and the man page |
 | `cli.rs`, `mcp.rs`, `main.rs`, `bin_rcalc.rs`, `bin_web.rs` | front-ends |
 
 The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
@@ -134,6 +135,9 @@ The MCP server has four tools: `calc_eval`, `calc_config`, `calc_functions`,
 2. Check arity with `argc`/`argc_range`; read arguments with `n(..)`/`int(..)`.
 3. Add it to `register` **and** add a `catalog()` row (keeps help,
    `calc_functions` and the docs in step).
+   Give it an example in `src/examples.txt` and run
+   `UPDATE_REFERENCE=1 cargo test --test reference`, which writes the results,
+   `docs/functions/`, `docs/commands/` and `docs/man/rcalc.1`. Check the results.
 4. Add a test in `tests/integration.rs`.
 
 ---

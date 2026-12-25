@@ -34,5 +34,5 @@ Complex numbers use i after a number:
   > sqrt(-4)
   2i
 
-See also: help config, for the output modes and rounding.
+See also: rhelp config, for the output modes and rounding.
 ```

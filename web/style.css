@@ -54,11 +54,14 @@ main {
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    /* Long results scroll inside, so that the input stays in view. */
+    height: 70vh;
     min-height: 400px;
 }
 
 .output {
     flex: 1;
+    min-height: 0;
     padding: 20px;
     background: #f8f9fa;
     overflow-y: auto;
@@ -92,17 +95,21 @@ main {
 }
 
 .output-result {
+    white-space: pre-wrap;
+    overflow-x: auto;
     color: #27ae60;
     margin-left: 20px;
 }
 
 .output-error {
+    white-space: pre-wrap;
     background: #ffe5e5;
     color: #c0392b;
     border-left: 3px solid #c0392b;
 }
 
 .output-help {
+    padding: 8px 12px;
     background: #e8f4f8;
     color: #2c3e50;
     border-left: 3px solid #3498db;
@@ -245,4 +252,40 @@ footer a:hover {
 
 .output::-webkit-scrollbar-thumb:hover {
     background: #999;
+}
+
+.link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #2563eb;
+    font: inherit;
+    font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.help-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.help-name {
+    flex: 1 1 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font: inherit;
+}
+
+.help-form button {
+    padding: 4px 12px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #fff;
+    font: inherit;
+    cursor: pointer;
 }

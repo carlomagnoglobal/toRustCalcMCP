@@ -1,0 +1,6527 @@
+.\" Made by tests/reference.rs; do not edit.
+.TH RCALC 1 "" "toRustCalcMCP 0.9.0" "User Commands"
+.SH NAME
+rcalc \- arbitrary\-precision calculator, a Rust port of calc
+.SH SYNOPSIS
+.B rcalc
+[options] [\-\-] [commands ...]
+.SH DESCRIPTION
+.nf
+rcalc is a Rust port of calc, the arbitrary\-precision calculator by David I.
+Bell and Landon Curt Noll. It runs calc's language and adds functions of its
+own. Integers and fractions are exact; only irrational results are rounded, to
+within epsilon.
+
+  > 2^100
+  1267650600228229401496703205376
+  > 1/3 * 3
+  1
+  > sqrt(2)
+  1.4142135623730950488
+  > x = 6; x * 7
+  42
+
+An assignment prints nothing. A dot is the last value shown:
+
+  > 12 * 12
+  144
+  > . + 1
+  145
+
+A number that had to be cut short is printed with a leading ~:
+
+  > 2/3
+  ~0.66666666666666666667
+
+Leave with quit, exit or Ctrl\-D.
+
+help NAME shows calc's own help. rhelp lists this port's topics, such as this
+one, and rhelp NAME shows one, or a function in short. show builtin lists every
+builtin. Start with: rhelp usage, rhelp statement, rhelp operator.
+.fi
+.SH OPTIONS
+.nf
+rcalc [options] [\-\-] [commands ...]
+  toRustCalcMCP \-\-mcp
+
+With commands, rcalc runs them and stops. Without, it reads standard input: at
+a terminal it prompts and keeps a history.
+
+  \-c          go on after an error
+  \-C          allow custom()
+  \-d          no messages about resource files and libraries
+  \-D c:r:u    set the calc, resource and user debug levels
+  \-e          ignore CALCRC, CALCPATH and other settings in the environment
+  \-f file     run a file; it must be the last option, and what follows is
+              left for argv() when \-s is given
+  \-h          a short summary
+  \-i          read standard input after the commands
+  \-m 0..7     what is allowed: 4 reading, 2 writing, 1 running programs
+  \-m MODE     show numbers as real, frac, int, hex, oct, bin, sci or eng
+  \-O          start with calc's old settings
+  \-p          read commands from standard input, without a prompt
+  \-q          skip the startup files
+  \-s          the arguments are for argv(), not commands
+  \-u          accepted; output is never held back
+  \-v          the version
+
+Examples:
+
+  rcalc '2^256'
+  rcalc \-m frac '1/3 + 1/6'
+  echo '3 * 4' | rcalc \-p
+  rcalc \-q \-f script.cal
+
+An error ends the run, with exit status 1, unless \-c is given.
+
+See also: rhelp environment, rhelp command, rhelp mcp.
+.fi
+.SH COMMANDS
+.TP
+.B help [name ...]
+calc's own help on a topic; $x stands for the name in the variable x
+.RS
+.PP
+.nf
+> help abs
+.fi
+.RE
+.TP
+.B man [name ...]
+the same as help
+.RS
+.PP
+.nf
+> man abs
+.fi
+.RE
+.TP
+.B ? [name]
+the same as help, at the prompt only
+.RS
+.PP
+.nf
+> ? abs
+.fi
+.RE
+.TP
+.B rhelp [name]
+this port's help on a topic, a command or a function; rhelp all shows everything
+.RS
+.PP
+.nf
+> rhelp sin
+.fi
+.RE
+.TP
+.B show kind
+what the session holds; see rhelp show
+.RS
+.PP
+.nf
+> define double(x) = 2*x
+double(x) defined
+> show functions
+Name	Arguments
+\-\-\-\-	\-\-\-\-\-\-\-\-\-
+double      	1
+
+Number: 1
+.fi
+.RE
+.TP
+.B read [\-once] file ...
+run calc scripts; \-once skips one that has been read
+.RS
+.PP
+.nf
+> f = fopen("half.cal", "w"); fputs(f, "define half(x) = x/2;\en"); fclose(f)
+> read half.cal
+half(x) defined
+> half(10)
+5
+.fi
+.RE
+.TP
+.B write file
+save the global variables and functions as a script
+.RS
+.PP
+.nf
+> x = 5
+> write saved.cal
+> x = 0
+> read saved.cal
+> x
+5
+.fi
+.RE
+.TP
+.B cd [directory]
+change directory, or go home
+.RS
+.PP
+.nf
+> cd photos
+.fi
+.RE
+.TP
+.B ! command
+run a command of the system, at the prompt only
+.RS
+.PP
+.nf
+> ! date
+.fi
+.RE
+.TP
+.B quit ["text"]
+leave, or end the script or eval that is running; the text is printed first
+.RS
+.PP
+.nf
+> quit "Goodbye"
+.fi
+.RE
+.TP
+.B exit ["text"]
+the same as quit
+.RS
+.PP
+.nf
+> exit
+.fi
+.RE
+.TP
+.B abort ["text"]
+stop whatever is running and return to the prompt
+.RS
+.PP
+.nf
+> abort "gave up"
+.fi
+.RE
+.TP
+.B print value, value : value
+print values; a comma leaves a space, a colon none, and a last one keeps the line open
+.RS
+.PP
+.nf
+> print 1, 2 : 3, "four"
+1 23 four
+.fi
+.RE
+.TP
+.B define name(a, b = value) = expression;  define name(a) { ... }
+make a function
+.RS
+.PP
+.nf
+> define area(w, h = 2) = w * h
+area(w,h) defined
+> area(3)
+6
+> area(3, 5)
+15
+.fi
+.RE
+.TP
+.B undefine name ... or undefine * or undefine static name
+remove functions, all of them, or a static name
+.RS
+.PP
+.nf
+> define twice(x) = 2*x
+twice(x) defined
+> undefine twice
+twice() undefined
+> isdefined("twice")
+0
+.fi
+.RE
+.TP
+.B return [value]
+leave a function with a value
+.RS
+.PP
+.nf
+> define sign(x) { if (x < 0) return "minus"; return "plus"; }
+sign(x) defined
+> sign(\-4)
+"minus"
+.fi
+.RE
+.TP
+.B if (test) statement [else statement]
+choose
+.RS
+.PP
+.nf
+> x = 5
+> if (x > 3) print "big"; else print "small"
+big
+.fi
+.RE
+.TP
+.B for (start; test; step) statement
+repeat with a counter
+.RS
+.PP
+.nf
+> for (i = 1; i <= 3; i++) print i^2
+1
+4
+9
+.fi
+.RE
+.TP
+.B while (test) statement
+repeat while the test is true
+.RS
+.PP
+.nf
+> n = 3
+> while (n > 0) print n\-\-
+3
+2
+1
+.fi
+.RE
+.TP
+.B do statement while (test)
+repeat, testing at the end
+.RS
+.PP
+.nf
+> n = 3
+> do print n\-\-; while (n > 0)
+3
+2
+1
+.fi
+.RE
+.TP
+.B break
+leave the loop or the switch
+.RS
+.PP
+.nf
+> for (i = 1; i < 10; i++) { if (i == 3) break; print i; }
+1
+2
+.fi
+.RE
+.TP
+.B continue
+go on with the next round of the loop
+.RS
+.PP
+.nf
+> for (i = 1; i < 5; i++) { if (i == 3) continue; print i; }
+1
+2
+4
+.fi
+.RE
+.TP
+.B switch (value) { case a: ... default: ... }
+choose by value
+.RS
+.PP
+.nf
+> x = 2
+> switch (x) { case 1: print "one"; break; case 2: print "two"; break; default: print "many"; }
+two
+.fi
+.RE
+.TP
+.B goto label
+go on at a label of the same function
+.RS
+.PP
+.nf
+> define f(n) { again: print n; if (\-\-n > 0) goto again; }
+f(n) defined
+> f(2)
+2
+1
+.fi
+.RE
+.TP
+.B global name [= value], ...
+declare global variables
+.RS
+.PP
+.nf
+> global rate = 5, total
+> print rate, total
+5 0
+.fi
+.RE
+.TP
+.B local name [= value], ...
+declare variables of a function
+.RS
+.PP
+.nf
+> define f(x) { local y = x + 1; return y * 2; }
+f(x) defined
+> f(4)
+10
+.fi
+.RE
+.TP
+.B static name [= value], ...
+declare variables that a function or file keeps
+.RS
+.PP
+.nf
+> define tick() { static n = 0; return ++n; }
+tick() defined
+> tick()
+1
+> tick()
+2
+.fi
+.RE
+.TP
+.B mat name[size, ...] [= {values}]
+make a matrix
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 2, 3, 4}
+> M[1,0]
+3
+> M * M
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = 7
+  [0,1] = 10
+  [1,0] = 15
+  [1,1] = 22
+
+.fi
+.RE
+.TP
+.B obj type {elements};  obj type name [= {values}]
+declare a type of object, or make one
+.RS
+.PP
+.nf
+> obj point {x, y}
+> obj point P = {3, 4}
+> P.x + P.y
+7
+.fi
+.RE
+.SH FUNCTIONS
+.TP
+.B abs(x)
+absolute value
+.RS
+.PP
+.nf
+> abs(\-3.5)
+3.5
+> abs(3+4i)
+5
+.fi
+.RE
+.TP
+.B access(file [,mode])
+null if a file exists and allows mode, else an error
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> isnull(access("notes.txt", "r"))
+1
+> iserror(access("missing.txt")) > 0
+1
+.fi
+.RE
+.TP
+.B acos(x [,eps])
+inverse cosine
+.RS
+.PP
+.nf
+> acos(0.5)
+1.04719755119659774615
+.fi
+.RE
+.TP
+.B acosh(x [,eps])
+inverse hyperbolic cosine
+.RS
+.PP
+.nf
+> acosh(2)
+1.31695789692481670862
+.fi
+.RE
+.TP
+.B acot(x [,eps])
+inverse cotangent
+.RS
+.PP
+.nf
+> acot(2)
+0.46364760900080611621
+.fi
+.RE
+.TP
+.B acoth(x [,eps])
+inverse hyperbolic cotangent
+.RS
+.PP
+.nf
+> acoth(2)
+0.5493061443340548457
+.fi
+.RE
+.TP
+.B acovercos(x [,eps])
+inverse covercosine: asin(x\-1)
+.RS
+.PP
+.nf
+> acovercos(0.5)
+0.52359877559829887308
+.fi
+.RE
+.TP
+.B acoversin(x [,eps])
+inverse coversine: asin(1\-x)
+.RS
+.PP
+.nf
+> acoversin(0.5)
+0.52359877559829887308
+.fi
+.RE
+.TP
+.B acrd(x [,eps])
+inverse chord: 2*asin(x/2)
+.RS
+.PP
+.nf
+> acrd(1)
+1.04719755119659774616
+.fi
+.RE
+.TP
+.B acsc(x [,eps])
+inverse cosecant
+.RS
+.PP
+.nf
+> acsc(2)
+0.52359877559829887308
+.fi
+.RE
+.TP
+.B acsch(x [,eps])
+inverse hyperbolic cosecant
+.RS
+.PP
+.nf
+> acsch(2)
+0.4812118250596034475
+.fi
+.RE
+.TP
+.B aexcsc(x [,eps])
+inverse excosecant: acsc(x+1)
+.RS
+.PP
+.nf
+> aexcsc(1)
+0.52359877559829887308
+.fi
+.RE
+.TP
+.B aexsec(x [,eps])
+inverse exsecant: asec(x+1)
+.RS
+.PP
+.nf
+> aexsec(1)
+1.04719755119659774615
+.fi
+.RE
+.TP
+.B agd(x [,eps])
+inverse Gudermannian function
+.RS
+.PP
+.nf
+> agd(1)
+1.22619117088351707081
+.fi
+.RE
+.TP
+.B ahacovercos(x [,eps])
+inverse hacovercosine: asin(2x\-1)
+.RS
+.PP
+.nf
+> ahacovercos(0.25)
+0.72273424781341561118
+.fi
+.RE
+.TP
+.B ahacoversin(x [,eps])
+inverse hacoversine: asin(1\-2x)
+.RS
+.PP
+.nf
+> ahacoversin(0.25)
+0.84806207898148100805
+.fi
+.RE
+.TP
+.B ahavercos(x [,eps])
+inverse havercosine: acos(2x\-1)
+.RS
+.PP
+.nf
+> ahavercos(0.5)
+1.57079632679489661923
+.fi
+.RE
+.TP
+.B ahaversin(x [,eps])
+inverse haversine: acos(1\-2x)
+.RS
+.PP
+.nf
+> ahaversin(0.5)
+1.57079632679489661923
+.fi
+.RE
+.TP
+.B and(x,y)
+bitwise AND
+.RS
+.PP
+.nf
+> and(12, 10)
+8
+.fi
+.RE
+.TP
+.B append(list,x,...)
+append items to list
+.RS
+.PP
+.nf
+> L = list(1, 2)
+> append(L, 3)
+> L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B appr(x[,eps[,mode]])
+multiple of eps near x, rounded per mode
+.RS
+.PP
+.nf
+> appr(3.14159, 0.01)
+3.14
+.fi
+.RE
+.TP
+.B arch()
+get CPU architecture
+.RS
+.PP
+.nf
+> arch()
+(varies)
+.fi
+.RE
+.TP
+.B arg(z)
+argument (phase angle) of complex number
+.RS
+.PP
+.nf
+> arg(1i)
+1.57079632679489661923
+.fi
+.RE
+.TP
+.B argv([n])
+argument n of the command line, or how many there are
+.RS
+.PP
+.nf
+> argv()
+(varies)
+> argv(0)
+(varies)
+.fi
+.RE
+.TP
+.B asec(x [,eps])
+inverse secant
+.RS
+.PP
+.nf
+> asec(2)
+1.04719755119659774615
+.fi
+.RE
+.TP
+.B asech(x [,eps])
+inverse hyperbolic secant
+.RS
+.PP
+.nf
+> asech(0.5)
+1.31695789692481670862
+.fi
+.RE
+.TP
+.B asin(x [,eps])
+inverse sine
+.RS
+.PP
+.nf
+> asin(0.5)
+0.52359877559829887308
+.fi
+.RE
+.TP
+.B asinh(x [,eps])
+inverse hyperbolic sine
+.RS
+.PP
+.nf
+> asinh(1)
+0.88137358701954302523
+.fi
+.RE
+.TP
+.B assoc()
+an empty association; its indices may be of any type
+.RS
+.PP
+.nf
+> A = assoc()
+> A["red"] = 1; A["blue"] = 2
+> A["blue"]
+2
+> size(A)
+2
+.fi
+.RE
+.TP
+.B atan(x [,eps])
+inverse tangent
+.RS
+.PP
+.nf
+> atan(1)
+0.78539816339744830962
+.fi
+.RE
+.TP
+.B atan2(y,x [,eps])
+two\-argument inverse tangent
+.RS
+.PP
+.nf
+> atan2(1, \-1)
+2.35619449019234492885
+.fi
+.RE
+.TP
+.B atanh(x [,eps])
+inverse hyperbolic tangent
+.RS
+.PP
+.nf
+> atanh(0.5)
+0.5493061443340548457
+.fi
+.RE
+.TP
+.B avercos(x [,eps])
+inverse vercosine: acos(x\-1)
+.RS
+.PP
+.nf
+> avercos(0.5)
+2.09439510239319549231
+.fi
+.RE
+.TP
+.B aversin(x [,eps])
+inverse versine: acos(1\-x)
+.RS
+.PP
+.nf
+> aversin(0.5)
+1.04719755119659774615
+.fi
+.RE
+.TP
+.B avg(x,...)
+average
+.RS
+.PP
+.nf
+> avg(1, 2, 6)
+3
+.fi
+.RE
+.TP
+.B base([ibase[,obase]])
+get/set input and output base (2\-36)
+.RS
+.PP
+.nf
+> base()
+10
+> base(16),;
+> 255
+0xff
+.fi
+.RE
+.TP
+.B base2([b])
+read or set the second base that numbers are shown in, 0 for none
+.RS
+.PP
+.nf
+> base2(16),;
+> 255
+255 /* 0xff */
+.fi
+.RE
+.TP
+.B bernoulli(n)
+Bernoulli number B_n
+.RS
+.PP
+.nf
+> bernoulli(10)
+~0.07575757575757575758
+.fi
+.RE
+.TP
+.B bin(x)
+format as binary
+.RS
+.PP
+.nf
+> bin(5)
+"101"
+.fi
+.RE
+.TP
+.B bit(x,n)
+is bit n set? (1 or 0)
+.RS
+.PP
+.nf
+> bit(5, 2)
+1
+> bit(5, 1)
+0
+.fi
+.RE
+.TP
+.B blk([name,] [size [,chunk]])
+make a block of octets, or get one by its name
+.RS
+.PP
+.nf
+> B = blk(8)
+> B[0] = 255
+> B
+chunksize = 256, maxsize = 256, datalen = 8
+	ff00000000000000
+.fi
+.RE
+.TP
+.B blkcpy(dst, src [,num [,dsi [,ssi]]])
+copy octets into a block
+.RS
+.PP
+.nf
+> A = blk(4) = {1, 2, 3, 4}; B = blk(4)
+> blkcpy(B, A, 2)
+> B
+chunksize = 256, maxsize = 256, datalen = 6
+	000000000102
+.fi
+.RE
+.TP
+.B blkfree(name)
+free the octets of a named block
+.RS
+.PP
+.nf
+> B = blk("work", 8)
+> blkfree("work")
+.fi
+.RE
+.TP
+.B blksize(b)
+number of octets in a block
+.RS
+.PP
+.nf
+> blksize(blk(100))
+100
+.fi
+.RE
+.TP
+.B blocks([n])
+number of named blocks, or the one with this number
+.RS
+.PP
+.nf
+> B = blk("work", 8)
+> blocks()
+1
+.fi
+.RE
+.TP
+.B bround(x[,places])
+round x to given number of binary places
+.RS
+.PP
+.nf
+> bround(5.3, 1)
+5.5
+.fi
+.RE
+.TP
+.B btrunc(x[,places])
+truncate x to given number of binary places
+.RS
+.PP
+.nf
+> btrunc(5.3, 1)
+5
+.fi
+.RE
+.TP
+.B calc_tty()
+null on a terminal, else an error
+.RS
+.PP
+.nf
+> calc_tty()
+(varies)
+.fi
+.RE
+.TP
+.B calclevel()
+depth of running calculations
+.RS
+.PP
+.nf
+> calclevel()
+0
+.fi
+.RE
+.TP
+.B calcpath()
+search path of read
+.RS
+.PP
+.nf
+> calcpath()
+(varies)
+.fi
+.RE
+.TP
+.B cas(x [,eps])
+cosine + sine
+.RS
+.PP
+.nf
+> cas(1)
+1.38177329067603622405
+.fi
+.RE
+.TP
+.B catalan(n)
+Catalan number
+.RS
+.PP
+.nf
+> catalan(10)
+16796
+.fi
+.RE
+.TP
+.B cbrt(x)
+cube root
+.RS
+.PP
+.nf
+> cbrt(27)
+3
+.fi
+.RE
+.TP
+.B cd(path)
+change directory
+.RS
+.PP
+.nf
+> cd("photos")
+(varies)
+.fi
+.RE
+.TP
+.B ceil(x)
+smallest integer >= x
+.RS
+.PP
+.nf
+> ceil(\-3.2)
+\-3
+> ceil(3.2)
+4
+.fi
+.RE
+.TP
+.B cfappr(x[,maxd])
+continued fraction approximation
+.RS
+.PP
+.nf
+> cfappr(pi(), 1000)
+~3.14158305462653288740
+.fi
+.RE
+.TP
+.B cfsim(x[,maxd])
+continued fraction simplification
+.RS
+.PP
+.nf
+> cfsim(355/113)
+~3.14285714285714285714
+.fi
+.RE
+.TP
+.B char(x)
+character for a code, or first char of string
+.RS
+.PP
+.nf
+> char(65)
+"A"
+.fi
+.RE
+.TP
+.B chord(x [,eps])
+chord: 2 * sin(x/2)
+.RS
+.PP
+.nf
+> chord(1)
+0.95885107720840600054
+.fi
+.RE
+.TP
+.B chr(code)
+get character from ASCII code
+.RS
+.PP
+.nf
+> chr(65)
+"A"
+.fi
+.RE
+.TP
+.B cis(x [,eps])
+cos(x) + i*sin(x) (returns complex)
+.RS
+.PP
+.nf
+> cis(1)
+0.5403023058681397174+0.84147098480789650665i
+.fi
+.RE
+.TP
+.B clz(x)
+count leading zeros of a 64\-bit number
+.RS
+.PP
+.nf
+> clz(1)
+63
+.fi
+.RE
+.TP
+.B cmdbuf()
+the commands given on the command line
+.RS
+.PP
+.nf
+> cmdbuf()
+(varies)
+.fi
+.RE
+.TP
+.B cmp(a,b)
+compare values (\-1/0/1)
+.RS
+.PP
+.nf
+> cmp(3, 5)
+\-1
+> cmp("b", "a")
+1
+.fi
+.RE
+.TP
+.B cohaversin(x)
+cohaversine: (1 \- sin(x)) / 2
+.RS
+.PP
+.nf
+> cohaversin(1)
+~0.07926450759605174668
+.fi
+.RE
+.TP
+.B comb(n,k)
+combinations
+.RS
+.PP
+.nf
+> comb(5, 2)
+10
+.fi
+.RE
+.TP
+.B command(text)
+run a command of the system
+.RS
+.PP
+.nf
+> command("date")
+(varies)
+.fi
+.RE
+.TP
+.B comp(x)
+bitwise complement
+.RS
+.PP
+.nf
+> comp(5)
+\-6
+.fi
+.RE
+.TP
+.B config(name[,val])
+read or set a named config item
+.RS
+.PP
+.nf
+> config("display")
+20
+> config("display", 5),;
+> 1/3
+~0.33333
+.fi
+.RE
+.TP
+.B conj(x)
+complex conjugate
+.RS
+.PP
+.nf
+> conj(3+4i)
+3\-4i
+.fi
+.RE
+.TP
+.B contains(list,value)
+check if list contains value
+.RS
+.PP
+.nf
+> contains(list(5, 6, 7), 6)
+1
+.fi
+.RE
+.TP
+.B copy(src, dst [,ssi [,num [,dsi]]])
+copy elements, octets or characters into a list, matrix, block or string
+.RS
+.PP
+.nf
+> S = "abcdef"
+> copy("XY", S)
+> S
+"XYcdef"
+.fi
+.RE
+.TP
+.B cos(x [,eps])
+cosine (radians)
+.RS
+.PP
+.nf
+> cos(1)
+0.5403023058681397174
+.fi
+.RE
+.TP
+.B cosh(x [,eps])
+hyperbolic cosine
+.RS
+.PP
+.nf
+> cosh(1)
+1.54308063481524377848
+.fi
+.RE
+.TP
+.B cot(x [,eps])
+cotangent (radians)
+.RS
+.PP
+.nf
+> cot(1)
+0.64209261593433070301
+.fi
+.RE
+.TP
+.B coth(x [,eps])
+hyperbolic cotangent
+.RS
+.PP
+.nf
+> coth(1)
+1.31303528549933130364
+.fi
+.RE
+.TP
+.B count(h)
+count key\-value pairs in hash
+.TP
+.B count(list,value)
+count occurrences of value
+.RS
+.PP
+.nf
+> define big(x) = x > 2
+big(x) defined
+> count(list(1, 2, 3, 4), "big")
+2
+> count(list(1, 2, 1), 1)
+2
+.fi
+.RE
+.TP
+.B covercos(x [,eps])
+covercosine: alias for covercosin
+.RS
+.PP
+.nf
+> covercos(1)
+1.84147098480789650665
+.fi
+.RE
+.TP
+.B covercosin(x)
+covercosine: 1 + sin(x)
+.RS
+.PP
+.nf
+> covercosin(1)
+1.84147098480789650665
+.fi
+.RE
+.TP
+.B coversin(x [,eps])
+coversine: 1 \- sin(x)
+.RS
+.PP
+.nf
+> coversin(1)
+0.15852901519210349335
+.fi
+.RE
+.TP
+.B cp(a, b)
+cross product of two matrices with 3 elements
+.TP
+.B cp("from", "to")
+copy a file; gives its size in octets
+.RS
+.PP
+.nf
+> mat A[3] = {1, 0, 0}; mat B[3] = {0, 1, 0}
+> cp(A, B)
+
+mat [3] (3 elements, 1 nonzero):
+  [0] = 0
+  [1] = 0
+  [2] = 1
+
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> cp("notes.txt", "copy.txt")
+3
+> rm("copy.txt")
+.fi
+.RE
+.TP
+.B crc32(str)
+CRC32 checksum (returns integer)
+.RS
+.PP
+.nf
+> crc32("abc")
+3555247731
+.fi
+.RE
+.TP
+.B crd(x [,eps])
+chord: alias for chord
+.RS
+.PP
+.nf
+> crd(1)
+0.95885107720840600054
+.fi
+.RE
+.TP
+.B csc(x [,eps])
+cosecant (radians)
+.RS
+.PP
+.nf
+> csc(1)
+1.18839510577812121626
+.fi
+.RE
+.TP
+.B csch(x [,eps])
+hyperbolic cosecant
+.RS
+.PP
+.nf
+> csch(1)
+0.85091812823932154513
+.fi
+.RE
+.TP
+.B ctime()
+the date and time as text
+.RS
+.PP
+.nf
+> ctime()
+(varies)
+.fi
+.RE
+.TP
+.B ctz(x)
+count trailing zeros
+.RS
+.PP
+.nf
+> ctz(8)
+3
+.fi
+.RE
+.TP
+.B cumsum(list)
+cumulative sum
+.RS
+.PP
+.nf
+> cumsum(list(1, 2, 3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 3
+	[[2]] = 6
+
+.fi
+.RE
+.TP
+.B custom([name [,args]])
+call a custom function (needs \-C)
+.RS
+.PP
+.nf
+> custom("sysinfo", "basename")
+(varies)
+.fi
+.RE
+.TP
+.B cvs(x)
+coversine: alias for coversin
+.RS
+.PP
+.nf
+> cvs(1)
+0.15852901519210349335
+.fi
+.RE
+.TP
+.B d2dm(x, d, m [,rnd])
+store x as degrees and minutes, and give x mod 360
+.RS
+.PP
+.nf
+> d = m = 0
+> d2dm(45.51, d, m)
+45.51
+> print d, m
+45 30.6
+.fi
+.RE
+.TP
+.B d2dms(x, d, m, s [,rnd])
+store x as degrees, minutes and seconds, and give x mod 360
+.RS
+.PP
+.nf
+> d = m = s = 0
+> d2dms(45.2575, d, m, s)
+45.2575
+> print d, m, s
+45 15 27
+.fi
+.RE
+.TP
+.B d2g(x)
+degrees to gradians
+.RS
+.PP
+.nf
+> d2g(90)
+100
+.fi
+.RE
+.TP
+.B d2r(x)
+degrees to radians
+.RS
+.PP
+.nf
+> d2r(180)
+3.14159265358979323846
+.fi
+.RE
+.TP
+.B debug(x)
+debug output to stderr
+.RS
+.PP
+.nf
+> debug(5)
+(varies)
+.fi
+.RE
+.TP
+.B defined(name)
+check if variable exists
+.RS
+.PP
+.nf
+> x = 5
+> defined("x")
+1
+.fi
+.RE
+.TP
+.B del(name)
+delete a variable
+.RS
+.PP
+.nf
+> x = 5
+> del("x"),;
+> defined("x")
+0
+.fi
+.RE
+.TP
+.B delete(list, i)
+remove element i of a list and give it
+.RS
+.PP
+.nf
+> L = list(5, 6, 7)
+> delete(L, 1)
+6
+> L
+
+list (2 elements, 2 nonzero):
+	[[0]] = 5
+	[[1]] = 7
+
+.fi
+.RE
+.TP
+.B den(x)
+denominator
+.RS
+.PP
+.nf
+> den(6/8)
+4
+.fi
+.RE
+.TP
+.B depth()
+how many values push(x) has put aside
+.RS
+.PP
+.nf
+> push(7)
+1
+> depth()
+1
+.fi
+.RE
+.TP
+.B det(m)
+determinant of a square matrix
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 2, 3, 4}
+> det(M)
+\-2
+.fi
+.RE
+.TP
+.B diff(list)
+consecutive differences
+.RS
+.PP
+.nf
+> diff(list(1, 4, 9))
+
+list (2 elements, 2 nonzero):
+	[[0]] = 3
+	[[1]] = 5
+
+.fi
+.RE
+.TP
+.B difference(set1,set2)
+set difference
+.RS
+.PP
+.nf
+> difference(list(1, 2), list(2, 3))
+
+list (1 element, 1 nonzero):
+	[[0]] = 1
+
+.fi
+.RE
+.TP
+.B digit(x,n[,base])
+digit of x at base^n place
+.RS
+.PP
+.nf
+> digit(1234, 0)
+4
+> digit(1234, 3)
+1
+.fi
+.RE
+.TP
+.B digits(x[,base])
+number of digits (base 10 or specified)
+.RS
+.PP
+.nf
+> digits(12345)
+5
+> digits(255, 2)
+8
+.fi
+.RE
+.TP
+.B display([n])
+read or set displayed digits
+.RS
+.PP
+.nf
+> display()
+20
+> display(5),;
+> 1/3
+~0.33333
+.fi
+.RE
+.TP
+.B dm2d(d,m)
+degrees+minutes to degrees
+.RS
+.PP
+.nf
+> dm2d(45, 30)
+45.5
+.fi
+.RE
+.TP
+.B dms2d(d,m,s)
+degrees+minutes+seconds to degrees
+.RS
+.PP
+.nf
+> dms2d(45, 15, 27)
+45.2575
+.fi
+.RE
+.TP
+.B dot(v1,v2)
+dot product of vectors
+.RS
+.PP
+.nf
+> dot(list(1, 2, 3), list(4, 5, 6))
+32
+.fi
+.RE
+.TP
+.B dp(a, b)
+dot product of two matrices
+.RS
+.PP
+.nf
+> mat A[3] = {1, 2, 3}
+> mat B[3] = {4, 5, 6}
+> dp(A, B)
+32
+.fi
+.RE
+.TP
+.B dump()
+dump all state (variables, config, stats)
+.RS
+.PP
+.nf
+> dump()
+(varies)
+.fi
+.RE
+.TP
+.B e()
+the number e
+.RS
+.PP
+.nf
+> e()
+~2.71828182845904523536
+.fi
+.RE
+.TP
+.B endswith(s,suffix)
+check if string ends with suffix
+.RS
+.PP
+.nf
+> endswith("hello", "lo")
+1
+.fi
+.RE
+.TP
+.B env()
+list environment variables as [name,value] pairs
+.RS
+.PP
+.nf
+> env()
+(varies)
+.fi
+.RE
+.TP
+.B eof(fd)
+check if at end\-of\-file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetc(f); eof(f)
+1
+> fclose(f)
+.fi
+.RE
+.TP
+.B epsilon([e])
+read or set the largest error of results that are not exact
+.RS
+.PP
+.nf
+> epsilon()
+0.00000000000000000001
+> epsilon(1e\-5),;
+> sqrt(2)
+1.41421
+.fi
+.RE
+.TP
+.B erf(x)
+error function
+.RS
+.PP
+.nf
+> erf(1)
+0.84270079294971486934
+.fi
+.RE
+.TP
+.B erfc(x)
+complementary error function
+.RS
+.PP
+.nf
+> erfc(1)
+0.15729920705028513066
+.fi
+.RE
+.TP
+.B errcount()
+number of errors occurred
+.RS
+.PP
+.nf
+> 1/0
+Error E_DIVBYZERO
+> errcount()
+1
+.fi
+.RE
+.TP
+.B errmax([n])
+read or set how many errors are allowed, \-1 for no limit
+.RS
+.PP
+.nf
+> errmax()
+20
+.fi
+.RE
+.TP
+.B errno([code])
+the last error number; with an argument, sets it
+.RS
+.PP
+.nf
+> errno(2)
+0
+> errno()
+2
+.fi
+.RE
+.TP
+.B error([code])
+an error value of this number
+.RS
+.PP
+.nf
+> x = error(10001)
+> x
+Error E_DIVBYZERO
+> iserror(x)
+10001
+.fi
+.RE
+.TP
+.B errsym(code)
+symbol of an error number, or number of a symbol
+.RS
+.PP
+.nf
+> errsym(10001)
+"E_DIVBYZERO"
+> errsym("E_DIVBYZERO")
+10001
+.fi
+.RE
+.TP
+.B estr(x)
+text that gives x when evaluated
+.RS
+.PP
+.nf
+> estr(list(1, "two", 1/3))
+"list(1,"two",1/3)"
+.fi
+.RE
+.TP
+.B euler(n)
+Euler number E_n
+.RS
+.PP
+.nf
+> euler(10)
+\-50521
+.fi
+.RE
+.TP
+.B eval(str)
+evaluate string expression
+.RS
+.PP
+.nf
+> eval("2+3")
+5
+> x = 4; eval("x^2")
+16
+.fi
+.RE
+.TP
+.B excosec(x)
+excosecant: csc(x) \- 1
+.RS
+.PP
+.nf
+> excosec(1)
+0.18839510577812121626
+.fi
+.RE
+.TP
+.B excsc(x [,eps])
+excosecant: alias for excosec
+.RS
+.PP
+.nf
+> excsc(1)
+0.18839510577812121626
+.fi
+.RE
+.TP
+.B exists(filename)
+check if file exists (returns 1 or 0)
+.RS
+.PP
+.nf
+> exists("missing.txt")
+0
+.fi
+.RE
+.TP
+.B exp(x [,eps])
+e^x
+.RS
+.PP
+.nf
+> exp(1)
+2.71828182845904523536
+.fi
+.RE
+.TP
+.B exp10(x)
+exponential base 10 (10^x)
+.RS
+.PP
+.nf
+> exp10(3)
+1000
+.fi
+.RE
+.TP
+.B exp2(x)
+exponential base 2 (2^x)
+.RS
+.PP
+.nf
+> exp2(10)
+1024
+.fi
+.RE
+.TP
+.B expm1(x)
+exp(x) \- 1, accurate for small x
+.RS
+.PP
+.nf
+> expm1(0.001)
+~0.00100050016670834167
+.fi
+.RE
+.TP
+.B exsec(x [,eps])
+exsecant: alias for exsecant
+.RS
+.PP
+.nf
+> exsec(1)
+0.85081571768092561791
+.fi
+.RE
+.TP
+.B exsecant(x)
+exsecant: sec(x) \- 1
+.RS
+.PP
+.nf
+> exsecant(1)
+0.85081571768092561791
+.fi
+.RE
+.TP
+.B fact(n)
+factorial
+.RS
+.PP
+.nf
+> fact(20)
+2432902008176640000
+.fi
+.RE
+.TP
+.B factor(n[,limit[,err]])
+smallest prime factor up to limit, else 1
+.RS
+.PP
+.nf
+> factor(91)
+7
+.fi
+.RE
+.TP
+.B factors(n)
+prime factorization (returns list)
+.RS
+.PP
+.nf
+> factors(360)
+
+list (6 elements, 6 nonzero):
+	[[0]] = 2
+	[[1]] = 2
+	[[2]] = 2
+	[[3]] = 3
+	[[4]] = 3
+	[[5]] = 5
+
+.fi
+.RE
+.TP
+.B fclose(fd)
+close file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fclose(f)
+.fi
+.RE
+.TP
+.B fcnt(x[,f])
+times f divides x, or count of set bits
+.RS
+.PP
+.nf
+> fcnt(48, 2)
+4
+.fi
+.RE
+.TP
+.B feof(fd)
+1 at end of file (alias for eof)
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetc(f); feof(f)
+1
+> fclose(f)
+.fi
+.RE
+.TP
+.B ferror(fd)
+1 if descriptor is in an error state
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> ferror(f)
+0
+> fclose(f)
+.fi
+.RE
+.TP
+.B fflush(fd)
+flush file buffer
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abc")
+> fflush(f)
+> fsize("notes.txt")
+3
+> fclose(f)
+.fi
+.RE
+.TP
+.B fgetc(fd)
+read character from file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetc(f)
+"a"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fgetfield(fd)
+next whitespace\-delimited token (null at EOF)
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "one two\en"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetfield(f)
+"one"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fgetfile(fd)
+rest of the file from current position
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "one\entwo\en"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetfile(f)
+"one
+two
+"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fgetline(fd)
+read a line without its newline
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "one\entwo\en"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetline(f)
+"one"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fgets(fd)
+read line from file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "one\entwo\en"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgets(f)
+"one
+"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fgetstr(fd)
+next line without newline (null at EOF)
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputstr(f, "one", "two"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetstr(f)
+"one"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fib(n)
+nth Fibonacci number
+.RS
+.PP
+.nf
+> fib(100)
+354224848179261915075
+.fi
+.RE
+.TP
+.B fileno(fd)
+the number of an open file
+.RS
+.PP
+.nf
+> fileno(2)
+2
+.fi
+.RE
+.TP
+.B files([fd])
+open descriptors, or the filename of one
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> files(3)
+FILE 3 "notes.txt" (w, pos 0) fileno: 3
+> fclose(f)
+.fi
+.RE
+.TP
+.B find(list,value)
+find index of value (\-1 if not found)
+.RS
+.PP
+.nf
+> find(list(5, 6, 7), 6)
+1
+.fi
+.RE
+.TP
+.B first(list)
+get first item
+.RS
+.PP
+.nf
+> first(list(5, 6, 7))
+5
+.fi
+.RE
+.TP
+.B flatten(list)
+flatten nested lists
+.RS
+.PP
+.nf
+> flatten(list(1, list(2, 3)))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B floor(x)
+largest integer <= x
+.RS
+.PP
+.nf
+> floor(\-3.2)
+\-4
+.fi
+.RE
+.TP
+.B fopen(filename,mode)
+open file (mode: 'r', 'w', 'a')
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fputs(f, "hello\en")
+> fclose(f)
+> f = fopen("notes.txt", "r")
+> fgetline(f)
+"hello"
+> fclose(f)
+.fi
+.RE
+.TP
+.B forall(list, "f")
+call the function f on every element
+.RS
+.PP
+.nf
+> define show2(x) { print x * 2; }
+show2(x) defined
+> forall(list(1, 2, 3), "show2")
+2
+4
+6
+.fi
+.RE
+.TP
+.B format(fmt, x, ...)
+text with each {} replaced by a value
+.RS
+.PP
+.nf
+> format("{} of {}", 1/2, "it")
+"0.5 of it"
+.fi
+.RE
+.TP
+.B fpathopen(name,mode[,path])
+open searching a :\-separated path list (default CALCPATH)
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "found\en"); fclose(f)
+> f = fpathopen("notes.txt", "r", "nowhere:.")
+> fgetline(f)
+"found"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fprintf(fd,...)
+formatted write to file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fprintf(f, "%d apples\en", 3)
+> fclose(f)
+> fsize("notes.txt")
+9
+.fi
+.RE
+.TP
+.B fputc(fd,ch)
+write character to file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fputc(f, "A")
+> fclose(f)
+> fsize("notes.txt")
+1
+.fi
+.RE
+.TP
+.B fputs(fd,str)
+write string to file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fputs(f, "one\en", "two\en")
+> fclose(f)
+> fsize("notes.txt")
+8
+.fi
+.RE
+.TP
+.B fputstr(fd,s,...)
+write strings, each ending in NUL
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fputstr(f, "one", "two")
+> fclose(f)
+> fsize("notes.txt")
+8
+.fi
+.RE
+.TP
+.B frac(x)
+fractional part
+.RS
+.PP
+.nf
+> frac(3.75)
+0.75
+> frac(\-3.75)
+\-0.75
+.fi
+.RE
+.TP
+.B fread(fd,size)
+read bytes from file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abcdef"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fread(f, 3)
+"abc"
+> fclose(f)
+.fi
+.RE
+.TP
+.B free(x, ...)
+make variables null
+.RS
+.PP
+.nf
+> x = 5
+> free(x)
+> isnull(x)
+1
+.fi
+.RE
+.TP
+.B freebernoulli()
+forget the Bernoulli numbers kept
+.RS
+.PP
+.nf
+> bernoulli(10)
+~0.07575757575757575758
+> freebernoulli()
+.fi
+.RE
+.TP
+.B freeeuler()
+accepted; no Euler numbers are kept
+.RS
+.PP
+.nf
+> euler(10)
+\-50521
+> freeeuler()
+.fi
+.RE
+.TP
+.B freeglobals()
+free all global variables
+.RS
+.PP
+.nf
+> x = 5
+> freeglobals()
+> isnull(x)
+1
+.fi
+.RE
+.TP
+.B freeredc()
+accepted; no REDC values are kept
+.RS
+.PP
+.nf
+> freeredc()
+.fi
+.RE
+.TP
+.B freestatics()
+make the static variables of functions null
+.RS
+.PP
+.nf
+> define next() { static n; return ++n; }
+next() defined
+> next(); next()
+1
+2
+> freestatics()
+> next()
+.fi
+.RE
+.TP
+.B frem(x,y)
+x with all factors of y removed
+.RS
+.PP
+.nf
+> frem(48, 2)
+3
+.fi
+.RE
+.TP
+.B freopen(fd,mode[,name])
+reuse a descriptor for a file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "one\en")
+> f = freopen(f, "r", "notes.txt")
+> fgetline(f)
+Error E_FGETLINE_1
+> fclose(f)
+Error E_FCLOSE_1
+.fi
+.RE
+.TP
+.B fscan(fd, x, ...)
+read a line of a file and store the values it holds
+.RS
+.PP
+.nf
+> a = b = 0
+> f = fopen("notes.txt", "w"); fputs(f, "3 4+5\en"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fscan(f, a, b)
+2
+> print a, b
+3 9
+> fclose(f)
+.fi
+.RE
+.TP
+.B fscanf(fd, fmt, x, ...)
+read a file by a format and store what it finds
+.RS
+.PP
+.nf
+> n = 0
+> f = fopen("notes.txt", "w"); fputs(f, "age 42\en"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fscanf(f, "age %d", n)
+0
+> n
+0
+> fclose(f)
+.fi
+.RE
+.TP
+.B fseek(fd,offset,whence)
+seek with whence (0=SET, 1=CUR, 2=END)
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abcdef"); fclose(f)
+> f = fopen("notes.txt", "r")
+> fseek(f, \-2, 2); fgetc(f)
+"e"
+> fclose(f)
+.fi
+.RE
+.TP
+.B fsize(fd or name)
+size of a file in octets
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> fsize("notes.txt")
+3
+.fi
+.RE
+.TP
+.B ftell(fd)
+current file position (alias for tell)
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fputs(f, "abc"); ftell(f)
+3
+> fclose(f)
+.fi
+.RE
+.TP
+.B fwrite(fd,data)
+write bytes to file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fwrite(f, "abc")
+3
+> fclose(f)
+.fi
+.RE
+.TP
+.B g2d(x)
+gradians to degrees
+.RS
+.PP
+.nf
+> g2d(100)
+90
+.fi
+.RE
+.TP
+.B g2gm(x, g, m [,rnd])
+store x as gradians and minutes, and give x mod 400
+.RS
+.PP
+.nf
+> g = m = 0
+> g2gm(45.51, g, m)
+45.51
+> print g, m
+45 30.6
+.fi
+.RE
+.TP
+.B g2gms(x, g, m, s [,rnd])
+store x as gradians, minutes and seconds, and give x mod 400
+.RS
+.PP
+.nf
+> g = m = s = 0
+> g2gms(45.2575, g, m, s)
+45.2575
+> print g, m, s
+45 15 27
+.fi
+.RE
+.TP
+.B g2r(x)
+gradians to radians
+.RS
+.PP
+.nf
+> g2r(200)
+3.14159265358979323846
+.fi
+.RE
+.TP
+.B gamma(x)
+gamma function (generalized factorial)
+.RS
+.PP
+.nf
+> gamma(5)
+24
+> gamma(0.5)
+1.7724538509055160273
+.fi
+.RE
+.TP
+.B gcd(x,y)
+greatest common divisor
+.RS
+.PP
+.nf
+> gcd(48, 36)
+12
+.fi
+.RE
+.TP
+.B gcdrem(x,y)
+remove from x all prime factors shared with y
+.RS
+.PP
+.nf
+> gcdrem(48, 6)
+1
+.fi
+.RE
+.TP
+.B gd(x [,eps])
+Gudermannian function
+.RS
+.PP
+.nf
+> gd(1)
+0.86576948323965862429
+.fi
+.RE
+.TP
+.B getenv(name)
+get environment variable
+.RS
+.PP
+.nf
+> getenv("HOME")
+(varies)
+.fi
+.RE
+.TP
+.B getline()
+read line from stdin
+.RS
+.PP
+.nf
+> s = getline()
+(varies)
+.fi
+.RE
+.TP
+.B getuid()
+get user ID
+.RS
+.PP
+.nf
+> getuid()
+(varies)
+.fi
+.RE
+.TP
+.B gm2g(g,m)
+gradians+minutes to gradians
+.RS
+.PP
+.nf
+> gm2g(45, 30)
+45.5
+.fi
+.RE
+.TP
+.B gmean(list)
+geometric mean
+.RS
+.PP
+.nf
+> gmean(list(2, 8))
+4
+.fi
+.RE
+.TP
+.B gms2g(g,m,s)
+gradians+minutes+seconds to gradians
+.RS
+.PP
+.nf
+> gms2g(45, 15, 27)
+45.2575
+.fi
+.RE
+.TP
+.B gray(x)
+convert to Gray code
+.RS
+.PP
+.nf
+> gray(5)
+7
+.fi
+.RE
+.TP
+.B h2hm(x, h, m [,rnd])
+store x as hours and minutes, and give x mod 24
+.RS
+.PP
+.nf
+> h = m = 0
+> h2hm(13.51, h, m)
+13.51
+> print h, m
+13 30.6
+.fi
+.RE
+.TP
+.B h2hms(x, h, m, s [,rnd])
+store x as hours, minutes and seconds, and give x mod 24
+.RS
+.PP
+.nf
+> h = m = s = 0
+> h2hms(13.2575, h, m, s)
+13.2575
+> print h, m, s
+13 15 27
+.fi
+.RE
+.TP
+.B hacovercos(x [,eps])
+hacovercosine: (1 + sin(x)) / 2
+.RS
+.PP
+.nf
+> hacovercos(1)
+~0.92073549240394825332
+.fi
+.RE
+.TP
+.B hacovercosin(x)
+hacovercosine: (1 + sin(x)) / 2
+.RS
+.PP
+.nf
+> hacovercosin(1)
+~0.92073549240394825332
+.fi
+.RE
+.TP
+.B hacoversin(x [,eps])
+hacoversine: (1 \- sin(x)) / 2
+.RS
+.PP
+.nf
+> hacoversin(1)
+~0.07926450759605174668
+.fi
+.RE
+.TP
+.B hammingdist(x,y)
+Hamming distance between two numbers
+.RS
+.PP
+.nf
+> hammingdist(5, 6)
+2
+.fi
+.RE
+.TP
+.B hash(x,...)
+stable hash of values
+.RS
+.PP
+.nf
+> hash("abc", 5)
+4130609296
+.fi
+.RE
+.TP
+.B hav(x)
+haversine: alias for haversin
+.RS
+.PP
+.nf
+> hav(1)
+0.2298488470659301413
+.fi
+.RE
+.TP
+.B havercos(x [,eps])
+havercosine: (1 + cos(x)) / 2
+.RS
+.PP
+.nf
+> havercos(1)
+0.7701511529340698587
+.fi
+.RE
+.TP
+.B haversin(x [,eps])
+haversine: (1 \- cos(x)) / 2
+.RS
+.PP
+.nf
+> haversin(1)
+0.2298488470659301413
+.fi
+.RE
+.TP
+.B head(list,n)
+first n elements
+.RS
+.PP
+.nf
+> head(list(1, 2, 3, 4), 2)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+.fi
+.RE
+.TP
+.B hex(x)
+format as hexadecimal
+.RS
+.PP
+.nf
+> hex(255)
+"ff"
+.fi
+.RE
+.TP
+.B highbit(x)
+position of highest set bit
+.RS
+.PP
+.nf
+> highbit(1000)
+9
+.fi
+.RE
+.TP
+.B hm2h(h,m)
+hours+minutes to hours
+.RS
+.PP
+.nf
+> hm2h(13, 30)
+13.5
+.fi
+.RE
+.TP
+.B hmean(x,...)
+harmonic mean
+.RS
+.PP
+.nf
+> hmean(2, 6)
+3
+.fi
+.RE
+.TP
+.B hms2h(h,m,s)
+hours+minutes+seconds to hours
+.RS
+.PP
+.nf
+> hms2h(13, 15, 27)
+13.2575
+.fi
+.RE
+.TP
+.B hnrmod(v, h, n, r)
+v mod h*2^n+r, for r of \-1, 0 or 1
+.RS
+.PP
+.nf
+> hnrmod(100, 3, 4, 1)
+2
+.fi
+.RE
+.TP
+.B homedir()
+get home directory path
+.RS
+.PP
+.nf
+> homedir()
+(varies)
+.fi
+.RE
+.TP
+.B hostname()
+get system hostname
+.RS
+.PP
+.nf
+> hostname()
+(varies)
+.fi
+.RE
+.TP
+.B hypot(x,y [,eps])
+sqrt(x^2 + y^2)
+.RS
+.PP
+.nf
+> hypot(3, 4)
+5
+.fi
+.RE
+.TP
+.B igray(x)
+convert from Gray code
+.RS
+.PP
+.nf
+> igray(7)
+5
+.fi
+.RE
+.TP
+.B ilog(x [,b])
+integer log base b, or base e
+.RS
+.PP
+.nf
+> ilog(1000, 7)
+3
+.fi
+.RE
+.TP
+.B ilog10(x)
+integer log base 10
+.RS
+.PP
+.nf
+> ilog10(12345)
+4
+.fi
+.RE
+.TP
+.B ilog2(x)
+integer log base 2
+.RS
+.PP
+.nf
+> ilog2(1000)
+9
+.fi
+.RE
+.TP
+.B ilogn(x,n)
+integer log base n
+.RS
+.PP
+.nf
+> ilogn(1000, 7)
+3
+.fi
+.RE
+.TP
+.B im(z)
+imaginary part of complex number
+.RS
+.PP
+.nf
+> im(3+4i)
+4
+.fi
+.RE
+.TP
+.B index(haystack,needle)
+find substring position (\-1 if not found)
+.RS
+.PP
+.nf
+> index("hello", "l")
+2
+.fi
+.RE
+.TP
+.B indices(x, n)
+list of the indices of the n\-th element of a matrix or association
+.RS
+.PP
+.nf
+> A = assoc(); A["red", 5] = 1
+> indices(A, 0)
+
+list (2 elements, 2 nonzero):
+	[[0]] = "red"
+	[[1]] = 5
+
+.fi
+.RE
+.TP
+.B input(prompt)
+read input with prompt
+.RS
+.PP
+.nf
+> s = input("Your name: ")
+(varies)
+.fi
+.RE
+.TP
+.B inputlevel()
+depth of files and eval strings being read
+.RS
+.PP
+.nf
+> inputlevel()
+0
+.fi
+.RE
+.TP
+.B insert(list, i, x, ...)
+insert values before element i of a list
+.RS
+.PP
+.nf
+> L = list(1, 3)
+> insert(L, 1, 2)
+> L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B int(x)
+integer part
+.RS
+.PP
+.nf
+> int(3.7)
+3
+> int(\-3.7)
+\-3
+.fi
+.RE
+.TP
+.B interp(xs,ys,x)
+linear interpolation
+.RS
+.PP
+.nf
+> interp(list(0, 10), list(0, 100), 3)
+30
+.fi
+.RE
+.TP
+.B intersection(set1,set2)
+set intersection
+.RS
+.PP
+.nf
+> intersection(list(1, 2), list(2, 3))
+
+list (1 element, 1 nonzero):
+	[[0]] = 2
+
+.fi
+.RE
+.TP
+.B inverse(x)
+inverse of a square matrix, or 1/x
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 2, 3, 4}
+> inverse(M)
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = \-2
+  [0,1] = 1
+  [1,0] = 1.5
+  [1,1] = \-0.5
+
+.fi
+.RE
+.TP
+.B iroot(x,n)
+integer nth root
+.RS
+.PP
+.nf
+> iroot(100, 3)
+4
+.fi
+.RE
+.TP
+.B isalnum(s)
+is alphanumeric (1 or 0)
+.RS
+.PP
+.nf
+> isalnum("a")
+1
+> isalnum("\-")
+0
+.fi
+.RE
+.TP
+.B isalpha(s)
+is string all alphabetic? (1 or 0)
+.RS
+.PP
+.nf
+> isalpha("a")
+1
+.fi
+.RE
+.TP
+.B isascii(s)
+1 if s is all ASCII
+.RS
+.PP
+.nf
+> isascii("a")
+1
+.fi
+.RE
+.TP
+.B isassoc(x)
+1 if x is an associative array
+.RS
+.PP
+.nf
+> isassoc(assoc())
+1
+.fi
+.RE
+.TP
+.B isatty(fd)
+1 if descriptor is a terminal
+.RS
+.PP
+.nf
+> isatty(files(0))
+(varies)
+.fi
+.RE
+.TP
+.B isblk(x)
+1 if x is a block, 2 if it has a name, else 0
+.RS
+.PP
+.nf
+> isblk(blk(8))
+1
+.fi
+.RE
+.TP
+.B iscntrl(s)
+is control character (1 or 0)
+.RS
+.PP
+.nf
+> iscntrl("\en")
+1
+.fi
+.RE
+.TP
+.B isconfig(x)
+1 if x is a saved configuration
+.RS
+.PP
+.nf
+> isconfig(config("all"))
+1
+.fi
+.RE
+.TP
+.B isdefined(name)
+1 builtin, 2 user function, 0 neither
+.RS
+.PP
+.nf
+> isdefined("sin")
+1
+> isdefined("nosuch")
+0
+.fi
+.RE
+.TP
+.B isdigit(s)
+is string all digits? (1 or 0)
+.RS
+.PP
+.nf
+> isdigit("5")
+1
+.fi
+.RE
+.TP
+.B isdir(path)
+check if path is directory (returns 1 or 0)
+.RS
+.PP
+.nf
+> isdir(".")
+1
+.fi
+.RE
+.TP
+.B iserror(x)
+the number of an error value, 0 for other values
+.RS
+.PP
+.nf
+> iserror(1/0)
+10001
+> iserror(5)
+0
+.fi
+.RE
+.TP
+.B iseven(x)
+1 if x is an even integer
+.RS
+.PP
+.nf
+> iseven(4)
+1
+.fi
+.RE
+.TP
+.B isfile(x)
+1 if x is an open file descriptor
+.RS
+.PP
+.nf
+> isfile(files(0))
+1
+.fi
+.RE
+.TP
+.B isgraph(s)
+is visible character (1 or 0)
+.RS
+.PP
+.nf
+> isgraph(" ")
+0
+.fi
+.RE
+.TP
+.B ishash(x)
+2 for a SHA\-1 state, else 0
+.RS
+.PP
+.nf
+> ishash(sha1())
+2
+.fi
+.RE
+.TP
+.B isident(m)
+1 if m is an identity matrix
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 0, 0, 1}
+> isident(M)
+1
+.fi
+.RE
+.TP
+.B isinf(x)
+is infinite? (always 0 for rationals)
+.RS
+.PP
+.nf
+> isinf(1)
+0
+.fi
+.RE
+.TP
+.B isint(x)
+1 if x is an integer
+.RS
+.PP
+.nf
+> isint(3)
+1
+> isint(3.5)
+0
+.fi
+.RE
+.TP
+.B islist(x)
+1 if x is a list
+.RS
+.PP
+.nf
+> islist(list(1, 2))
+1
+.fi
+.RE
+.TP
+.B islower(s)
+is lowercase letter (1 or 0)
+.RS
+.PP
+.nf
+> islower("A")
+0
+.fi
+.RE
+.TP
+.B ismat(x)
+1 if x is a matrix
+.RS
+.PP
+.nf
+> ismat(matfill(2, 2, 0))
+0
+.fi
+.RE
+.TP
+.B ismult(x,y)
+1 if x is an integer multiple of y
+.RS
+.PP
+.nf
+> ismult(12, 4)
+1
+.fi
+.RE
+.TP
+.B isnan(x)
+is NaN? (always 0 for rationals)
+.RS
+.PP
+.nf
+> isnan(1)
+0
+.fi
+.RE
+.TP
+.B isnull(x)
+1 if x is null
+.RS
+.PP
+.nf
+> isnull(null())
+1
+.fi
+.RE
+.TP
+.B isnum(x)
+1 if x is a number (real or complex)
+.RS
+.PP
+.nf
+> isnum(3+4i)
+1
+> isnum("3")
+0
+.fi
+.RE
+.TP
+.B isobj(x)
+1 if x is an object made by obj
+.RS
+.PP
+.nf
+> obj point {x, y}
+> obj point P
+> isobj(P)
+1
+.fi
+.RE
+.TP
+.B isobjtype(name)
+1 if there is an object type of this name
+.RS
+.PP
+.nf
+> obj point {x, y}
+> isobjtype("point")
+1
+.fi
+.RE
+.TP
+.B isoctet(x)
+1 if x is an octet of a block
+.RS
+.PP
+.nf
+> B = blk(8)
+> isoctet(B[0])
+1
+.fi
+.RE
+.TP
+.B isodd(x)
+1 if x is an odd integer
+.RS
+.PP
+.nf
+> isodd(4)
+0
+.fi
+.RE
+.TP
+.B ispow2(x)
+check if power of 2
+.RS
+.PP
+.nf
+> ispow2(64)
+1
+.fi
+.RE
+.TP
+.B isprime(n)
+is n prime? (1 or 0)
+.RS
+.PP
+.nf
+> isprime(97)
+1
+> isprime(91)
+0
+.fi
+.RE
+.TP
+.B isprint(s)
+is printable (1 or 0)
+.RS
+.PP
+.nf
+> isprint("A")
+1
+.fi
+.RE
+.TP
+.B isptr(x)
+1 for an octet pointer, 2 for a value pointer, else 0
+.RS
+.PP
+.nf
+> x = 5; p = &x
+> isptr(p)
+2
+.fi
+.RE
+.TP
+.B ispunct(s)
+is punctuation (1 or 0)
+.RS
+.PP
+.nf
+> ispunct("!")
+1
+.fi
+.RE
+.TP
+.B isqrt(x)
+integer square root
+.RS
+.PP
+.nf
+> isqrt(50)
+7
+.fi
+.RE
+.TP
+.B isrand(x)
+1 if x is a state of rand()
+.RS
+.PP
+.nf
+> isrand(srand())
+1
+.fi
+.RE
+.TP
+.B israndom(x)
+1 if x is a state of random()
+.RS
+.PP
+.nf
+> israndom(srandom())
+1
+.fi
+.RE
+.TP
+.B isreal(x)
+1 if x is a real number
+.RS
+.PP
+.nf
+> isreal(3)
+1
+> isreal(3+4i)
+0
+.fi
+.RE
+.TP
+.B isrel(x,y)
+1 if x and y are relatively prime
+.RS
+.PP
+.nf
+> isrel(8, 9)
+1
+.fi
+.RE
+.TP
+.B issimple(x)
+1 if x is a simple value (number/string/null)
+.RS
+.PP
+.nf
+> issimple(5)
+1
+> issimple(list(5))
+0
+.fi
+.RE
+.TP
+.B isspace(s)
+is string all whitespace? (1 or 0)
+.RS
+.PP
+.nf
+> isspace(" ")
+1
+.fi
+.RE
+.TP
+.B issq(x)
+1 if x is a perfect square (rational)
+.RS
+.PP
+.nf
+> issq(49)
+1
+> issq(50)
+0
+.fi
+.RE
+.TP
+.B isstr(x)
+1 if x is a string
+.RS
+.PP
+.nf
+> isstr("abc")
+1
+.fi
+.RE
+.TP
+.B istype(x,y)
+1 if x and y have the same type
+.RS
+.PP
+.nf
+> istype(2, 3)
+1
+> istype(2, "a")
+0
+.fi
+.RE
+.TP
+.B isupper(s)
+is uppercase letter (1 or 0)
+.RS
+.PP
+.nf
+> isupper("A")
+1
+.fi
+.RE
+.TP
+.B isxdigit(s)
+is hex digit (1 or 0)
+.RS
+.PP
+.nf
+> isxdigit("f")
+1
+.fi
+.RE
+.TP
+.B j0(x)
+Bessel function J0
+.RS
+.PP
+.nf
+> j0(1)
+0.76519768655796655145
+.fi
+.RE
+.TP
+.B j1(x)
+Bessel function J1
+.RS
+.PP
+.nf
+> j1(1)
+0.44005058574493351596
+.fi
+.RE
+.TP
+.B jacobi(a,n)
+Jacobi symbol (a|n)
+.RS
+.PP
+.nf
+> jacobi(2, 7)
+1
+.fi
+.RE
+.TP
+.B join(list, ...)
+one list of the elements of several
+.TP
+.B join(assoc, sep)
+the values of an association as text
+.RS
+.PP
+.nf
+> join(list(1, 2), list(3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+> A = assoc(); A[1] = "a"; A[2] = "b"
+> join(A, "\-")
+"b\-a"
+.fi
+.RE
+.TP
+.B last(list)
+get last item
+.RS
+.PP
+.nf
+> last(list(5, 6, 7))
+7
+.fi
+.RE
+.TP
+.B lcm(x,y)
+least common multiple
+.RS
+.PP
+.nf
+> lcm(4, 6, 10)
+60
+.fi
+.RE
+.TP
+.B lcmfact(n)
+lcm of 1..n
+.RS
+.PP
+.nf
+> lcmfact(10)
+2520
+.fi
+.RE
+.TP
+.B lfactor(x[,count])
+small factor among count primes, or largest
+.RS
+.PP
+.nf
+> lfactor(91, 10)
+7
+.fi
+.RE
+.TP
+.B lgamma(x)
+log\-gamma function
+.RS
+.PP
+.nf
+> lgamma(10)
+12.80182748008146961121
+.fi
+.RE
+.TP
+.B links(name)
+number of hard links to a file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> links("notes.txt")
+1
+.fi
+.RE
+.TP
+.B list(x,...)
+create a list from items
+.RS
+.PP
+.nf
+> L = list(1, "two", 3)
+> L[[1]]
+"two"
+.fi
+.RE
+.TP
+.B ln(x [,eps])
+natural logarithm
+.RS
+.PP
+.nf
+> ln(10)
+2.30258509299404568402
+.fi
+.RE
+.TP
+.B log(x [,eps])
+base\-10 logarithm
+.RS
+.PP
+.nf
+> log(1000)
+3
+.fi
+.RE
+.TP
+.B log1p(x)
+log(1 + x), accurate for small x
+.RS
+.PP
+.nf
+> log1p(0.001)
+~0.00099950016662500833
+.fi
+.RE
+.TP
+.B log2(x [,eps])
+base\-2 logarithm
+.RS
+.PP
+.nf
+> log2(1024)
+10
+.fi
+.RE
+.TP
+.B logn(x,n [,eps])
+logarithm base n
+.RS
+.PP
+.nf
+> logn(81, 3)
+~3.99999999999999999998
+.fi
+.RE
+.TP
+.B lowbit(x)
+position of lowest set bit
+.RS
+.PP
+.nf
+> lowbit(1000)
+3
+.fi
+.RE
+.TP
+.B lpad(s,width[,fill])
+left pad string to width
+.RS
+.PP
+.nf
+> lpad("7", 3, "0")
+"007"
+.fi
+.RE
+.TP
+.B lshift(x,n)
+left shift by n bits
+.RS
+.PP
+.nf
+> lshift(1, 10)
+1024
+.fi
+.RE
+.TP
+.B ltol(a[,eps])
+leg\-to\-leg: sqrt(1 \- a^2)
+.RS
+.PP
+.nf
+> ltol(0.6)
+0.8
+.fi
+.RE
+.TP
+.B ltrim(s)
+trim whitespace from left
+.RS
+.PP
+.nf
+> ltrim("  ab  ")
+"ab  "
+.fi
+.RE
+.TP
+.B makelist(n)
+list of n nulls
+.RS
+.PP
+.nf
+> makelist(3)
+
+list (3 elements, 3 nonzero):
+	[[0]] = NULL
+	[[1]] = NULL
+	[[2]] = NULL
+
+.fi
+.RE
+.TP
+.B matdim(m)
+number of dimensions of a matrix
+.RS
+.PP
+.nf
+> mat M[2,3]
+> matdim(M)
+2
+.fi
+.RE
+.TP
+.B matfill(m, v [,d])
+fill a matrix with v, and its diagonal with d
+.RS
+.PP
+.nf
+> mat M[2,2]
+> matfill(M, 7),;
+> M
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = 7
+  [0,1] = 7
+  [1,0] = 7
+  [1,1] = 7
+
+.fi
+.RE
+.TP
+.B matmax(m, d)
+largest index of dimension d (1 is the first)
+.RS
+.PP
+.nf
+> mat M[2,2] = {4, 2, 3, 1}
+> matmax(M, 2)
+1
+.fi
+.RE
+.TP
+.B matmin(m, d)
+smallest index of dimension d (1 is the first)
+.RS
+.PP
+.nf
+> mat M[2,2] = {4, 2, 3, 1}
+> matmin(M, 1)
+0
+.fi
+.RE
+.TP
+.B matmul(m1,m2)
+matrix multiplication
+.RS
+.PP
+.nf
+> matmul(list(list(1, 2), list(3, 4)), list(list(0, 1), list(1, 0)))
+
+list (2 elements, 2 nonzero):
+	[[0]] = list (2 elements, 2 nonzero)
+	[[1]] = list (2 elements, 2 nonzero)
+
+.fi
+.RE
+.TP
+.B matsum(m)
+sum of the numbers in a matrix
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 2, 3, 4}
+> matsum(M)
+10
+.fi
+.RE
+.TP
+.B mattrace(m)
+matrix trace (sum of diagonal)
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 2, 3, 4}
+> mattrace(M)
+5
+.fi
+.RE
+.TP
+.B mattrans(m)
+matrix transpose
+.RS
+.PP
+.nf
+> mat M[2,2] = {1, 2, 3, 4}
+> mattrans(M)
+
+mat [2,2] (4 elements, 4 nonzero):
+  [0,0] = 1
+  [0,1] = 3
+  [1,0] = 2
+  [1,1] = 4
+
+.fi
+.RE
+.TP
+.B max(x,...)
+maximum
+.TP
+.B max(list)
+find maximum value in list
+.RS
+.PP
+.nf
+> max(4, 2, 9)
+9
+> max(list(4, 2, 9))
+9
+.fi
+.RE
+.TP
+.B md5(str)
+MD5 hash (returns hex string)
+.RS
+.PP
+.nf
+> md5("abc")
+"900150983cd24fb0d6963f7d28e17f72"
+.fi
+.RE
+.TP
+.B mean(list)
+arithmetic mean (average)
+.RS
+.PP
+.nf
+> mean(list(1, 2, 6))
+3
+.fi
+.RE
+.TP
+.B median(list)
+median value
+.RS
+.PP
+.nf
+> median(list(9, 1, 5))
+5
+.fi
+.RE
+.TP
+.B memread(b,offset,size)
+octets of a block as a string
+.RS
+.PP
+.nf
+> B = blk(); copy("hello", B)
+> memread(B, 0, 5)
+"hello"
+.fi
+.RE
+.TP
+.B memsize(x)
+memory used to hold x
+.RS
+.PP
+.nf
+> memsize(5)
+(varies)
+.fi
+.RE
+.TP
+.B meq(a, b, m)
+1 if a and b are equal mod m
+.RS
+.PP
+.nf
+> meq(17, 5, 12)
+1
+.fi
+.RE
+.TP
+.B min(x,...)
+minimum
+.TP
+.B min(list)
+find minimum value in list
+.RS
+.PP
+.nf
+> min(4, 2, 9)
+2
+> min(list(4, 2, 9))
+2
+.fi
+.RE
+.TP
+.B minv(a,m)
+modular inverse of a mod m
+.RS
+.PP
+.nf
+> minv(3, 7)
+5
+.fi
+.RE
+.TP
+.B mkdir(path)
+create directory (returns 0 on success)
+.RS
+.PP
+.nf
+> mkdir("photos")
+0
+> isdir("photos")
+1
+.fi
+.RE
+.TP
+.B mmin(x,m)
+residue of x mod m with minimal absolute value
+.RS
+.PP
+.nf
+> mmin(8, 10)
+\-2
+.fi
+.RE
+.TP
+.B mne(a, b, m)
+1 if a and b differ mod m
+.RS
+.PP
+.nf
+> mne(17, 5, 12)
+0
+.fi
+.RE
+.TP
+.B mod(x,y)
+modulus
+.RS
+.PP
+.nf
+> mod(17, 5)
+2
+> mod(\-17, 5)
+3
+.fi
+.RE
+.TP
+.B mode(list)
+most common value
+.RS
+.PP
+.nf
+> mode(list(1, 2, 2, 3))
+2
+.fi
+.RE
+.TP
+.B modify(list, "f")
+replace each element by f(element)
+.RS
+.PP
+.nf
+> define sq(x) = x^2
+sq(x) defined
+> L = list(1, 2, 3)
+> modify(L, "sq")
+> L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 4
+	[[2]] = 9
+
+.fi
+.RE
+.TP
+.B name(x)
+name of a named block or open file
+.RS
+.PP
+.nf
+> name(blk("work", 8))
+"work"
+.fi
+.RE
+.TP
+.B near(x, y [,eps])
+\-1, 0 or 1 as |x\-y| is less than, equal to or greater than eps
+.RS
+.PP
+.nf
+> near(1.001, 1, 0.01)
+\-1
+> near(1.1, 1, 0.01)
+1
+.fi
+.RE
+.TP
+.B newerror([text])
+an error value with a number of its own for this text
+.RS
+.PP
+.nf
+> E = newerror("too small")
+> E
+Error E_20000
+> strerror(E)
+"too small"
+.fi
+.RE
+.TP
+.B nextcand(n[,count[,skip[,residue[,modulus]]]])
+next probable prime after n (optional residue mod modulus)
+.RS
+.PP
+.nf
+> nextcand(100)
+101
+.fi
+.RE
+.TP
+.B nextpow2(x)
+next power of 2
+.RS
+.PP
+.nf
+> nextpow2(100)
+128
+.fi
+.RE
+.TP
+.B nextprime(n)
+next prime after n
+.RS
+.PP
+.nf
+> nextprime(100)
+101
+.fi
+.RE
+.TP
+.B norm(v)
+vector norm (magnitude)
+.RS
+.PP
+.nf
+> norm(3+4i)
+25
+> norm(list(3, 4))
+5
+.fi
+.RE
+.TP
+.B null()
+the null value
+.RS
+.PP
+.nf
+> isnull(null())
+1
+.fi
+.RE
+.TP
+.B num(x)
+numerator
+.RS
+.PP
+.nf
+> num(6/8)
+3
+.fi
+.RE
+.TP
+.B oct(x)
+format as octal
+.RS
+.PP
+.nf
+> oct(8)
+"10"
+.fi
+.RE
+.TP
+.B or(x,y)
+bitwise OR
+.RS
+.PP
+.nf
+> or(12, 10)
+14
+.fi
+.RE
+.TP
+.B ord(c)
+get ASCII code of character
+.RS
+.PP
+.nf
+> ord("A")
+65
+.fi
+.RE
+.TP
+.B param(n)
+n\-th argument of a function; param(0) counts them
+.RS
+.PP
+.nf
+> define count2() = param(0)
+count2() defined
+> count2(7, 8, 9)
+3
+.fi
+.RE
+.TP
+.B peek(b,offset)
+one octet of a block
+.RS
+.PP
+.nf
+> B = blk(8); B[2] = 65
+> peek(B, 2)
+65
+.fi
+.RE
+.TP
+.B perm(n,k)
+permutations
+.RS
+.PP
+.nf
+> perm(5, 2)
+20
+.fi
+.RE
+.TP
+.B pfact(n)
+product of primes <= n (primorial)
+.RS
+.PP
+.nf
+> pfact(10)
+210
+.fi
+.RE
+.TP
+.B pi([eps])
+the number pi
+.RS
+.PP
+.nf
+> pi()
+3.14159265358979323846
+> pi(1e\-5)
+3.14159
+.fi
+.RE
+.TP
+.B pid()
+get process ID
+.RS
+.PP
+.nf
+> pid()
+(varies)
+.fi
+.RE
+.TP
+.B pix(n)
+number of primes <= n
+.RS
+.PP
+.nf
+> pix(100)
+25
+.fi
+.RE
+.TP
+.B places(x[,base])
+digits after the point, \-1 if infinite
+.RS
+.PP
+.nf
+> places(1.25)
+2
+> places(1/3)
+\-1
+.fi
+.RE
+.TP
+.B platform()
+get OS platform name
+.RS
+.PP
+.nf
+> platform()
+(varies)
+.fi
+.RE
+.TP
+.B pmod(x,n[,m])
+x^n mod m; or x mod n in [0,n)
+.RS
+.PP
+.nf
+> pmod(3, 100, 7)
+4
+.fi
+.RE
+.TP
+.B poke(b,offset,val)
+change one octet of a block
+.RS
+.PP
+.nf
+> B = blk(8)
+> poke(B, 2, 65)
+> peek(B, 2)
+65
+.fi
+.RE
+.TP
+.B polar(r,theta[,eps])
+complex from polar coordinates
+.RS
+.PP
+.nf
+> polar(2, pi()/2)
+2i
+.fi
+.RE
+.TP
+.B poly(a_n,...,a_0,x)
+polynomial evaluation (or poly(list,x))
+.RS
+.PP
+.nf
+> poly(1, 2, 3, 10)
+123
+.fi
+.RE
+.TP
+.B polyderiv(coeffs)
+derivative of a polynomial, its constant term first
+.RS
+.PP
+.nf
+> polyderiv(list(1, 2, 3))
+
+list (2 elements, 2 nonzero):
+	[[0]] = 2
+	[[1]] = 6
+
+.fi
+.RE
+.TP
+.B polygamma(n,x)
+polygamma function (nth derivative of log\-gamma)
+.RS
+.PP
+.nf
+> polygamma(1, 2)
+0.64493406684822643647
+.fi
+.RE
+.TP
+.B polyval(coeffs, x)
+value of a polynomial, its constant term first
+.RS
+.PP
+.nf
+> polyval(list(1, 2, 3), 10)
+321
+.fi
+.RE
+.TP
+.B pop(list)
+remove the first element of a list and give it
+.RS
+.PP
+.nf
+> L = list(1, 2, 3)
+> pop(L)
+1
+> L
+
+list (2 elements, 2 nonzero):
+	[[0]] = 2
+	[[1]] = 3
+
+.fi
+.RE
+.TP
+.B popcnt(x)
+count set bits (alias for popcount)
+.RS
+.PP
+.nf
+> popcnt(255)
+8
+.fi
+.RE
+.TP
+.B popcount(x)
+population count (set bits)
+.RS
+.PP
+.nf
+> popcount(255)
+8
+.fi
+.RE
+.TP
+.B pow10(x)
+alias for exp10
+.RS
+.PP
+.nf
+> pow10(3)
+1000
+.fi
+.RE
+.TP
+.B power(x,y[,eps])
+x^y computed to epsilon
+.RS
+.PP
+.nf
+> power(2, 0.5)
+1.4142135623730950488
+> power(2, 0.5, 1e\-5)
+1.41421
+.fi
+.RE
+.TP
+.B prevcand(n[,count[,skip[,residue[,modulus]]]])
+previous probable prime before n (optional residue mod modulus)
+.RS
+.PP
+.nf
+> prevcand(100)
+97
+.fi
+.RE
+.TP
+.B prevpow2(x)
+previous power of 2
+.RS
+.PP
+.nf
+> prevpow2(100)
+64
+.fi
+.RE
+.TP
+.B prevprime(n)
+previous prime before n
+.RS
+.PP
+.nf
+> prevprime(100)
+97
+.fi
+.RE
+.TP
+.B printf(fmt,...)
+formatted print
+.RS
+.PP
+.nf
+> printf("%d and %s\en", 5, "six")
+5 and six
+.fi
+.RE
+.TP
+.B println(x,...)
+print with newline
+.RS
+.PP
+.nf
+> println("a", 5)
+a 5
+.fi
+.RE
+.TP
+.B product(list)
+multiply all numeric elements
+.RS
+.PP
+.nf
+> product(list(2, 3, 4))
+24
+.fi
+.RE
+.TP
+.B prompt(x)
+show x and read a line from the terminal
+.RS
+.PP
+.nf
+> name = prompt("Your name: ")
+(varies)
+.fi
+.RE
+.TP
+.B protect(x [,status [,depth]])
+the protection status of a variable, or change it
+.RS
+.PP
+.nf
+> A = 5
+> protect(A, 1)
+> protect(A)
+1
+.fi
+.RE
+.TP
+.B ptest(n [,count [,skip]])
+1 if n passes count tests for being prime, else 0
+.RS
+.PP
+.nf
+> ptest(97, 10)
+1
+> ptest(91, 10)
+0
+.fi
+.RE
+.TP
+.B push(list, x, ...)
+insert values at the front of a list
+.RS
+.PP
+.nf
+> L = list(2, 3)
+> push(L, 1)
+> L
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B putenv(name[,value])
+set environment variable
+.RS
+.PP
+.nf
+> putenv("COLOUR", "blue"),;
+> getenv("COLOUR")
+"blue"
+.fi
+.RE
+.TP
+.B puts(s)
+put string with newline
+.RS
+.PP
+.nf
+> puts("hello")
+hello
+.fi
+.RE
+.TP
+.B pwd()
+get current working directory
+.RS
+.PP
+.nf
+> pwd()
+(varies)
+.fi
+.RE
+.TP
+.B quo(x,y)
+quotient (floor(x/y))
+.RS
+.PP
+.nf
+> quo(17, 5)
+3
+.fi
+.RE
+.TP
+.B quomod(x, y, q, r [,rnd])
+store quotient and remainder; gives whether there is a remainder
+.RS
+.PP
+.nf
+> q = r = 0
+> quomod(17, 5, q, r)
+1
+> print q, r
+3 2
+.fi
+.RE
+.TP
+.B r2d(x)
+radians to degrees
+.RS
+.PP
+.nf
+> r2d(pi())
+180
+.fi
+.RE
+.TP
+.B r2g(x)
+radians to gradians
+.RS
+.PP
+.nf
+> r2g(pi()/2)
+100
+.fi
+.RE
+.TP
+.B rand([[min,] beyond])
+random integer, 64 bits unless limited
+.RS
+.PP
+.nf
+> srand(1),;
+> rand(1, 7)
+(varies)
+.fi
+.RE
+.TP
+.B randbit([n])
+n random bits, or 1
+.RS
+.PP
+.nf
+> randbit(8)
+(varies)
+.fi
+.RE
+.TP
+.B randint(a,b)
+random integer in [a,b]
+.RS
+.PP
+.nf
+> randint(1, 6)
+(varies)
+.fi
+.RE
+.TP
+.B random([[min,] beyond])
+random integer of a cryptographic generator, 64 bits unless limited
+.RS
+.PP
+.nf
+> random(1, 7)
+(varies)
+.fi
+.RE
+.TP
+.B randombit([n])
+integer of n random bits
+.RS
+.PP
+.nf
+> randombit(8)
+(varies)
+.fi
+.RE
+.TP
+.B randperm(n)
+random permutation of 0..n\-1 (returns list)
+.RS
+.PP
+.nf
+> randperm(5)
+(varies)
+.fi
+.RE
+.TP
+.B range(start,end[,step])
+list of the numbers from start to end, both included
+.RS
+.PP
+.nf
+> range(1, 5)
+
+list (5 elements, 5 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+	[[3]] = 4
+	[[4]] = 5
+
+.fi
+.RE
+.TP
+.B rc(n,m)
+residue class: reduce n modulo m
+.RS
+.PP
+.nf
+> rc(17, 5)
+2
+.fi
+.RE
+.TP
+.B rcadd(a,b,m)
+residue addition: (a+b) mod m
+.RS
+.PP
+.nf
+> rcadd(4, 3, 5)
+2
+.fi
+.RE
+.TP
+.B rcdiv(a,b,m)
+residue division: (a/b) mod m
+.RS
+.PP
+.nf
+> rcdiv(4, 3, 5)
+3
+.fi
+.RE
+.TP
+.B rceq(a,b,m)
+residue equality: check if a≡b (mod m)
+.RS
+.PP
+.nf
+> rceq(17, 2, 5)
+1
+.fi
+.RE
+.TP
+.B rcin(x,m)
+convert into REDC form: x*R mod m
+.RS
+.PP
+.nf
+> rcin(5, 13)
+6
+.fi
+.RE
+.TP
+.B rcinv(a,m)
+modular inverse of a mod m
+.RS
+.PP
+.nf
+> rcinv(3, 7)
+5
+.fi
+.RE
+.TP
+.B rcmul(a,b,m)
+residue multiplication: (a*b) mod m
+.RS
+.PP
+.nf
+> rcmul(4, 3, 5)
+2
+.fi
+.RE
+.TP
+.B rcneg(a,m)
+residue negation: (\-a) mod m
+.RS
+.PP
+.nf
+> rcneg(2, 5)
+3
+.fi
+.RE
+.TP
+.B rcout(x,m)
+convert out of REDC form: x/R mod m
+.RS
+.PP
+.nf
+> rcout(rcin(5, 13), 13)
+5
+.fi
+.RE
+.TP
+.B rcpow(x,k,m)
+x^k within the REDC domain
+.RS
+.PP
+.nf
+> rcout(rcpow(rcin(5, 13), 3, 13), 13)
+8
+.fi
+.RE
+.TP
+.B rcsq(x,m)
+x^2 within the REDC domain
+.RS
+.PP
+.nf
+> rcout(rcsq(rcin(5, 13), 13), 13)
+12
+.fi
+.RE
+.TP
+.B rcsub(a,b,m)
+residue subtraction: (a\-b) mod m
+.RS
+.PP
+.nf
+> rcsub(1, 3, 5)
+3
+.fi
+.RE
+.TP
+.B re(z)
+real part of complex number
+.RS
+.PP
+.nf
+> re(3+4i)
+3
+.fi
+.RE
+.TP
+.B rem(x,y)
+remainder (x \- y*floor(x/y))
+.RS
+.PP
+.nf
+> rem(17, 5)
+2
+.fi
+.RE
+.TP
+.B remove(filename)
+delete file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> remove("notes.txt")
+0
+> exists("notes.txt")
+0
+.fi
+.RE
+.TP
+.B rename(old,new)
+rename file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> rename("notes.txt", "old.txt")
+0
+> exists("old.txt")
+1
+> rm("old.txt")
+.fi
+.RE
+.TP
+.B repeat(s,n)
+repeat string n times
+.RS
+.PP
+.nf
+> repeat("ab", 3)
+"ababab"
+.fi
+.RE
+.TP
+.B replace(s,old,new)
+replace all occurrences in string
+.RS
+.PP
+.nf
+> replace("a\-b\-c", "\-", "+")
+"a+b+c"
+.fi
+.RE
+.TP
+.B reverse(list)
+reverse list order
+.RS
+.PP
+.nf
+> reverse(list(1, 2, 3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 3
+	[[1]] = 2
+	[[2]] = 1
+
+.fi
+.RE
+.TP
+.B rewind(fd)
+rewind file to beginning
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> f = fopen("notes.txt", "r"); c = fgetc(f)
+> rewind(f); fgetc(f)
+"a"
+> fclose(f)
+.fi
+.RE
+.TP
+.B rm(["\-f",] name, ...)
+delete files; \-f ignores missing ones
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fclose(f)
+> rm("notes.txt")
+> exists("notes.txt")
+0
+.fi
+.RE
+.TP
+.B rms(list)
+root mean square
+.RS
+.PP
+.nf
+> rms(list(1, 2, 3))
+2.16024689946928674366
+.fi
+.RE
+.TP
+.B root(x,n)
+nth root
+.RS
+.PP
+.nf
+> root(27, 3)
+3
+> root(2, 5)
+1.1486983549970350068
+.fi
+.RE
+.TP
+.B round(x)
+round to nearest integer
+.TP
+.B round(x[,places])
+round to decimal places
+.RS
+.PP
+.nf
+> round(2.567, 2)
+2.57
+> round(7/3)
+2
+.fi
+.RE
+.TP
+.B rpad(s,width[,fill])
+right pad string to width
+.RS
+.PP
+.nf
+> rpad("7", 3, ".")
+"7.."
+.fi
+.RE
+.TP
+.B rsearch(list,value[,start])
+index of last match, or null
+.RS
+.PP
+.nf
+> rsearch(list(6, 5, 6), 6)
+2
+.fi
+.RE
+.TP
+.B rshift(x,n)
+right shift by n bits
+.RS
+.PP
+.nf
+> rshift(1024, 3)
+128
+.fi
+.RE
+.TP
+.B rsort(list)
+sort list in descending order
+.RS
+.PP
+.nf
+> rsort(list(3, 1, 2))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 3
+	[[1]] = 2
+	[[2]] = 1
+
+.fi
+.RE
+.TP
+.B rtrim(s)
+trim whitespace from right
+.RS
+.PP
+.nf
+> rtrim("  ab  ")
+"  ab"
+.fi
+.RE
+.TP
+.B runtime()
+CPU time used, in seconds
+.RS
+.PP
+.nf
+> runtime()
+(varies)
+.fi
+.RE
+.TP
+.B saveval(x)
+set whether values become .
+.RS
+.PP
+.nf
+> 5
+5
+> saveval(0),;
+> 6
+6
+> .
+5
+.fi
+.RE
+.TP
+.B scale(x, n)
+x * 2^n
+.RS
+.PP
+.nf
+> scale(5.25, 3)
+42
+.fi
+.RE
+.TP
+.B scan(x, ...)
+read a line of standard input and store the values it holds
+.RS
+.PP
+.nf
+> n = scan(a, b)
+(varies)
+.fi
+.RE
+.TP
+.B scanf(fmt, x, ...)
+read standard input by a format and store what it finds
+.RS
+.PP
+.nf
+> n = scanf("%d %s", a, b)
+(varies)
+.fi
+.RE
+.TP
+.B search(list,value[,start])
+index of first match, or null
+.RS
+.PP
+.nf
+> search(list(5, 6, 7), 6)
+1
+.fi
+.RE
+.TP
+.B sec(x [,eps])
+secant (radians)
+.RS
+.PP
+.nf
+> sec(1)
+1.85081571768092561791
+.fi
+.RE
+.TP
+.B sech(x [,eps])
+hyperbolic secant
+.RS
+.PP
+.nf
+> sech(1)
+0.64805427366388539958
+.fi
+.RE
+.TP
+.B seed(s)
+set random seed
+.RS
+.PP
+.nf
+> seed(42)
+(varies)
+.fi
+.RE
+.TP
+.B seek(fd,offset)
+seek to position in file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abcdef"); fclose(f)
+> f = fopen("notes.txt", "r")
+> seek(f, 3); fgetc(f)
+3
+"d"
+> fclose(f)
+.fi
+.RE
+.TP
+.B segment(list,start[,end])
+elements start..end inclusive (0\-based)
+.RS
+.PP
+.nf
+> segment(list(1, 2, 3, 4), 1, 2)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 2
+	[[1]] = 3
+
+.fi
+.RE
+.TP
+.B select(list, "f")
+the elements for which the function f is true
+.RS
+.PP
+.nf
+> define big(x) = x > 2
+big(x) defined
+> select(list(1, 2, 3, 4), "big")
+
+list (2 elements, 2 nonzero):
+	[[0]] = 3
+	[[1]] = 4
+
+.fi
+.RE
+.TP
+.B semiversin(x)
+semiversine: alias for haversin
+.RS
+.PP
+.nf
+> semiversin(1)
+0.2298488470659301413
+.fi
+.RE
+.TP
+.B setbit(s, n [,v])
+set bit n of a string, or clear it when v is 0
+.RS
+.PP
+.nf
+> S = "\e0"
+> setbit(S, 1)
+> ord(S)
+2
+.fi
+.RE
+.TP
+.B sgn(x)
+sign: \-1, 0, or 1
+.RS
+.PP
+.nf
+> sgn(\-7)
+\-1
+> sgn(0)
+0
+.fi
+.RE
+.TP
+.B sha1([h,] x...)
+SHA\-1 state; sha1(h) gives the number
+.RS
+.PP
+.nf
+> h = sha1("abc")
+> hex(sha1(h))
+"a9993e364706816aba3e25717850c26c9cd0d89d"
+.fi
+.RE
+.TP
+.B sin(x [,eps])
+sine (radians)
+.RS
+.PP
+.nf
+> sin(1)
+0.84147098480789650665
+> sin(1, 1e\-5)
+0.84147
+.fi
+.RE
+.TP
+.B sinh(x [,eps])
+hyperbolic sine
+.RS
+.PP
+.nf
+> sinh(1)
+1.17520119364380145688
+.fi
+.RE
+.TP
+.B size(list)
+number of items in list
+.RS
+.PP
+.nf
+> size(list(1, 2, 3))
+3
+.fi
+.RE
+.TP
+.B sizeof(x)
+get approximate size in bytes
+.RS
+.PP
+.nf
+> sizeof(5)
+4
+.fi
+.RE
+.TP
+.B sleep(s)
+sleep for s seconds
+.RS
+.PP
+.nf
+> sleep(1)
+(varies)
+.fi
+.RE
+.TP
+.B slice(list,start[,end])
+the elements from start up to, not including, end
+.RS
+.PP
+.nf
+> slice(list(5, 6, 7, 8), 1, 3)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 6
+	[[1]] = 7
+
+.fi
+.RE
+.TP
+.B sort(list)
+sort list in ascending order
+.RS
+.PP
+.nf
+> sort(list(3, 1, 2))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B split(s,sep)
+split string by separator into list
+.RS
+.PP
+.nf
+> split("a,b,c", ",")
+
+list (3 elements, 3 nonzero):
+	[[0]] = "a"
+	[[1]] = "b"
+	[[2]] = "c"
+
+.fi
+.RE
+.TP
+.B sprintf(fmt, x, ...)
+the text that printf would print
+.RS
+.PP
+.nf
+> sprintf("%5d and %.2f", 42, 1.5)
+"   42 and 1.5"
+.fi
+.RE
+.TP
+.B sqrt(x)
+square root (returns complex for negative x)
+.RS
+.PP
+.nf
+> sqrt(2)
+1.4142135623730950488
+> sqrt(\-4)
+2i
+> sqrt(2, 1e\-5)
+1.41421
+.fi
+.RE
+.TP
+.B srand([seed|table|state])
+seed rand(), returning the state before
+.RS
+.PP
+.nf
+> srand(17),;
+> rand(100)
+(varies)
+.fi
+.RE
+.TP
+.B srandom([s])
+get or set the generator state
+.RS
+.PP
+.nf
+> srandom(2^40),;
+> random(100)
+(varies)
+.fi
+.RE
+.TP
+.B ssq(x,...)
+sum of squares (lists included)
+.RS
+.PP
+.nf
+> ssq(1, 2, 3)
+14
+.fi
+.RE
+.TP
+.B startswith(s,prefix)
+check if string starts with prefix
+.RS
+.PP
+.nf
+> startswith("hello", "he")
+1
+.fi
+.RE
+.TP
+.B stdev(list)
+standard deviation: square root of variance(list)
+.RS
+.PP
+.nf
+> stdev(list(1, 2, 3, 4))
+1.1180339887498948482
+.fi
+.RE
+.TP
+.B stoponerror([n])
+set whether errors end the program
+.RS
+.PP
+.nf
+> stoponerror()
+0
+.fi
+.RE
+.TP
+.B str(x)
+convert value to string
+.RS
+.PP
+.nf
+> str(1/4)
+"0.25"
+.fi
+.RE
+.TP
+.B strcasecmp(s1,s2)
+case\-insensitive compare
+.RS
+.PP
+.nf
+> strcasecmp("ABC", "abc")
+0
+.fi
+.RE
+.TP
+.B strcat(s1,s2,...)
+concatenate strings
+.RS
+.PP
+.nf
+> strcat("ab", "cd", "ef")
+"abcdef"
+.fi
+.RE
+.TP
+.B strcmp(s1,s2)
+compare strings (\-1/0/1)
+.RS
+.PP
+.nf
+> strcmp("abc", "abd")
+\-1
+.fi
+.RE
+.TP
+.B strcpy(dst, src)
+copy a string into another, which keeps its length
+.RS
+.PP
+.nf
+> S = "abcdef"
+> strcpy(S, "xyz")
+"xyz"
+> strlen(S)
+3
+.fi
+.RE
+.TP
+.B strerror([code])
+message for an error code
+.RS
+.PP
+.nf
+> strerror(10001)
+"Division by zero"
+.fi
+.RE
+.TP
+.B strlen(s)
+length of string
+.RS
+.PP
+.nf
+> strlen("hello")
+5
+.fi
+.RE
+.TP
+.B strncasecmp(s1,s2,n)
+case\-insensitive compare of first n chars
+.RS
+.PP
+.nf
+> strncasecmp("ABcd", "abxy", 2)
+0
+.fi
+.RE
+.TP
+.B strncmp(s1,s2,n)
+compare first n characters
+.RS
+.PP
+.nf
+> strncmp("abcd", "abxy", 2)
+0
+.fi
+.RE
+.TP
+.B strncpy(dst, src, n)
+copy at most n characters of a string into another
+.RS
+.PP
+.nf
+> S = "abcdef"
+> strncpy(S, "xyz", 2)
+"xycdef"
+.fi
+.RE
+.TP
+.B strpos(haystack,needle)
+1\-based position of needle, 0 if absent
+.RS
+.PP
+.nf
+> strpos("hello", "l")
+3
+.fi
+.RE
+.TP
+.B strprintf(fmt,...)
+formatted string (alias for sprintf)
+.RS
+.PP
+.nf
+> strprintf("%d items, %.2f each", 3, 1.5)
+"3 items, 1.5 each"
+.fi
+.RE
+.TP
+.B strrev(s)
+reverse string
+.RS
+.PP
+.nf
+> strrev("abc")
+"cba"
+.fi
+.RE
+.TP
+.B strscan(s, x, ...)
+store the values that a string holds; gives how many
+.RS
+.PP
+.nf
+> a = b = 0
+> strscan("3 4+5", a, b)
+2
+> print a, b
+3 9
+.fi
+.RE
+.TP
+.B strscanf(s, fmt, x, ...)
+read a string by a format and store what it finds
+.RS
+.PP
+.nf
+> a = b = 0
+> strscanf("x=5 y=7", "x=%d y=%d", a, b)
+0
+> print a, b
+0 0
+.fi
+.RE
+.TP
+.B strtolower(s)
+lowercase (alias for tolower)
+.RS
+.PP
+.nf
+> strtolower("MiXed")
+"mixed"
+.fi
+.RE
+.TP
+.B strtoupper(s)
+uppercase (alias for toupper)
+.RS
+.PP
+.nf
+> strtoupper("MiXed")
+"MIXED"
+.fi
+.RE
+.TP
+.B subset(set1,set2)
+check if subset
+.RS
+.PP
+.nf
+> subset(list(1, 2), list(1, 2, 3))
+1
+.fi
+.RE
+.TP
+.B substr(s,start[,len])
+extract substring from position
+.RS
+.PP
+.nf
+> substr("hello", 2, 3)
+"ell"
+.fi
+.RE
+.TP
+.B sum(list)
+sum all numeric elements
+.RS
+.PP
+.nf
+> sum(1, 2, 3)
+6
+> sum(list(4, 5))
+9
+.fi
+.RE
+.TP
+.B swap(a,b)
+exchange the values of two variables
+.RS
+.PP
+.nf
+> a = 1; b = 2
+> swap(a, b)
+> print a, b
+2 1
+.fi
+.RE
+.TP
+.B swapcase(s)
+swap case of all characters
+.RS
+.PP
+.nf
+> swapcase("aBc")
+"AbC"
+.fi
+.RE
+.TP
+.B system(cmd)
+execute shell command (returns exit code)
+.RS
+.PP
+.nf
+> system("date")
+(varies)
+.fi
+.RE
+.TP
+.B systime()
+CPU time used by the system for this program, in seconds
+.RS
+.PP
+.nf
+> systime()
+(varies)
+.fi
+.RE
+.TP
+.B tail(list,n)
+last n elements
+.RS
+.PP
+.nf
+> tail(list(1, 2, 3, 4), 2)
+
+list (2 elements, 2 nonzero):
+	[[0]] = 3
+	[[1]] = 4
+
+.fi
+.RE
+.TP
+.B tan(x [,eps])
+tangent (radians)
+.RS
+.PP
+.nf
+> tan(1)
+1.55740772465490223051
+.fi
+.RE
+.TP
+.B tanh(x [,eps])
+hyperbolic tangent
+.RS
+.PP
+.nf
+> tanh(1)
+0.76159415595576488812
+.fi
+.RE
+.TP
+.B tell(fd)
+get current position in file
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w")
+> fputs(f, "abc"); tell(f)
+3
+> fclose(f)
+.fi
+.RE
+.TP
+.B test(x)
+1 if x is true (nonzero/nonempty)
+.RS
+.PP
+.nf
+> test(5)
+1
+> test("")
+0
+.fi
+.RE
+.TP
+.B time()
+current Unix timestamp (seconds since epoch)
+.RS
+.PP
+.nf
+> time()
+(varies)
+.fi
+.RE
+.TP
+.B title(s)
+convert string to title case
+.RS
+.PP
+.nf
+> title("hello big world")
+"Hello Big World"
+.fi
+.RE
+.TP
+.B tmpdir()
+get temp directory path
+.RS
+.PP
+.nf
+> tmpdir()
+(varies)
+.fi
+.RE
+.TP
+.B tolower(s)
+convert to lowercase
+.RS
+.PP
+.nf
+> tolower("ABC")
+"abc"
+.fi
+.RE
+.TP
+.B toupper(s)
+convert to uppercase
+.RS
+.PP
+.nf
+> toupper("abc")
+"ABC"
+.fi
+.RE
+.TP
+.B trim(s)
+trim whitespace from both sides
+.RS
+.PP
+.nf
+> trim("  ab  ")
+"ab"
+.fi
+.RE
+.TP
+.B trunc(x)
+truncate to integer
+.RS
+.PP
+.nf
+> trunc(3.789)
+3
+> trunc(3.789, 2)
+3.78
+.fi
+.RE
+.TP
+.B type(x)
+get type name of value
+.RS
+.PP
+.nf
+> type(1/3)
+"number"
+> type("a")
+"string"
+.fi
+.RE
+.TP
+.B typeof(x)
+name of the type of x
+.RS
+.PP
+.nf
+> typeof(5)
+"number"
+> typeof(list())
+"list"
+.fi
+.RE
+.TP
+.B uname()
+get system info (os\-arch)
+.RS
+.PP
+.nf
+> uname()
+(varies)
+.fi
+.RE
+.TP
+.B undefine(name)
+delete a variable; in rcalc undefine is a command, so use del
+.RS
+.PP
+.nf
+> x = 5
+> undefine("x")
+(varies)
+.fi
+.RE
+.TP
+.B ungetc(fd)
+push last\-read byte back
+.RS
+.PP
+.nf
+> f = fopen("notes.txt", "w"); fputs(f, "abc"); fclose(f)
+> f = fopen("notes.txt", "r")
+> c = fgetc(f); ungetc(f, c); fgetc(f)
+"a"
+> fclose(f)
+.fi
+.RE
+.TP
+.B union(set1,set2)
+set union
+.RS
+.PP
+.nf
+> union(list(1, 2), list(2, 3))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B unique(list)
+remove duplicates from list
+.RS
+.PP
+.nf
+> unique(list(1, 2, 1, 3, 2))
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+	[[2]] = 3
+
+.fi
+.RE
+.TP
+.B username()
+get current username
+.RS
+.PP
+.nf
+> username()
+(varies)
+.fi
+.RE
+.TP
+.B usertime()
+CPU time used by this program itself, in seconds
+.RS
+.PP
+.nf
+> usertime()
+(varies)
+.fi
+.RE
+.TP
+.B variance(list)
+mean of the squared distances from the mean
+.RS
+.PP
+.nf
+> variance(list(1, 2, 3, 4))
+1.25
+.fi
+.RE
+.TP
+.B vars()
+list all global variables
+.RS
+.PP
+.nf
+> x = 5
+> vars()
+(varies)
+.fi
+.RE
+.TP
+.B vercos(x [,eps])
+vercosine: alias for vercosin
+.RS
+.PP
+.nf
+> vercos(1)
+1.5403023058681397174
+.fi
+.RE
+.TP
+.B vercosin(x)
+vercosine: 1 + cos(x)
+.RS
+.PP
+.nf
+> vercosin(1)
+1.5403023058681397174
+.fi
+.RE
+.TP
+.B vers(x)
+versed sine: alias for versin
+.RS
+.PP
+.nf
+> vers(1)
+0.4596976941318602826
+.fi
+.RE
+.TP
+.B versin(x [,eps])
+versine: 1 \- cos(x)
+.RS
+.PP
+.nf
+> versin(1)
+0.4596976941318602826
+.fi
+.RE
+.TP
+.B version()
+get version string
+.RS
+.PP
+.nf
+> version()
+(varies)
+.fi
+.RE
+.TP
+.B warn(msg)
+issue a warning (not counted as error)
+.RS
+.PP
+.nf
+> warn("low on memory")
+(varies)
+.fi
+.RE
+.TP
+.B xor(x,...)
+bitwise XOR
+.RS
+.PP
+.nf
+> xor(12, 10)
+6
+.fi
+.RE
+.TP
+.B y0(x)
+Bessel function Y0 (second kind)
+.RS
+.PP
+.nf
+> y0(1)
+0.08825696421567695798
+.fi
+.RE
+.TP
+.B y1(x)
+Bessel function Y1 (second kind)
+.RS
+.PP
+.nf
+> y1(1)
+\-0.78121282130028871655
+.fi
+.RE
+.TP
+.B zeta(s)
+Riemann zeta function
+.RS
+.PP
+.nf
+> zeta(2)
+1.64493406684822643647
+.fi
+.RE
+.TP
+.B zip(list1,list2)
+combine two lists into pairs
+.RS
+.PP
+.nf
+> zip(list(1, 2), list("a", "b"))
+
+list (2 elements, 2 nonzero):
+	[[0]] = list (2 elements, 2 nonzero)
+	[[1]] = list (2 elements, 2 nonzero)
+
+.fi
+.RE
+.SH DEFINING FUNCTIONS
+.nf
+A function is one expression, or statements in braces. A braced function returns
+null unless it says return.
+
+  > define square(x) = x^2
+  square(x) defined
+  > square(12)
+  144
+  > define fact2(n) { if (n <= 1) return 1; return n * fact2(n \- 1); }
+  fact2(n) defined
+  > fact2(20)
+  2432902008176640000
+
+A variable must be declared to belong to the function; others are global.
+static ones keep their value from call to call.
+
+  > define next() { static count = 0; return ++count; }
+  next() defined
+  > print next(), next(), next()
+  1 2 3
+
+A parameter may have a default value, and a call may pass fewer arguments, which
+are then null, or more, which param(n) reads; param(0) is how many there are.
+
+  > define scaled(x, by = 10) = x * by
+  scaled(x,by) defined
+  > print scaled(3), scaled(3, 2)
+  30 6
+  > define total() { local i, s = 0; for (i = 1; i <= param(0); i++) s += param(i); return s; }
+  total() defined
+  > total(1, 2, 3, 4)
+  10
+
+Arguments are copies. A backquote passes the variable itself:
+
+  > define twice(v) { v *= 2; }
+  twice(v) defined
+  > n = 21; twice(`n); n
+  42
+
+undefine removes a function, and undefine * all of them.
+.fi
+.SH STATEMENTS
+.nf
+Statements end at a semicolon or, outside all brackets, at the end of the line.
+Keep the body of an if or a loop, or its opening brace, on the same line.
+
+  { ... }                          a group
+  if (test) ... else ...
+  while (test) ...
+  do ... while (test)
+  for (first; test; step) ...
+  switch (value) { case v: ... default: ... }
+  break, continue, return [value]
+  goto name                        name: marks the place
+  print a, b                       a comma puts a space, a colon nothing
+  local, global, static            declare variables
+  mat, obj                         declare matrices and objects
+  define, undefine                 functions
+  quit, exit, abort                leave
+  read, write, cd, help, show      see rhelp command
+
+Examples:
+
+  > for (i = 0; i < 5; i++) print i^2,; print "."
+  0 1 4 9 16 .
+  > i = 3; while (i) { print i:; i\-\-; } print "!"
+  321!
+  > switch (2 + 1) { case 3: print "three"; break; default: print "other"; }
+  three
+
+print ends the line unless its list ends with a comma or a colon.
+
+Comments are /* ... */, and ## up to the end of the line. A single # is an
+operator; see rhelp operator.
+.fi
+.SH EXPRESSIONS
+.nf
+Constants:
+
+  > print 0x1f, 0b101, 017, 1.5e3
+  31 5 15 1500
+  > print "text", 3+4i
+  text 3+4i
+
+A leading 0 means octal. a, b works out both and gives b; print shows each.
+
+Strings are in single or double quotes, with \en, \et, \e" and \ex41 as in C, and
+two next to each other join.
+
+Conditions: 0, null, "" and what holds only zeros are false, the rest true.
+
+  > print 5 > 3, !5, 5 > 3 ? "yes" : "no"
+  1 0 yes
+
+Assignments are expressions, and the operators can be combined with them:
+
+  > (y = 5) + 1
+  6
+  > y *= 4; y
+  20
+  > print y++, ++y
+  20 22
+
+&& and || stop as soon as the result is known, and return the deciding value.
+.fi
+.SH OPERATORS
+.nf
+From the tightest binding to the loosest. Those of one line group to the left,
+except powers and shifts, which group to the right.
+
+  ( )  [ ]  [[ ]]  .  ++  \-\-  &x  *p    an element, a step, an address, a pointer
+  x!                                    factorial
+  ^  **  <<  >>                         power, shifts
+  \-  +  !  ~  \e  #  /   before a value   minus, not, complement, 1 over
+  &  ~  \e                               and, exclusive or, and not
+  |                                     or
+  *  /  //  %                           times, divided by, quotient, remainder
+  +  \-  #                               a # b is the size of a \- b
+  ==  !=  <  <=  >  >=
+  &&
+  ||
+  ? :
+  =                                     from right to left
+  +=  \-=  *=  /=  //=  %=  ^=  **=  &=  |=  <<=  >>=
+  ,                                     both, and the value of the last
+
+So shifts and bit operators bind more tightly than in C: 1 + 1<<2 is 5. A sign at
+the start of a sum belongs to the whole first term: \-7 % 2 is \-(7 % 2).
+
+  > print \-7^2, 2^3^2, 2^\-1
+  \-49 512 0.5
+  > print 7 / 2, 7 // 2, 7 % 2, \-7 % 2
+  3.5 3 1 \-1
+  > print 6 & 3, 6 | 3, 6 ~ 3, 6 \e 3, 1 << 10
+  2 7 5 4 1024
+  > print 7 # 9, #6, /4
+  2 2 0.25
+
+Strings:
+
+  > "ab" + "cd"
+  "abcd"
+  > "ab" * 3
+  "ababab"
+  > \-"abc"
+  "cba"
+
+Null is nothing to + & and |, and makes most other results null. An error value
+stays one. Operators also work on complex numbers, on matrices of the same shape,
+on each element of a list for % and //, and on objects with functions for them.
+.fi
+.SH VARIABLES
+.nf
+A variable starts to exist when it is first given a value or declared.
+
+  > x = 5; x
+  5
+  > isnull(null())
+  1
+  > a = b = 3; a + b
+  6
+
+Inside a function a name means a parameter, a declared local or static
+variable, or a global one, in that order. Assigning to an undeclared name in a
+function sets the global variable.
+
+static at the top level of a file keeps a variable to that file.
+
+Names may have letters, digits and underscores, and an extension: any length.
+
+  show globals          the global variables and their values
+  show statics          the static ones
+  free(x, y)            set variables to zero and free what they held
+  freeglobals()         the same for all of them
+  protect(x, status)    guard a variable; see rhelp protect
+.fi
+.SH NUMBERS
+.nf
+A number is an exact fraction of any size.
+
+  > 2^127 \- 1
+  170141183460469231731687303715884105727
+  > 1/3 + 1/6
+  0.5
+  > 0.1 + 0.2 == 0.3
+  1
+  > print num(\-6/8), den(\-6/8)
+  \-3 4
+
+Functions with irrational results take the error allowed as a last argument,
+and use epsilon() without it, 1e\-20 to begin with. The result is a multiple of
+it.
+
+  > sqrt(2, 1e\-5)
+  1.41421
+  > pi(1e\-30)
+  ~3.14159265358979323846
+
+How many places are shown is separate:
+
+  > display(30); pi(1e\-30)
+  20
+  3.14159265358979323846264338328
+
+Complex numbers use i after a number:
+
+  > print (3 + 4i) * 2i, abs(3 + 4i), conj(3 + 4i)
+  \-8+6i 5 3\-4i
+  > sqrt(\-4)
+  2i
+
+See also: rhelp config, for the output modes and rounding.
+.fi
+.SH SETTINGS
+.nf
+config(name) reads a setting. config(name, value) changes it and returns the old
+value. config("all") is everything; giving that back restores it.
+
+  > print config("display"), config("epsilon")
+  20 0.00000000000000000001
+  > old = config("mode", "frac"); 0.75
+  3/4
+  > old = config("mode", "hex"); 255
+  0xff
+  > old = config("mode", "real"); 0.75
+  0.75
+
+  mode        fraction integer real scientific exponential hexadecimal octal
+              binary, engineering
+  display     decimal places shown
+  epsilon     the error allowed in irrational results
+  tilde       whether ~ marks a number that was cut short
+  leadzero    0.5 or .5
+  fullzero    pad with zeros to the full number of places
+  quo, mod, round, appr, cfappr, cfsim, sqrt, outround, triground
+              how each rounds: 0 down, 1 up, 2 toward zero, 3 away from zero,
+              16 to 19 the same at a half only, 24 a half to even
+  maxprint    how many elements a list or a matrix shows
+  tab         start result lines with a tab, at a prompt
+  prompt, more
+              the prompts
+
+Short forms: display(n), epsilon(x) and base(n), which sets the output mode.
+
+  > print round(2.5, 0, 24), round(2.5, 0, 1)
+  2 3
+  > round(1234.567, 2, 32 + 24)
+  1200
+
+Adding 32 to a rounding mode counts significant figures instead of places.
+.fi
+.SH TYPES
+.nf
+null, number, complex, string, list, matrix, association, object, file,
+  block, octet of a block, pointer, config state, hash state, random state,
+  error value
+
+  > print typeof(2), typeof("a"), typeof(list())
+  number string list
+  > print isnum(2), isstr("a"), islist(list()), ismat(3), isint(1/2)
+  1 1 1 0 0
+  > print size("four"), size(list(1, 2, 3)), size(12345)
+  4 3 1
+
+There are tests isassoc, isblk, isconfig, iserror, isfile, ishash, isident,
+isnull, isobj, isptr, israndstate, isrand, isreal and issimple too.
+
+calc's own types are described under: rhelp number, string, list, mat, assoc,
+obj, file, block, pointer, error.
+.fi
+.SH LISTS
+.nf
+> x = list(10, 20, 30); x
+  list (3 elements, 3 nonzero):
+  	[[0]] = 10
+  	[[1]] = 20
+  	[[2]] = 30
+  > print x[[0]], x[2], size(x)
+  10 30 3
+  > append(x, 40); push(x, 5); print x[0], x[4]
+  5 40
+  > print pop(x), remove(x), size(x)
+  5 40 3
+
+append and remove work at the end, push and pop at the start. insert and delete
+work in the middle, and search finds a position:
+
+  > insert(x, 1, 15); print x[1], search(x, 20), delete(x, 1), size(x)
+  15 2 15 3
+
+  head(x, n)  tail(x, n)  segment(x, from, to)
+  join(x, y)  reverse(x)  sort(x)  makelist(n)
+  select(x, "f")  count(x, "f")     elements for which f is true
+
+  > print sum(sort(list(3, 1, 2))), avg(1, 2, 3, 6), max(4, 9, 2)
+  6 3 9
+
+Lists may hold any values, other lists included. This port also reads x[\-1] as
+the last element.
+.fi
+.SH STRINGS
+.nf
+> s = "hello"
+  > print size(s), strlen(s), s[0], strcat(s, "!", "!")
+  5 5 104 hello!!
+  > print substr(s, 2, 3), strpos(s, "ll"), strtoupper(s)
+  ell 3 HELLO
+
+Positions in substr and strpos count from 1; s[i] counts from 0 and is one
+character's number.
+
+  > print str(1/4), eval("2 + 3"), strprintf("%d\-%s\-%x", 12, "ab", 255)
+  0.25 5 12\-ab\-0xff
+  > print char(65), ord("A")
+  A 65
+  > print strcmp("a", "b"), ("a" < "b"), ("ab" == "ab")
+  \-1 1 1
+
+Operators: see rhelp operator. isalpha, isdigit, isspace and their relatives test
+characters; strscan and strscanf take strings apart.
+
+This port adds trim, split, replace, startswith, endswith, lpad and rpad:
+
+  > print trim("  x  "), replace("hello", "l", "L")
+  x heLLo
+.fi
+.SH MATRICES
+.nf
+> mat A[2,2] = {1, 2, 3, 4}
+  > print det(A), A[1,0], A[[3]]
+  \-2 3 4
+  > A * A
+  mat [2,2] (4 elements, 4 nonzero):
+    [0,0] = 7
+    [0,1] = 10
+    [1,0] = 15
+    [1,1] = 22
+  > A^\-1 * A == (mat[2,2] = {1, 0, 0, 1})
+  1
+
+There are up to four dimensions, and an index range may start anywhere:
+
+  > mat v[\-1:1] = {5, 6, 7}; print v[\-1], matmin(v, 1), matmax(v, 1), size(v)
+  5 \-1 1 3
+
+  matdim(m)  matmin(m, d)  matmax(m, d)    dimensions and index bounds
+  matsum(m)  mattrace(m)  mattrans(m)  inverse(m)
+  matfill(m, value [, diagonal])           fill a variable in place
+  dp(v, w)  cp(v, w)                       dot and cross products
+
+A matrix may hold any values, matrices included: m[2][3].
+.fi
+.SH ASSOCIATIONS
+.nf
+An association finds a value by one or more keys of any type.
+
+  > a = assoc(); a["pi"] = 3; a[2, "x"] = "two"
+  > print a["pi"], a[2, "x"], size(a), isnull(a["none"])
+  3 two 2 1
+  > a
+    assoc (2 elements):
+    ["pi"] = 3
+    [2,"x"] = "two"
+
+a[[n]] is the element at position n, in calc's own order, and indices(a, n) its
+keys. delete(a, key) removes one, and search(a, value) finds a position.
+.fi
+.SH OBJECTS
+.nf
+An object type has named elements, and functions named after it say what
+operators do.
+
+  > obj point {x, y}
+  > define point_add(a, b) { local obj point r; r.x = a.x + b.x; r.y = a.y + b.y; return r; }
+  point_add(a,b) defined
+  > define point_print(a) { print "(" : a.x : "," : a.y : ")" :; }
+  point_print(a) defined
+  > obj point p = {1, 2}; obj point q = {3, 4}
+  > p + q
+  (4,6)
+  > s = p + q; print s.y
+  6
+
+Among the functions looked for are: _add _sub _neg _mul _div _mod _quo _pow _inv
+_abs _norm _conj _scale _shift _round _int _frac _cmp _rel _test _sgn _print.
+.fi
+.SH FILES
+.nf
+> f = fopen("/dev/null", "w"); print isfile(f), fputs(f, "text"), fclose(f)
+  1
+
+  fopen(name, mode)       r w a, with + for both ways and b
+  fclose(f ...)           close; without a file, all of them
+  fgetline(f)             a line without its end; fgets keeps it
+  fgetc fgetstr fgetfield fgetfile fscan fscanf
+  fputs fputc fputstr fprintf fflush
+  fseek(f, n [, whence])  ftell rewind fsize feof ferror ftruncate
+  freopen(f, mode [, name])
+  files(n)                the open files; 0 to 2 are the standard ones
+
+A failure gives an error value; test it with iserror. This port adds exists,
+isdir, mkdir, rename, remove(name), rm and cp for file names. \-m on the command
+line can forbid all of this.
+.fi
+.SH BLOCKS
+.nf
+A block is a row of octets that can grow.
+
+  > b = blk(8); b[0] = 255; b[1] = 65; print size(b), b[0], b[1]
+  8 255 65
+  > copy("xyz", b, 0, 3, 4); print char(b[4]), char(b[6])
+  x z
+  > n = blk("store", 4); n[2] = 7; blk("store")[2]
+  7
+
+  blk([name,] length, chunk)    a new block, or a named one
+  copy(from, to, from_at, count, to_at)
+  blkcpy(to, from, count, to_at, from_at)
+  blkfree(b)  blocks([n])  sizeof(b)
+  config("blkbase"), config("blkfmt"), config("blkverbose"), config("blkmaxprint")
+                                how a block shows
+.fi
+.SH POINTERS
+.nf
+& gives the address of a variable, an element or an octet, and * follows it:
+
+  > x = 5; p = &x; *p = 6; x
+  6
+  > mat m[3] = {1, 2, 3}; q = &m[1]; print *q, isptr(q)
+  2 2
+
+A pointer to an octet can be moved, and two of them subtracted or compared:
+
+  > b = blk(4); b[2] = 9; r = &b[0]; print *(r + 2) == 9, &b[3] \- r
+  1 3
+
+Other addresses take no arithmetic: that gives the error E_INVALID_ADDR_OP, as in
+calc after version 2.15.1.
+.fi
+.SH ERRORS
+.nf
+A builtin that fails gives an error value, which can be kept and tested:
+
+  > e = 1/0; print iserror(e), errsym(e)
+  10001 E_DIVBYZERO
+  > x = sqrt("a"); print errsym(x), iserror(x)
+  E_SQRT_1 10024
+  > iserror(5)
+  0
+
+Shown or used without being stored, such a failure is reported as an error, and
+over MCP it always is.
+
+  > mine = newerror("too tall"); y = error(mine); strerror(y)
+  "too tall"
+
+  errno()       the last system error
+  error(n)      an error value for a number, name or symbol
+  errcount(n)   how many there have been, or set the count
+  errmax(n)     how many are allowed before the run stops; \-1 is no limit
+  stoponerror(n)
+
+An error in a statement ends the run, or at a prompt just the line. With \-c the
+run goes on.
+.fi
+.SH PROTECT
+.nf
+protect(x, status) limits what may be done with a variable, matrix element or
+the like, and protect(x) returns the status. The bits, added together:
+
+     1  nothing may be assigned to it      16  nothing may be copied into it
+     2  its value may not change           32  its size may not change
+     4  its type may not change            64  it may not be assigned from
+     8  no error value may be stored      128  nothing may be copied from it
+
+  > x = 5; protect(x, 1); y = (x = 6); print x, protect(x)
+  5 1
+  > protect(x, 0); x = 7; x
+  7
+
+A negative status removes its bits, and a third argument reaches that many levels
+of elements down.
+.fi
+.SH SHOW
+.nf
+show builtin        the builtin functions
+  show function       the functions defined; show objfunctions for objects
+  show globals        global variables, with their types and values
+  show statics        static variables
+  show objtypes       object types and their elements
+  show config         the settings
+  show errors         errors made with newerror
+  show custom         the custom functions
+  show blocks         blocks with a name
+  show files          open files
+  show assoc          the first associations
+
+calc also shows opcodes, constants, memory and other parts of its own inside,
+which this port does not have.
+.fi
+.SH RANDOM NUMBERS
+.nf
+rand([[min,] beyond])       additive generator; randbit([n]), srand([seed])
+  random([[min,] beyond])     Blum\-Blum\-Shub, slow; randombit([n]), srandom([...])
+
+  > old = srandom(0); print random(1000), random(1000)
+  510 899
+  > print israndom(srandom()), randombit(8) < 256
+  1 1
+
+Both give calc's own numbers, from the start and after any seed. rand is quick;
+random is slow. rand also takes its table from a matrix or list of 100 numbers:
+srand(m). As in calc, what srand(n) gives also depends on how many numbers were
+taken before it; seed(n), this port's own, always gives the same, and seeds
+randint and randperm too.
+
+Neither is meant for secrets.
+.fi
+.SH SCRIPTS
+.nf
+read file               run it; .cal is added if missing
+  read \-once file         only if it has not been read before
+  rcalc \-f file [args]    from the command line
+
+read looks beside the script that says it, in the current directory and along
+CALCPATH. calc's own library files can be used from an installed calc by setting
+CALCPATH to where they are.
+
+A script may start with a #! line, and argv(n) gives its arguments:
+
+  #!/usr/bin/env \-S rcalc \-q \-s \-f
+  print "first:", argv(0)
+
+The files that CALCRC names are read at the start.
+.fi
+.SH INTERRUPTS
+.nf
+Ctrl\-C at the prompt drops the line. While something runs, it ends rcalc. Ctrl\-D
+on an empty line leaves.
+.fi
+.SH MCP SERVER
+.nf
+toRustCalcMCP \-\-mcp speaks JSON\-RPC 2.0, one message to a line, on standard input
+and output. Its tools:
+
+  calc_eval        expression; mode, digits and epsilon for this call only
+  calc_config      action get or set; mode, digits, epsilon, ibase, obase
+  calc_functions   filter: part of a name
+  calc_session     action reset or state
+
+mode is real, frac, int, hex, oct, bin, sci or eng. The session keeps variables
+and functions between calls until it is reset.
+
+  {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+  {"jsonrpc":"2.0","method":"notifications/initialized"}
+  {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"calc_eval",
+   "arguments":{"expression":"2^256"}}}
+
+(each message on one line). A result has text and structuredContent; an error in
+the expression sets isError. A message without an id gets no answer.
+.fi
+.SH ENVIRONMENT
+.nf
+CALCRC              startup files, separated by colons, read unless \-q is given
+  CALCPATH            directories that read searches, separated by colons
+  HOME                for ~ in file names
+
+The option \-e ignores CALCRC and CALCPATH. getenv and putenv read and set
+variables from calc's language.
+.fi
+.SH AUTHORS
+.nf
+calc was first written by David I. Bell. Landon Curt Noll maintains it, and
+Ernest Bowen contributed much of its numeric work. Others are named in calc's own
+help credit. calc is under LGPL\-2.1: https://github.com/lcn2/calc
+
+This port is separate Rust code under the MIT License, except for the parts
+taken from calc in src/calc/, which are under calc's LGPL 2.1.
+.fi
+.SH SEE ALSO
+.BR calc (1),
+.BR bc (1),
+.BR dc (1)
+.PP
+https://github.com/carlomagnoglobal/toRustCalcMCP

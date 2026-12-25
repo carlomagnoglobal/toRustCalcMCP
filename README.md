@@ -154,7 +154,11 @@ and `s[i]` reads or writes one octet.
   script reading it or in the current directory (`.cal` is added if missing). This
   works over MCP too, which can already run `system()`.
 - `help NAME` shows calc's own help on 390 topics; `rhelp` shows this port's
-  own, in short: `rhelp`, `rhelp usage`, `rhelp sin`, or `rhelp prime` to find functions.
+  own, with examples: `rhelp`, `rhelp usage`, `rhelp sin`, or `rhelp prime` to find functions.
+  Both work in `rcalc`, the MCP server and `rcalc-web`.
+- Every [function](docs/functions/README.md) and [command](docs/commands/README.md) has
+  a page with examples, and there is a manual page:
+  `install -Dm644 docs/man/rcalc.1 ~/.local/share/man/man1/rcalc.1`, then `man rcalc`.
 - Complex numbers: `sqrt(-1)` → `i`; arithmetic with `+`, `-`, `*`, `/`.
 - String literals: `"hello"; strlen(s); index(haystack, needle)`.
 - **About 500 builtin names**: calc's 350 and the port's own.

@@ -759,10 +759,13 @@ impl Parser {
         if !matches!(word.as_str(), "write" | "cd" | "help" | "rhelp") {
             return Ok(None);
         }
-        // These topics are words of the language.
+        // These are words of the language, not names.
         let topic = match self.toks.get(self.pos + 1) {
             Some(Tok::Define) => "define",
-            Some(Tok::If | Tok::For | Tok::While | Tok::Print) => "statement",
+            Some(Tok::If) => "if",
+            Some(Tok::For) => "for",
+            Some(Tok::While) => "while",
+            Some(Tok::Print) => "print",
             _ => "",
         };
         if word == "rhelp" && !topic.is_empty() {

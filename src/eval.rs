@@ -866,6 +866,9 @@ impl Interp {
         let src = &crate::octets::source(src);
         self.output.clear();
         self.line_open = false;
+        if let Some(text) = self.help_asked(src) {
+            return text.map(|text| crate::octets::display(text.trim_end()));
+        }
         let mut failed = None;
         self.run(src, |it, stmt, value| {
             if let Err(e) = it.echo(stmt, &value) {
@@ -1189,6 +1192,11 @@ impl Interp {
     pub fn call_value(&mut self, func: &Value, args: &[Value]) -> Result<Value, String> {
         match func {
             Value::Function(params, body) => self.apply(params, body, args),
+            // As in calc, its name.
+            Value::Str(name) => match self.function(name) {
+                Some(Value::Function(params, body)) => self.apply(&params, &body, args),
+                _ => Err(format!("Function \"{name}\" is undefined")),
+            },
             _ => Err("not a function".to_string()),
         }
     }
