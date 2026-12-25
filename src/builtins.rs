@@ -2782,18 +2782,23 @@ fn f_join(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Get error count
 fn f_errcount(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("errcount", a, 0)?;
-    Ok(Value::Number(Num::from_integer(BigInt::from(
-        it.error_count,
-    ))))
+    argc_range("errcount", a, 0, 1)?;
+    let old = it.error_count;
+    if !a.is_empty() {
+        it.error_count = int(a, 0)?
+            .try_into()
+            .map_err(|_| "errcount: out of range")?;
+    }
+    Ok(integer(BigInt::from(old)))
 }
 
 // Set maximum number of errors before stopping
 fn f_errmax(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("errmax", a, 1)?;
-    let max = int(a, 0)?.to_i64().ok_or("errmax: value out of range")?;
+    argc_range("errmax", a, 0, 1)?;
     let old_max = it.error_max;
-    it.error_max = max;
+    if !a.is_empty() {
+        it.error_max = int(a, 0)?.to_i64().ok_or("errmax: value out of range")?;
+    }
     Ok(Value::Number(Num::from_integer(BigInt::from(old_max))))
 }
 
@@ -2886,11 +2891,11 @@ fn f_newerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         _ => return Err("newerror: message must be a string".to_string()),
     };
     it.error_messages.insert(code, msg);
-    // calc's one-argument form gives the error value itself.
-    Ok(match a.len() {
-        1 => Value::Error(code),
-        _ => Value::Number(Num::from_integer(BigInt::from(code))),
-    })
+    // calc's one-argument form gives the error value itself, and counts it.
+    match a.len() {
+        1 => it.raise(code),
+        _ => Ok(Value::Number(Num::from_integer(BigInt::from(code)))),
+    }
 }
 
 // Issue a warning (doesn't count as error)
@@ -4769,6 +4774,7 @@ fn f_strerror(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let code = match a.first() {
         None => it.last_errno,
         Some(Value::Error(code)) => *code,
+        Some(Value::Str(name)) => errors::code(name).ok_or("strerror: unknown error name")?,
         Some(_) => int(a, 0)?.to_i64().ok_or("strerror: code out of range")?,
     };
     let text = match it.error_messages.get(&code) {
@@ -6984,7 +6990,11 @@ fn f_range(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_vars(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("vars", a, 0)?;
     let mut names = Vec::new();
-    for key in it.global_vars.keys().filter(|key| *key != ".") {
+    for key in it
+        .global_vars
+        .keys()
+        .filter(|key| *key != "." && !key.contains('\0'))
+    {
         names.push(Value::Str(key.clone()));
     }
     names.sort_by(|a, b| match (a, b) {
@@ -7126,7 +7136,11 @@ fn f_dump(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
     let mut output = String::new();
     output.push_str("=== Global Variables ===\n");
-    for (key, val) in it.global_vars.iter().filter(|(k, _)| *k != ".") {
+    for (key, val) in it
+        .global_vars
+        .iter()
+        .filter(|(k, _)| *k != "." && !k.contains('\0'))
+    {
         output.push_str(&format!("{} = {}\n", key, val.render(&it.cfg)));
     }
 
@@ -8532,15 +8546,12 @@ fn call_plain(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<
 // param(n): the n-th argument of the running function; param(0) counts them
 fn f_param(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("param", a, 1)?;
-    let args = &it.frames.last().ok_or("param: not inside a function")?.args;
     let at = int(a, 0)?.to_usize().ok_or("param: out of range")?;
-    match at {
-        0 => Ok(Value::Number(Num::from_integer(BigInt::from(args.len())))),
-        _ => args
-            .get(at - 1)
-            .cloned()
-            .ok_or_else(|| "param: no such argument".to_string()),
+    if at > 0 {
+        return it.argument(at);
     }
+    let frame = it.frames.last().ok_or("param: not inside a function")?;
+    Ok(integer(frame.args.len().into()))
 }
 
 pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {

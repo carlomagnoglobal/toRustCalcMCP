@@ -99,10 +99,13 @@ fn split(src: &str) -> Vec<Split> {
     // The gate of each open brace, and the condition an `else` would negate.
     let mut braces: Vec<Option<Gate>> = Vec::new();
     let mut closed: Option<String> = None;
-    let piece = |line, code, braces: &[Option<Gate>]| Split {
+    // The names to restore after each open brace of a bare block.
+    let mut blocks: Vec<Option<Vec<String>>> = Vec::new();
+    // What runs inside bare blocks is top-level code too.
+    let piece = |line, code, braces: &[Option<Gate>], blocks: &[Option<Vec<String>>]| Split {
         line,
         code,
-        top: braces.is_empty(),
+        top: blocks.iter().take(braces.len()).all(Option::is_some),
         gates: braces.iter().flatten().cloned().collect(),
     };
     let mut chars = src.char_indices().peekable();
@@ -153,17 +156,27 @@ fn split(src: &str) -> Vec<Split> {
                 }
                 // Comments inside are dropped by a second pass over the block.
                 if ends && !src[end..].trim_start().starts_with("else") {
-                    out.push(piece(start, strip_comments(cur.trim()), &braces));
+                    out.push(piece(start, strip_comments(cur.trim()), &braces, &blocks));
                     cur.clear();
                 }
             }
             ';' | '{' | '}' if depth == 0 => {
+                if let (Some(Some(saved)), Some(name)) =
+                    (blocks.last_mut(), cur.trim().strip_prefix("local "))
+                {
+                    let name = name.trim().to_string();
+                    let save = format!("saved_{name} = {name}");
+                    saved.push(name);
+                    out.push(piece(start, save, &braces, &blocks));
+                    cur.clear();
+                }
                 if !cur.trim().is_empty() {
-                    out.push(piece(start, cur.trim().to_string(), &braces));
+                    out.push(piece(start, cur.trim().to_string(), &braces, &blocks));
                 }
                 match c {
                     '{' => {
                         let head = cur.trim();
+                        blocks.push((head.is_empty() && braces.is_empty()).then(Vec::new));
                         let gate = match head.strip_prefix("if") {
                             Some(cond) if cond.trim_start().starts_with('(') => {
                                 Some((cond.trim().to_string(), true))
@@ -174,6 +187,15 @@ fn split(src: &str) -> Vec<Split> {
                         braces.push(gate);
                     }
                     '}' => {
+                        // What a bare block declared `local` ends with it.
+                        for name in blocks.pop().flatten().unwrap_or_default() {
+                            out.push(piece(
+                                line,
+                                format!("{name} = saved_{name}"),
+                                &braces,
+                                &blocks,
+                            ));
+                        }
                         closed = braces.pop().flatten().map(|(cond, _)| cond);
                     }
                     _ => {}
@@ -364,6 +386,11 @@ fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
     let result = it.eval_str(&stmt.code);
     if let Some(dot) = dot {
         it.global_vars.insert(".".into(), dot);
+        // What the condition itself assigns to `.` stays.
+        let first = stmt.code.trim_start_matches('(').split(',').next();
+        if let Some(assignment) = first.filter(|a| a.starts_with(". +=")) {
+            let _ = it.eval_str(assignment);
+        }
     }
     match result {
         Ok(Value::Number(n)) if n.is_one() => Outcome::Pass,

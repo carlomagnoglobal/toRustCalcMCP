@@ -130,6 +130,17 @@ fn content(value: &Value) -> Result<Value, String> {
     Ok(Value::Number(Num::from_integer(count.into())))
 }
 
+/// The local for each of `count` arguments: the parameter names, then hidden
+/// ones, and any parameter without an argument.
+fn argument_names(params: &[String], count: usize) -> Vec<String> {
+    (0..count.max(params.len()))
+        .map(|i| match params.get(i) {
+            Some(name) => name.clone(),
+            None => format!("\0{}", i + 1),
+        })
+        .collect()
+}
+
 /// Whether `name` with this many arguments changes a list: `push(x, v..)`,
 /// `pop(x)`, `append(x, v..)`, `remove(x)`, `insert(x, i, v..)`, `delete(x, i)`.
 fn list_change(name: &str, count: usize) -> bool {
@@ -235,8 +246,8 @@ type StaticKey = (usize, String);
 /// A running function call.
 pub(crate) struct Frame {
     body: Rc<Expr>,
-    /// The arguments as passed, for `param`.
-    pub(crate) args: Vec<Value>,
+    /// The local holding each argument, for `param`.
+    pub(crate) args: Vec<String>,
     /// Names this call has declared `static`.
     statics: std::collections::HashSet<String>,
 }
@@ -246,6 +257,7 @@ pub enum Flow {
     Return(Value),
     Break,
     Continue,
+    Goto(String),
 }
 
 /// Deepest allowed nesting of user function calls, to avoid stack overflow.
@@ -260,7 +272,7 @@ pub struct Interp {
     pub scope_stack: Vec<HashMap<String, Value>>, // Stack of local scopes
     pub(crate) frames: Vec<Frame>,                // One for each local scope
     statics: HashMap<StaticKey, Value>,           // Kept between calls
-    file_statics: HashMap<String, Value>,         // Hide globals until `global`
+    static_names: crate::parser::StaticNames,     // Of the file being run
     pub builtins: HashMap<String, BuiltinFn>,
     /// calc's `rand()`, once a digits file or `srand(table)` provides it.
     pub calc_rand: Option<crate::rand::Generator>,
@@ -299,7 +311,7 @@ impl Default for Interp {
             scope_stack: Vec::new(),
             frames: Vec::new(),
             statics: HashMap::new(),
-            file_statics: HashMap::new(),
+            static_names: Default::default(),
             builtins: HashMap::new(),
             calc_rand: None,
             rand_defaults: None,
@@ -365,9 +377,6 @@ impl Interp {
             let zero = || Value::Number(Num::zero());
             return Some(self.statics.get(&key).cloned().unwrap_or_else(zero));
         }
-        if let Some(v) = self.file_statics.get(name) {
-            return Some(v.clone());
-        }
         // Check global scope; `.` is null until a line leaves a value.
         self.global_vars
             .get(name)
@@ -384,10 +393,6 @@ impl Interp {
         if !local {
             if let Some(key) = self.static_key(&name) {
                 self.statics.insert(key, value);
-                return;
-            }
-            if let Some(slot) = self.file_statics.get_mut(&name) {
-                *slot = value;
                 return;
             }
         }
@@ -429,7 +434,7 @@ impl Interp {
             };
             match key {
                 Some(key) => self.statics.insert(key, value),
-                None => self.file_statics.insert(name.clone(), value),
+                None => self.global_vars.insert(name.clone(), value),
             };
         }
         Ok(())
@@ -444,7 +449,10 @@ impl Interp {
 
     /// The number of global variables, not counting `.`.
     pub fn variable_count(&self) -> usize {
-        self.global_vars.keys().filter(|k| *k != ".").count()
+        self.global_vars
+            .keys()
+            .filter(|k| *k != "." && !k.contains('\0'))
+            .count()
     }
 
     pub fn eval_str(&mut self, src: &str) -> Result<Value, String> {
@@ -463,7 +471,8 @@ impl Interp {
         src: &str,
         mut each: impl FnMut(&mut Self, &Expr, Value),
     ) -> Result<(), String> {
-        for line in crate::parser::parse_lines(src)? {
+        let lines = crate::parser::parse_within(src, &mut self.static_names)?;
+        for line in lines {
             // As in calc, `.` changes once a whole line has run.
             if let Some(value) = self.run_statements(&line, &mut each)? {
                 self.global_vars.insert(".".to_string(), value);
@@ -593,15 +602,16 @@ impl Interp {
         args: &[Value],
     ) -> Result<Value, String> {
         let mut references = Vec::new();
-        for (param, arg) in params.iter().zip(given) {
+        let names = argument_names(params, given.len());
+        for (param, arg) in names.iter().zip(given) {
             // As in calc, so is an octet of a block.
             if matches!(self.octet_at(arg), Some((Value::Block(_), _))) {
-                references.push((param.as_str(), self.resolve(arg)?, None));
+                references.push((param.clone(), self.resolve(arg)?, None));
             } else if let Expr::Ref(target) = arg {
                 if !writable(target) {
                     return Err("` needs a variable".to_string());
                 }
-                references.push((param.as_str(), self.resolve(target)?, None));
+                references.push((param.clone(), self.resolve(target)?, None));
             }
         }
         let result = self.apply_keeping(params, body, args, &mut references)?;
@@ -629,17 +639,18 @@ impl Interp {
         params: &[String],
         body: &Rc<Expr>,
         args: &[Value],
-        references: &mut [(&str, Place, Option<Value>)],
+        references: &mut [(String, Place, Option<Value>)],
     ) -> Result<Value, String> {
         if self.scope_stack.len() >= MAX_CALL_DEPTH {
             return Err("recursion too deep".to_string());
         }
+        let names = argument_names(params, args.len());
         let passed = args.iter().cloned().chain(std::iter::repeat(Value::Null));
-        let local_scope = params.iter().cloned().zip(passed).collect();
+        let local_scope = names.iter().cloned().zip(passed).collect();
         self.scope_stack.push(local_scope);
         self.frames.push(Frame {
             body: body.clone(),
-            args: args.to_vec(),
+            args: names[..args.len()].to_vec(),
             statics: Default::default(),
         });
         // A failure inside the function is reported, not captured.
@@ -648,12 +659,13 @@ impl Interp {
         self.catching = catching;
         if let Some(mut locals) = self.scope_stack.pop() {
             for (param, _, value) in references {
-                *value = locals.remove(*param);
+                *value = locals.remove(param.as_str());
             }
         }
         self.frames.pop();
         match self.flow.take() {
             Some(Flow::Return(v)) => result.map(|_| v),
+            Some(Flow::Goto(label)) => result.and(Err(format!("goto: no label {label}"))),
             _ => result,
         }
     }
@@ -717,7 +729,7 @@ impl Interp {
                 self.flow = None;
                 true
             }
-            Some(Flow::Return(_)) => true,
+            Some(Flow::Return(_) | Flow::Goto(_)) => true,
             None => false,
         }
     }
@@ -780,9 +792,6 @@ impl Interp {
         if let Some(key) = self.static_key(name) {
             return self.statics.get_mut(&key);
         }
-        if self.file_statics.contains_key(name) {
-            return self.file_statics.get_mut(name);
-        }
         self.global_vars.get_mut(name)
     }
 
@@ -797,8 +806,34 @@ impl Interp {
 
     /// Split a place into its variable and the steps from there, evaluating the
     /// indices once.
+    /// The value of the `at`th argument of the running function, from 1.
+    pub(crate) fn argument(&self, at: usize) -> Result<Value, String> {
+        let name = self.argument_name(at)?;
+        let value = self.scope_stack.last().and_then(|s| s.get(&name));
+        value
+            .cloned()
+            .ok_or_else(|| "param: no such argument".to_string())
+    }
+
+    fn argument_name(&self, at: usize) -> Result<String, String> {
+        let frame = self.frames.last().ok_or("param: not inside a function")?;
+        let name = at.checked_sub(1).and_then(|i| frame.args.get(i));
+        name.cloned()
+            .ok_or_else(|| "param: no such argument".to_string())
+    }
+
     pub(crate) fn resolve(&mut self, e: &Expr) -> Result<Place, String> {
         let (base, step) = match e {
+            // `param(n) = v` stores into that argument.
+            Expr::Call(name, args) if name == "param" && args.len() == 1 => {
+                let at = self.eval(&args[0])?;
+                let at = at.as_number()?.to_integer().to_usize();
+                return Ok(Place {
+                    root: Root::Current,
+                    name: self.argument_name(at.unwrap_or(0))?,
+                    path: Vec::new(),
+                });
+            }
             Expr::Var(name) => {
                 return Ok(Place {
                     root: Root::Current,
@@ -853,10 +888,7 @@ impl Interp {
         let name = &place.name;
         let found = match place.root {
             Root::Current => self.var_mut(name),
-            Root::Global => match self.file_statics.contains_key(name) {
-                true => self.file_statics.get_mut(name),
-                false => self.global_vars.get_mut(name),
-            },
+            Root::Global => self.global_vars.get_mut(name),
             Root::Frame(d) => self.scope_stack.get_mut(d).and_then(|s| s.get_mut(name)),
         };
         found.ok_or_else(|| format!("undefined variable: {name}"))
@@ -1057,7 +1089,10 @@ impl Interp {
         }
         let fail = |e: String| format!("read {name}: {e}");
         let source = std::fs::read_to_string(&path).map_err(|e| fail(e.to_string()))?;
-        let stmts = crate::parser::parse(&source).map_err(fail)?;
+        // The file's `static` names are its own.
+        let mut names = Default::default();
+        let lines = crate::parser::parse_within(&source, &mut names).map_err(fail)?;
+        let stmts: Vec<Expr> = lines.into_iter().flatten().collect();
         self.read_stack
             .push(path.parent().map(PathBuf::from).unwrap_or_default());
         let mut failed = None;
@@ -1072,6 +1107,23 @@ impl Interp {
         }
         self.read_stack.pop();
         result.map(|_| ())
+    }
+
+    /// `x = v` of an object whose type has a `_assign` function calls that,
+    /// which stores what it will into `x`.
+    fn assign_object(&mut self, name: &str, value: &Value) -> Option<Result<Value, String>> {
+        let Some(Value::Object(object)) = self.get_var(name) else {
+            return None;
+        };
+        let function = self.function(&format!("{}_assign", object.kind.name))?;
+        let Value::Function(params, body) = function else {
+            return None;
+        };
+        let target = Expr::Ref(Box::new(Expr::Var(name.to_string())));
+        let given = [target, Expr::Number("0".to_string())];
+        let args = [Value::Object(object), value.clone()];
+        let result = self.apply_with_references(&params, &body, &given, &args);
+        Some(result.map(|_| self.get_var(name).unwrap_or(Value::Null)))
     }
 
     pub fn eval(&mut self, e: &Expr) -> Result<Value, String> {
@@ -1103,6 +1155,9 @@ impl Interp {
                 .ok_or_else(|| format!("undefined variable: {name}")),
             Expr::Assign(name, rhs) => {
                 let v = self.catching(|it| it.eval(rhs))?;
+                if let Some(result) = self.assign_object(name, &v) {
+                    return result;
+                }
                 self.set_var(name.clone(), v.clone());
                 Ok(v)
             }
@@ -1176,10 +1231,6 @@ impl Interp {
             }
             Expr::Decl(scope, vars) => {
                 for (name, init) in vars {
-                    // `global x` ends the hiding by a file's `static x`.
-                    if matches!(scope, Scope::Global) {
-                        self.file_statics.remove(name);
-                    }
                     let value = self.eval(init)?;
                     match (scope, self.scope_stack.last_mut()) {
                         (Scope::Current, _) => self.set_var(name.clone(), value),
@@ -1381,14 +1432,31 @@ impl Interp {
             }
             Expr::Block(stmts) => {
                 let mut result = Value::Null;
-                for stmt in stmts {
+                let mut at = 0;
+                while let Some(stmt) = stmts.get(at) {
                     result = self.exec(stmt)?;
-                    if self.flow.is_some() {
+                    at += 1;
+                    let Some(flow) = &self.flow else {
+                        continue;
+                    };
+                    // A `goto` carries on at its label, if this block has it.
+                    let Flow::Goto(wanted) = flow else {
                         break;
-                    }
+                    };
+                    let labelled = |e: &Expr| matches!(e, Expr::Label(l, _) if l == wanted);
+                    let Some(target) = stmts.iter().position(labelled) else {
+                        break;
+                    };
+                    self.flow = None;
+                    at = target;
                 }
                 Ok(result)
             }
+            Expr::Goto(label) => {
+                self.flow = Some(Flow::Goto(label.clone()));
+                Ok(Value::Null)
+            }
+            Expr::Label(_, statement) => self.exec(statement),
             Expr::Undefine(names) => {
                 // As in calc, naming something that is not a function is harmless.
                 self.undefine_functions(names);
@@ -1413,7 +1481,6 @@ impl Interp {
                     };
                     if matches!(e, Expr::Global(_)) {
                         // The name means the global again.
-                        self.file_statics.remove(name);
                         if let Some(frame) = self.frames.last_mut() {
                             frame.statics.remove(name);
                         }

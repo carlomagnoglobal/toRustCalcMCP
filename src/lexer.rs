@@ -420,7 +420,9 @@ pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
                 let before_name = chars
                     .peek()
                     .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_');
-                if attached && after_value && before_name {
+                // `. .one` is a member of the last value.
+                let of_dot = matches!(toks.last(), Some(Tok::Ident(name)) if name == ".");
+                if (attached && after_value || of_dot) && before_name {
                     toks.push(Tok::Dot);
                 } else {
                     toks.push(Tok::Ident(".".to_string()));

@@ -21,8 +21,23 @@ pub fn name(code: i64) -> String {
         .map_or_else(|| format!("E_{code}"), |(_, name)| name.to_string())
 }
 
+/// The limits calc names, which are not errors themselves.
+fn limit(name: &str) -> Option<i64> {
+    Some(match name {
+        "E__NONE" => 0,
+        "E__BASE" => 10000,
+        "E__HIGHEST" => table().map(|(c, _)| c).max()?,
+        "E__USERDEF" => 20000,
+        "E__USERMAX" => 32767,
+        _ => return None,
+    })
+}
+
 /// The code of an `E_...` name.
 pub fn code(name: &str) -> Option<i64> {
+    if name.starts_with("E__") {
+        return limit(name);
+    }
     let number = || name.strip_prefix("E_")?.parse().ok();
     table()
         .find(|&(_, n)| n == name)

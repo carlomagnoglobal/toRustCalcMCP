@@ -4918,3 +4918,37 @@ fn test_prime_functions_of_any_size() {
         "0\n1\n3"
     );
 }
+
+#[test]
+fn test_sqrt_choice_assignment_and_object_printf() {
+    assert_eq!(render("sqrt(4); sqrt(-4); sqrt(2, 1e-5)"), "2\n2i\n1.41421");
+    assert_eq!(render("a = 1; b = 2; (0 ? a : b) = 7; a; b"), "1\n7");
+    assert_eq!(
+        render("obj pt {x, y}; obj pt p = {1, 2}; printf(\"%d\\n\", p)"),
+        "obj pt {1, 2}"
+    );
+}
+
+#[test]
+fn test_param_statics_goto_and_error_names() {
+    assert_eq!(
+        render("define f() = (param(2) = param(1)); u = 5; v = 1; f(u, `v); v"),
+        "5\n5"
+    );
+    assert_eq!(
+        render("static q = 1; define f() = q; q = 5; global q; f(); q"),
+        "5\n0"
+    );
+    assert_eq!(
+        render("define g(x) {if (x < 0) goto done; ++x; done: return x;} g(1); g(-1)"),
+        "2\n-1"
+    );
+    assert_eq!(
+        render("errsym(\"E__BASE\"); errsym(\"E__USERMAX\"); errmax(7); errmax()"),
+        "10000\n32767\n0\n7"
+    );
+    assert_eq!(
+        render("global obj pt2 {x} P Q = {1}, R; P.x; Q.x; R.x"),
+        "1\n1\n0"
+    );
+}
