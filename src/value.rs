@@ -152,36 +152,8 @@ impl Value {
 
     pub fn render(&self, cfg: &Config) -> String {
         match self {
-            Value::Number(_) | Value::Complex(..) => match cfg.mode2 {
-                Some(mode) => {
-                    let second = self.render_in(cfg, mode);
-                    format!("{} /* {second} */", self.render_in(cfg, cfg.mode))
-                }
-                None => self.render_in(cfg, cfg.mode),
-            },
-            _ => self.render_in(cfg, cfg.mode),
-        }
-    }
-
-    fn render_in(&self, cfg: &Config, mode: Mode) -> String {
-        match self {
-            Value::Number(n) => number_text(n, cfg, mode),
-            Value::Complex(r, i) => {
-                let real_str = number_text(r, cfg, mode);
-                let imag_str = number_text(i, cfg, mode);
-                // Remove ~ prefix for imaginary part if present
-                let imag_clean = imag_str.trim_start_matches('~');
-                if i.is_zero() {
-                    real_str
-                } else if r.is_zero() {
-                    format!("{}i", imag_clean)
-                } else {
-                    let sign = if i.numer().is_positive() { "+" } else { "-" };
-                    let space = if cfg.complex_space { " " } else { "" };
-                    let part = imag_clean.trim_start_matches('-');
-                    format!("{real_str}{space}{sign}{space}{part}i")
-                }
-            }
+            Value::Number(n) => part_text(n, cfg),
+            Value::Complex(re, im) => complex_text(re, im, cfg),
             // As in calc, writing stops at a NUL.
             Value::Str(s) => s.split('\0').next().unwrap_or_default().to_string(),
             Value::File(fd) => format!("file({fd})"),
@@ -203,6 +175,46 @@ impl Value {
 }
 
 /// One real number in the given display mode.
+/// A number, followed by how `config("mode2")` has it as a comment.
+fn part_text(n: &Num, cfg: &Config) -> String {
+    let text = number_text(n, cfg, cfg.mode);
+    match cfg.mode2 {
+        Some(mode) => format!("{text} /* {} */", number_text(n, cfg, mode)),
+        None => text,
+    }
+}
+
+/// `re+imi`, each part printed as a number of its own. In fraction mode the
+/// `i` follows the numerator: `1/3+2i/3`.
+fn complex_text(re: &Num, im: &Num, cfg: &Config) -> String {
+    if im.is_zero() {
+        return part_text(re, cfg);
+    }
+    let size = im.abs();
+    let sign = match (im.is_negative(), re.is_zero()) {
+        (true, _) => "-",
+        (false, true) => "",
+        (false, false) => "+",
+    };
+    let real = match re.is_zero() {
+        true => String::new(),
+        false => part_text(re, cfg),
+    };
+    if cfg.mode == Mode::Frac {
+        let text = number_text(&size, cfg, Mode::Frac);
+        let imaginary = match text.split_once('/') {
+            Some((over, _)) => {
+                let over = over.trim_end();
+                format!("{over}i{}", &text[over.len()..])
+            }
+            None => format!("{text}i"),
+        };
+        return format!("{real}{sign}{imaginary}");
+    }
+    let space = if cfg.complex_space { " " } else { "" };
+    format!("{real}{space}{sign}{space}{}i", part_text(&size, cfg))
+}
+
 fn number_text(n: &Num, cfg: &Config, mode: Mode) -> String {
     let decimal = |x: &Num| decimal_text(x, cfg);
     match mode {
@@ -266,7 +278,11 @@ pub fn decimal_text(x: &Num, cfg: &Config) -> String {
     let text = number::to_decimal_string(&shown, cfg.display);
     inexact |= text.starts_with('~');
     let mut digits = text.trim_start_matches('~').to_string();
-    if cfg.fullzero && cfg.display > 0 {
+    if x.is_negative() && shown.is_zero() {
+        digits.insert(0, '-');
+    }
+    // As in calc, the zeros at the end of a rounded number stay.
+    if (cfg.fullzero || inexact) && cfg.display > 0 {
         let have = match digits.split_once('.') {
             Some((_, fraction)) => fraction.len(),
             None => {
