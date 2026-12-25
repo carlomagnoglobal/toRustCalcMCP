@@ -1,0 +1,15 @@
+f=files(0)
+fgetline(f)
+line one
+fgetc(f);fgets(f)
+xyz abc
+fgetfield(f);fgetfield(f)
+aa bb cc
+fgetstr(f)
+q
+feof(f)
+fgetline(f);ftell(f)
+last
+ungetc(f,"7")
+isfile(f)
+fsize(f)

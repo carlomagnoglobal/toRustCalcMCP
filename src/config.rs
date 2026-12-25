@@ -1,7 +1,9 @@
 //! Session configuration: precision, display mode, number of digits.
 
 use crate::number::{self, Num};
+use crate::value::Value;
 use num_traits::{Signed, Zero};
+use std::collections::HashMap;
 
 /// How numbers are written, calc's `config("mode")`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,9 @@ pub struct Config {
     /// Whether a list, matrix or association prints between line breaks, as
     /// calc has it; only the command line does.
     pub framed: bool,
+    /// What a script's own functions have printed for elements of the value
+    /// being shown, by where each element is.
+    pub printed: HashMap<*const Value, String>,
     /// How many elements of a list, matrix or association print.
     pub maxprint: usize,
     pub epsilon: Num,
@@ -82,6 +87,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             framed: false,
+            printed: HashMap::new(),
             maxprint: 16,
             // Exact 1/10^20 (not Num::from_float, which yields a messy binary
             // rational p/2^k and makes round_to_epsilon snap clean values like

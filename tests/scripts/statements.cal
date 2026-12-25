@@ -1,0 +1,24 @@
+print 1
+return
+print 2
+print 3
+if (1) return
+4
+5
+return
+1 2
+6
+local k=2,;print k
+static ,
+static a,,b;a
+do ; while (0) print 3
+do ; while(0) 4
+{do ; while (0) print 3; local a=1,,b=2,; print a,b}
+define f() { local a,,b,;do a++; while (a<4) print a;return
+ a}
+f()
+{return}
+"abc
+t = 7
+t
+quit

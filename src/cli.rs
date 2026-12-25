@@ -3,6 +3,7 @@
 
 use crate::config::Mode;
 use crate::eval::{Halt, Interp, Permissions};
+use crate::input::Source;
 use rustyline::DefaultEditor;
 use std::io::{self, IsTerminal};
 
@@ -209,6 +210,7 @@ impl Session {
             Some(Halt::Line) => return Next::More,
             Some(Halt::Input) => return Next::EndInput,
             Some(Halt::Everything) => return Next::Exit(0),
+            Some(Halt::Reported) => {}
             // As in calc, a blank line follows.
             None => eprintln!("{message}\n"),
         }
@@ -219,63 +221,33 @@ impl Session {
         }
     }
 
-    /// Run lines as they come, each once what it begins is complete.
-    fn run_lines(&mut self, mut next: impl FnMut() -> io::Result<Option<String>>) -> Next {
-        let mut pending = String::new();
+    /// Run standard input as it comes.
+    fn run_input(&mut self) -> Next {
+        let mut source = Source::lines();
         loop {
-            let line = match next() {
+            let line = match self.it.input_line() {
                 Ok(line) => line,
                 Err(e) => {
                     eprintln!("error: {e}");
                     return Next::Exit(1);
                 }
             };
+            let line = line.map(|line| crate::octets::string(&line));
+            source.add(line.as_deref());
             let ended = line.is_none();
-            pending.push_str(&line.unwrap_or_default());
-            if !ended && crate::lexer::unfinished(&pending) {
-                continue;
-            }
-            let after = self.run(&std::mem::take(&mut pending));
+            let (rest, result) = self.it.run_source(source);
+            source = rest;
+            let after = self.after(result.map(|_| ()));
             if ended || after != Next::More {
                 return after;
             }
         }
     }
 
-    fn run_input(&mut self) -> Next {
-        self.run_lines(|| {
-            // Not held between lines: `prompt()` reads the same input.
-            let mut line = Vec::new();
-            let read = io::BufRead::read_until(&mut io::stdin().lock(), b'\n', &mut line)?;
-            Ok((read > 0).then(|| String::from_utf8_lossy(&line).into_owned()))
-        })
-    }
-
     fn run_file(&mut self, name: &str, once: bool) -> Next {
-        let source = self
-            .it
-            .find_file(name)
-            .ok_or(format!("read: cannot find {name}"))
-            .and_then(|path| std::fs::read(path).map_err(|e| format!("{name}: {e}")));
-        let source = match source {
-            Ok(source) if self.it.allowed.read => String::from_utf8_lossy(&source).into_owned(),
-            Ok(_) => return self.after(Err("read: not allowed by -m".to_string())),
-            Err(e) => return self.after(Err(e)),
-        };
-        // Read line by line, a file runs up to what is wrong in it, and past
-        // that if errors do not end the program.
-        if !self.keep_going && crate::parser::parse(&source).is_ok() {
-            let result = self.it.read_file(name, once);
-            return self.after(result);
-        }
-        self.it.begin_file();
-        let mut lines = source.split_inclusive('\n').map(String::from);
-        let after = self.run_lines(|| Ok(lines.next()));
-        self.it.end_file();
-        match after {
-            Next::EndInput => Next::More,
-            other => other,
-        }
+        self.it.halted = None;
+        let result = self.it.read_file(name, once);
+        self.after(result)
     }
 
     fn run_startup_files(&mut self) -> Next {
@@ -375,14 +347,14 @@ pub fn run(cfg: CliConfig, args: Vec<String>) -> Result<i32, String> {
     let given = cfg.file.is_some() || !commands.is_empty();
     if let Some((name, once)) = &cfg.file {
         if let Next::Exit(status) = session.run_file(name, *once) {
-            return Ok(status);
+            return Ok(ended(status));
         }
     }
     if !commands.is_empty() {
         match session.run_commands(commands) {
             Next::More => {}
             Next::EndInput => return Ok(0),
-            Next::Exit(status) => return Ok(status),
+            Next::Exit(status) => return Ok(ended(status)),
         }
     }
     if given && !cfg.interactive {
@@ -397,24 +369,42 @@ pub fn run(cfg: CliConfig, args: Vec<String>) -> Result<i32, String> {
     repl(&mut session)
 }
 
+/// Say, as calc does, that an error ended the commands it was started with.
+fn ended(status: i32) -> i32 {
+    if status != 0 {
+        eprintln!("Error in commands");
+    }
+    status
+}
+
 fn repl(session: &mut Session) -> Result<i32, String> {
     let mut rl = DefaultEditor::new().map_err(|e| format!("failed to create editor: {}", e))?;
     let history_file = dirs_home().map(|home| format!("{}/.rcalc_history", home));
     if let Some(ref hf) = history_file {
         let _ = rl.load_history(hf);
     }
-    let mut pending = String::new();
+    let mut source = Source::lines();
+    let mut pending = false;
+    let mut ends = 0;
     let mut status = 0;
     loop {
         let setting = |name: &str| session.it.config_strings.get(name).cloned();
-        let prompt = match pending.is_empty() {
+        let prompt = match !pending {
             true => setting("prompt").unwrap_or_else(|| "; ".to_string()),
             false => setting("more").unwrap_or_else(|| ";; ".to_string()),
         };
         let line = match rl.readline(&prompt) {
             Ok(line) => line,
-            Err(rustyline::error::ReadlineError::Interrupted) if !pending.is_empty() => {
-                pending.clear();
+            Err(rustyline::error::ReadlineError::Interrupted) if pending => {
+                source = Source::lines();
+                pending = false;
+                continue;
+            }
+            // A terminal that has gone away gives this without end.
+            Err(rustyline::error::ReadlineError::Eof)
+                if ends < 20 && setting("ctrl_d").is_some_and(|c| c == "never_eof") =>
+            {
+                ends += 1;
                 continue;
             }
             Err(
@@ -422,11 +412,12 @@ fn repl(session: &mut Session) -> Result<i32, String> {
             ) => break,
             Err(e) => return Err(format!("readline error: {}", e)),
         };
-        if line.trim().is_empty() && pending.is_empty() {
+        ends = 0;
+        if line.trim().is_empty() && !pending {
             continue;
         }
         let _ = rl.add_history_entry(line.trim());
-        if pending.is_empty() {
+        if !pending {
             let mut words = line.trim().splitn(2, char::is_whitespace);
             if matches!(words.next(), Some("help" | "man" | "?")) {
                 print_function_help(words.next().map(str::trim));
@@ -434,7 +425,7 @@ fn repl(session: &mut Session) -> Result<i32, String> {
             }
         }
         // `!command` runs a command of the system.
-        if let (true, Some(command)) = (pending.is_empty(), line.trim_start().strip_prefix('!')) {
+        if let (true, Some(command)) = (!pending, line.trim_start().strip_prefix('!')) {
             let command = match command.trim() {
                 "" => std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string()),
                 command => command.to_string(),
@@ -445,15 +436,14 @@ fn repl(session: &mut Session) -> Result<i32, String> {
             }
             continue;
         }
-        pending.push_str(&line);
-        pending.push('\n');
-        if crate::lexer::unfinished(&pending) {
-            continue;
-        }
-        match session.run(&std::mem::take(&mut pending)) {
+        source.add(Some(&crate::octets::source(&(line + "\n"))));
+        let (rest, result) = session.it.run_source(source);
+        source = rest;
+        pending = result == Ok(true);
+        match session.after(result.map(|_| ())) {
             Next::EndInput => break,
             // Only `stoponerror` and `abort` end a session on a terminal.
-            Next::Exit(1) if session.it.stop_on_error <= 0 => {}
+            Next::Exit(1) if session.it.stop_on_error <= 0 => source = Source::lines(),
             Next::Exit(code) => {
                 status = code;
                 break;

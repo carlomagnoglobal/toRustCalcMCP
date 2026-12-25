@@ -1,0 +1,87 @@
+define list_print(a) { print "L":size(a):; } 
+define mat_print(a) { print "M" : a[0] :; }
+define error_print(a) { print "E", strerror(a):; }
+define blk_print(a) { print "B", size(a):; }
+mat m[3]={3,1,2}; l=list(3,"a",1i,2,null(),"B",error(13),-1i,2+i);
+l
+m
+print m, l, 7
+sort(l)
+errno(error(13))
+error(14)
+blk(3)
+printf("%d %s\n", m, l)
+strprintf("%d", l)
+str(m)
+undefine list_print mat_print
+sort(l)
+sort(m)
+sort(list(blk(1),assoc(),list(),m,error(5),"x",3,null(),error(2),2i,1))
+define precedes(a,b) = abs(a-3) < abs(b-3)
+sort(list(1,2,3,4,5,6,7,0))
+sort(m)
+define precedes(a,b) = 1
+sort(list(1,2,3,4,5,6,7,0))
+define precedes(a,b) { print a, b; return a % 2 < b % 2; }
+sort(list(1,2,3,4,5,6,7,0,9))
+sort(list("a","b"))
+list(list(1))
+undefine precedes blk_print error_print
+obj point {x,y}
+define point_print(a) { print "<":a.x:",":a.y:">":; }
+obj point p={1,2}
+obj point q={3,4}
+obj other {z} w
+w.z=5
+list(p,q)
+mat m[2]={p,q}
+m
+print list(p,1), m
+a=assoc(); a["k"]=p; a
+w
+list(w)
+printf("%d %d\n", list(p), w)
+define list_print(a) { print "L" : a[[0]] :; }
+list(1)
+m[0]=list(7)
+m
+list(list(3),2)
+undefine list_print
+undefine nothere point_print
+undefine
+list(p)
+undefine mat_print
+x=1;y=2
+mat n[2,2]={1,2,3,4}
+show for
+show continue
+do ;  while ( x>5 )  ; 
+do x-- ;  while ( x>0 )  ; 
+do ;  while ( x>5 )  ; print 4
+if (1) do ; while (0);
+define mp(a) { local i,j; for (i = matmin(a,1); i <= matmax(a,1); i++) { for (j = matmin(a,2); j <= matmax(a,2); j++) { if (j >= 1) { printf("   ..."); break; } printf("%8d", a[i,j]); } print; } }
+mp(n)
+define mat_print(a) { local i,j; for (i = matmin(a,1); i <= matmax(a,1); i++) { for (j = matmin(a,2); j <= matmax(a,2); j++) { printf("%8d", a[i,j]); } print; } }
+n
+print n
+print "a":n:"b"
+errno(error(13))
+errno()
+errno(null())
+errno()
+errno("E_DIVBYZERO")
+errno()
+errno(1/2)
+errno("zz")
+errno(5)
+errno(list())
+print error(10023)
+error(10023)
+error(13)
+error(20005)
+e=newerror("my text");e
+strerror(e)
+print e;
+errno(e)
+printf("%s %d\n",e,error(13))
+quit

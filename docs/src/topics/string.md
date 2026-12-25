@@ -14,7 +14,7 @@ character's number.
   0.25 5 12-ab-0xff
   > print char(65), ord("A")
   A 65
-  > print strcmp("a", "b"), "a" < "b", "ab" == "ab"
+  > print strcmp("a", "b"), ("a" < "b"), ("ab" == "ab")
   -1 1 1
 
 Operators: see help operator. isalpha, isdigit, isspace and their relatives test

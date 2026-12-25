@@ -150,6 +150,9 @@ pub fn ranges(m: &Matrix) -> String {
 
 /// One element of a listing; nested matrices and lists are only summarised.
 fn element_text(v: &Value, cfg: &Config) -> String {
+    if let Some(text) = cfg.printed.get(&std::ptr::from_ref(v)) {
+        return text.clone();
+    }
     match v {
         Value::Null => "NULL".to_string(),
         Value::Str(s) => format!("\"{}\"", s.split('\0').next().unwrap_or_default()),
@@ -646,20 +649,9 @@ fn extreme(it: &mut Interp, data: &[Value], keep: BinOp) -> Result<Value, String
 }
 
 fn sorted(it: &mut Interp, m: &Matrix) -> Result<Matrix, String> {
-    if m.data.len() > 10_000 {
-        return Err("sort: matrix too large".to_string());
-    }
-    let mut data: Vec<Value> = Vec::with_capacity(m.data.len());
-    for x in &m.data {
-        let mut at = data.len();
-        while at > 0 && is_true(&it.binary_values(BinOp::Lt, x.clone(), data[at - 1].clone())?) {
-            at -= 1;
-        }
-        data.insert(at, x.clone());
-    }
     Ok(Matrix {
         dims: m.dims.clone(),
-        data,
+        data: crate::builtins::in_order(it, m.data.clone())?,
     })
 }
 

@@ -1,0 +1,8 @@
+read outer;
+print gg(), ff();
+static lv = 3;
+read outer
+print lv, gg(), ff()
+read wrong
+read "./nothere"
+print "end"

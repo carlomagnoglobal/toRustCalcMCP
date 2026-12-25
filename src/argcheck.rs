@@ -147,10 +147,7 @@ fn first_failure(tests: &[(bool, &str)]) -> Option<String> {
 /// The error calc gives for calling `name` with `a`, if its first look at the
 /// arguments finds one.
 pub fn check(name: &str, a: &[Value]) -> Option<String> {
-    if a.is_empty()
-        || a.iter()
-            .any(|v| matches!(v, Value::Error(_) | Value::Object(_)))
-    {
+    if a.is_empty() || a.iter().any(|v| matches!(v, Value::Object(_))) {
         return None;
     }
     if takes_epsilon(name) && a.len() <= 2 {
@@ -236,6 +233,7 @@ pub fn check(name: &str, a: &[Value]) -> Option<String> {
             Some("E_ERRSYM_3".to_string())
         }
         ("errsym", 1) => first_failure(&[(!is_number(&a[0]) || is_integer(&a[0]), "E_ERRSYM_4")]),
+        ("eval", 1) => first_failure(&[(is_text(&a[0]), "E_EVAL_2")]),
         ("fpathopen", 2 | 3) => first_failure(&[(a.iter().all(is_text), "E_FPATHOPEN_1")]),
         ("fseek", 2 | 3) => first_failure(&[
             (matches!(a[0], Value::File(_)), "E_FSEEK_1"),

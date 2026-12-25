@@ -1,0 +1,13 @@
+gg() defined
+inner 9
+outer 5
+ff() defined
+5
+9 5
+outer 5
+ff() redefined
+5
+3 9 5
+one
+2
+end

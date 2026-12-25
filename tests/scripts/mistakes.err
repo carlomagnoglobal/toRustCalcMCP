@@ -1,0 +1,47 @@
+Warning: both local and parameter "x" defined
+Missing operator
+
+Missing operator
+
+Semicolon expected
+
+"y" is undefined
+
+Missing expression
+
+Illegal assignment
+
+Warning: Constant before comma operator
+"a" is undefined
+
+Element "b" is undefined
+
+Missing operator
+
+Missing left parenthesis for condition
+
+Missing right parenthesis for condition
+
+BREAK not within FOR, WHILE, or DO
+
+Unterminated string constant
+
+Missing expression
+
+Missing expression
+
+Semicolon expected
+
+Using builtin function name
+
+Warning: Constant before comma operator
+Duplicate element name "a"
+
+Extraneous right brace
+
+Object qq has not been defined yet
+
+Bad ++ usage
+
+Missing expression
+

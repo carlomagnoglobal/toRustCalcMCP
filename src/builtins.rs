@@ -2,11 +2,13 @@
 
 use crate::block::{self, copy_into, Block};
 use crate::blum::{self, Blum};
+use crate::calc::arguments::{self, Verdict};
 use crate::clock;
 use crate::config::Mode;
 use crate::errors;
 use crate::eval::Interp;
 use crate::eval::{BuiltinFn, FileMode};
+use crate::input::Octet;
 use crate::number::{self, Num};
 use crate::parser::BinOp;
 use crate::rand;
@@ -526,8 +528,18 @@ fn falling(x: &Num, count: u32) -> Num {
     })
 }
 
-fn f_comb(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_comb(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("comb", a, 2)?;
+    if let Value::Complex(..) = &a[0] {
+        let count = factor_count("comb", &int(a, 1)?)?;
+        let mut product = integer(BigInt::from(1));
+        for i in 0..count {
+            let less = it.binary_values(BinOp::Sub, a[0].clone(), integer(BigInt::from(i)))?;
+            product = it.binary_values(BinOp::Mul, product, less)?;
+            product = it.binary_values(BinOp::Div, product, integer(BigInt::from(i + 1)))?;
+        }
+        return Ok(product);
+    }
     let x = n(a, 0)?;
     let k = int(a, 1)?;
     // Zero for negative k, and for k beyond a non-negative integer x.
@@ -2181,7 +2193,10 @@ fn f_places(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("places", a, 1, 2)?;
     let x = n(a, 0)?;
     let base = if a.len() == 2 {
-        int(a, 1)?.to_u32().ok_or("places: base out of range")?
+        int(a, 1)?
+            .abs()
+            .to_u32()
+            .ok_or("places: base out of range")?
     } else {
         10
     };
@@ -2657,7 +2672,11 @@ fn f_cfsim(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("cfsim", a, 1, 2)?;
     let x = n(a, 0)?;
     let rnd = match a.len() {
-        2 => int(a, 1)?.to_i64().ok_or("cfsim: rnd out of range")?,
+        // As in calc, a fraction loses what follows its point.
+        2 => n(a, 1)?
+            .to_integer()
+            .to_i64()
+            .ok_or("cfsim: rnd out of range")?,
         _ => config_number(it, "cfsim"),
     };
     Ok(Value::Number(number::cfsim(x, rnd)))
@@ -3111,7 +3130,11 @@ fn f_errno(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     // `errno(n)` sets the number and gives the one before.
     let old = it.last_errno;
     if let Some(given) = a.first() {
-        it.last_errno = error_code("ERRNO", given, 4)?;
+        it.last_errno = match given {
+            Value::Error(code) => *code,
+            Value::Null => 0,
+            _ => error_code("ERRNO", given, 4)?,
+        };
     }
     Ok(integer(BigInt::from(old)))
 }
@@ -3222,7 +3245,7 @@ fn f_warn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Phase 6.1: File I/O
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 
 // Open a file
 // ---- File I/O extensions (upstream-parity batch B7) ----
@@ -3337,6 +3360,46 @@ fn f_fgetstr(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     read_until("fgetstr", it, a, 0, false)
 }
 
+/// Whether the port takes this many arguments where calc does not.
+pub fn accepts(name: &str, count: usize) -> bool {
+    match name {
+        "scan" | "pop" => count == 0,
+        "scanf" | "ungetc" | "d2dm" | "d2dms" | "g2gm" | "g2gms" | "h2hm" | "h2hms" | "lfactor"
+        | "ilog" | "matmin" | "matmax" | "fcnt" | "indices" | "seed" | "ctime" => count == 1,
+        "quomod" | "hnrmod" | "newerror" | "pmod" | "substr" => count == 2,
+        _ => false,
+    }
+}
+
+/// Take octets from an open file or standard input as far as `each` says.
+fn take_octets(
+    name: &str,
+    it: &mut Interp,
+    fd: i64,
+    mut each: impl FnMut(u8) -> Octet,
+) -> Result<Vec<u8>, String> {
+    if fd == 0 {
+        return it.take_typed(name, each);
+    }
+    let idx = fd_index(name, it, fd)?;
+    let mut taken = Vec::new();
+    for octet in reader(name, it, idx)?.bytes() {
+        let octet = octet.map_err(|e| format!("{name}: {e}"))?;
+        match each(octet) {
+            Octet::More => taken.push(octet),
+            Octet::Last => {
+                taken.push(octet);
+                break;
+            }
+            Octet::Before => break,
+        }
+    }
+    if !taken.is_empty() {
+        it.advance(idx, taken.len());
+    }
+    Ok(taken)
+}
+
 /// What comes next in an open file: first what `ungetc` put back.
 fn reader(name: &str, it: &Interp, idx: usize) -> Result<impl std::io::BufRead, String> {
     let (path, at) = &it.open_files[idx];
@@ -3358,15 +3421,13 @@ fn read_until(
 ) -> Result<Value, String> {
     argc(name, a, 1)?;
     let fd = fd_arg(name, a)?;
-    let idx = fd_index(name, it, fd)?;
-    let mut text = Vec::new();
-    reader(name, it, idx)?
-        .read_until(end, &mut text)
-        .map_err(|e| format!("{name}: {e}"))?;
+    let mut text = take_octets(name, it, fd, |octet| match octet == end {
+        true => Octet::Last,
+        false => Octet::More,
+    })?;
     if text.is_empty() {
         return Ok(Value::Null);
     }
-    it.advance(idx, text.len());
     if !keep && text.last() == Some(&end) {
         text.pop();
     }
@@ -3381,37 +3442,33 @@ fn f_fgetline(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fgetfield(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfield", a, 1)?;
     let fd = fd_arg("fgetfield", a)?;
-    let idx = fd_index("fgetfield", it, fd)?;
-    let (mut used, mut field) = (0, Vec::new());
-    for octet in reader("fgetfield", it, idx)?.bytes() {
-        let octet = octet.map_err(|e| format!("fgetfield: {e}"))?;
-        match octet.is_ascii_whitespace() {
-            true if !field.is_empty() => break,
-            true => {}
-            false => field.push(octet),
+    let mut begun = false;
+    let field = take_octets("fgetfield", it, fd, |octet| {
+        let blank = octet.is_ascii_whitespace();
+        match blank && begun {
+            true => Octet::Before,
+            false => {
+                begun |= !blank;
+                Octet::More
+            }
         }
-        used += 1;
-    }
-    if field.is_empty() {
+    })?;
+    if !begun {
         return Ok(Value::Null);
     }
-    it.advance(idx, used);
-    Ok(Value::text(String::from_utf8_lossy(&field)))
+    Ok(Value::text(
+        String::from_utf8_lossy(&field).trim_ascii_start(),
+    ))
 }
 
 // fgetfile(fd): everything from the current position to EOF
 fn f_fgetfile(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetfile", a, 1)?;
     let fd = fd_arg("fgetfile", a)?;
-    let idx = fd_index("fgetfile", it, fd)?;
-    let mut rest = Vec::new();
-    reader("fgetfile", it, idx)?
-        .read_to_end(&mut rest)
-        .map_err(|e| format!("fgetfile: {e}"))?;
+    let rest = take_octets("fgetfile", it, fd, |_| Octet::More)?;
     if rest.is_empty() {
         return Ok(Value::Null);
     }
-    it.advance(idx, rest.len());
     Ok(Value::text(String::from_utf8_lossy(&rest)))
 }
 
@@ -3576,15 +3633,11 @@ fn f_fgets(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 fn f_fgetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("fgetc", a, 1)?;
     let fd = fd_arg("fgetc", a)?;
-    let idx = fd_index("fgetc", it, fd)?;
-    let mut octet = [0; 1];
-    match reader("fgetc", it, idx)?.read_exact(&mut octet) {
-        Ok(()) => {
-            it.advance(idx, 1);
-            Ok(Value::text(char::from(octet[0]).to_string()))
-        }
-        Err(_) => Ok(Value::Null),
-    }
+    let octet = take_octets("fgetc", it, fd, |_| Octet::Last)?;
+    Ok(match octet[..] {
+        [octet] => Value::text(char::from(octet).to_string()),
+        _ => Value::Null,
+    })
 }
 
 // Write string to a file
@@ -3739,7 +3792,12 @@ fn f_rename(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Flush a file: writes go straight to it, so nothing is waiting.
 fn f_fflush(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("fflush", a, 0, 1)?;
+    if a.len() > 1 {
+        for file in a {
+            f_fflush(it, std::slice::from_ref(file))?;
+        }
+        return Ok(Value::Null);
+    }
     if a.is_empty() {
         return Ok(Value::Null);
     }
@@ -4440,6 +4498,10 @@ fn f_eval(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     };
 
     // Parse the string as an expression
+    // On the command line calc says what is wrong, and gives an error value.
+    if it.console && !it.check_text(&expr_str) {
+        return Err("E_EVAL".to_string());
+    }
     let exprs = crate::parser::parse(&expr_str).map_err(|e| format!("eval: parse error: {}", e))?;
 
     // Evaluate all expressions and return the last result
@@ -5164,7 +5226,7 @@ fn f_digit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let x = n(a, 0)?.clone();
     let pos = int(a, 1)?.to_i64().ok_or("digit: position out of range")?;
     let base = if a.len() == 3 {
-        int(a, 2)?
+        int(a, 2)?.abs()
     } else {
         BigInt::from(10)
     };
@@ -5923,10 +5985,23 @@ fn f_mmin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(r))
 }
 
-// minv(a, m): modular inverse (same math as rcinv)
+// minv(a, m): modular inverse, with the sign `config("mod")` asks for
 fn f_minv(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("minv", a, 2)?;
-    f_rcinv(it, a)
+    let (x, m) = (int(a, 0)?, int(a, 1)?);
+    // As in calc, 0 says that there is no inverse.
+    let zero = integer(BigInt::from(0));
+    let size = m.abs();
+    if m.is_zero() {
+        return Ok(if x.abs().is_one() { a[0].clone() } else { zero });
+    }
+    let found = x.mod_floor(&size).extended_gcd(&size);
+    if size.is_one() || !found.gcd.is_one() {
+        return Ok(zero);
+    }
+    let inverse = found.x.mod_floor(&size);
+    let below = arguments::below_zero(&inverse, &m, config_mode(it, "mod"));
+    Ok(integer(if below { inverse - size } else { inverse }))
 }
 
 // meq(a, b, m): 1 if a ≡ b (mod m)
@@ -6281,7 +6356,7 @@ fn f_digits(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     // Count the digits of the integer part, ignoring the sign.
     let x = n(a, 0)?.to_integer().abs();
     let base = match a.len() {
-        2 => int(a, 1)?,
+        2 => int(a, 1)?.abs(),
         _ => BigInt::from(10),
     };
     if base < BigInt::from(2) {
@@ -6691,24 +6766,33 @@ fn f_title(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Phase 8: List Operations
 
 // Sort list in ascending order
-fn f_sort(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_sort(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("sort", a, 1)?;
-    let mut items = match &a[0] {
-        Value::List(items) => items.clone(),
-        _ => return Err("sort: argument must be list".to_string()),
-    };
+    match &a[0] {
+        Value::List(items) => in_order(it, items.clone()).map(Value::List),
+        _ => Err("sort: argument must be list".to_string()),
+    }
+}
 
-    items.sort_by(|a, b| match (a.bare_ref(), b.bare_ref()) {
-        (Value::Number(n1), Value::Number(n2)) => n1.cmp(n2),
-        (Value::Str(s1), Value::Str(s2)) => s1.cmp(s2),
-        (Value::Number(_), Value::Str(_)) => std::cmp::Ordering::Less,
-        (Value::Str(_), Value::Number(_)) => std::cmp::Ordering::Greater,
-        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-        (Value::Null, _) => std::cmp::Ordering::Less,
-        (_, Value::Null) => std::cmp::Ordering::Greater,
-        _ => std::cmp::Ordering::Equal,
-    });
-    Ok(Value::List(items))
+/// Values in calc's order, or that of a script's function `precedes`.
+pub(crate) fn in_order(it: &mut Interp, values: Vec<Value>) -> Result<Vec<Value>, String> {
+    let precedes = it.function("precedes");
+    crate::calc::sort::sort(values, |x, y| {
+        let (x, y) = (x.bare_ref(), y.bare_ref());
+        if let Some(f) = &precedes {
+            let answer = it.call_value(f, &[x.clone(), y.clone()])?;
+            return Ok(crate::matrix::is_true(&answer));
+        }
+        if let (Value::Object(_), _) | (_, Value::Object(_)) = (x, y) {
+            let less = it.binary_values(BinOp::Lt, x.clone(), y.clone())?;
+            return Ok(crate::matrix::is_true(&less));
+        }
+        Ok(match f_cmp(it, &[x.clone(), y.clone()])? {
+            Value::Number(sign) => sign.is_negative(),
+            Value::Complex(_, sign) => sign.is_negative(),
+            _ => crate::calc::sort::kind(x) < crate::calc::sort::kind(y),
+        })
+    })
 }
 
 /// `protect` and its arguments are handled where the variable is known.
@@ -6743,6 +6827,11 @@ fn f_reverse_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("reverse", a, 1)?;
     let mut items = match &a[0] {
         Value::List(items) => items.clone(),
+        Value::Str(text) => {
+            let mut octets = crate::octets::bytes(text);
+            octets.reverse();
+            return Ok(Value::Str(crate::octets::string(&octets).into()));
+        }
         _ => return Err("reverse: argument must be list".to_string()),
     };
 
@@ -7785,7 +7874,7 @@ fn format_args_of(name: &str, it: &mut Interp, a: &[Value]) -> Result<String, St
             // An object prints as its type's `_print` function has it.
             let mut args = a[1..].to_vec();
             for arg in &mut args {
-                if matches!(arg, Value::Object(_)) {
+                if it.prints(arg) {
                     *arg = Value::Str(it.show(arg)?.into());
                 }
             }
@@ -8968,9 +9057,57 @@ fn call_bare(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<V
 }
 
 fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Value, String> {
+    // calc ignores what follows the angle, where others take an `eps`.
+    let a = match (name, a) {
+        ("d2g" | "g2d", [angle, _]) => std::slice::from_ref(angle),
+        _ => a,
+    };
     if it.wants_errors() {
-        if let Some(error) = crate::argcheck::check(name, a) {
-            return Err(error);
+        let mut verdict = arguments::first(name, a);
+        if verdict.is_none() {
+            if let Some(error) = crate::argcheck::check(name, a) {
+                return Err(error);
+            }
+            verdict = arguments::second(name, a);
+        }
+        match verdict {
+            Some(Verdict::Gives(value)) => return Ok(value),
+            Some(Verdict::Fails(error)) => return Err(error),
+            None => {}
+        }
+        let no_list = |v: &Value| !matches!(v, Value::List(_) | Value::Hash(_));
+        match (name, a) {
+            // calc says so and goes on, with null.
+            ("join", [first, rest @ ..])
+                if no_list(first)
+                    || rest
+                        .iter()
+                        .any(|v| !matches!(v, Value::List(_) | Value::Str(_))) =>
+            {
+                it.emit("Non-list argument for join\n");
+                return Ok(Value::Null);
+            }
+            ("mod" | "quo", [_, _, Value::Null]) => return call_checked(it, name, f, &a[..2]),
+            // The remainder nearest to zero.
+            ("mmin", [x, m]) if !matches!((x, m), (Value::Number(_), Value::Number(_))) => {
+                let nearest = integer(BigInt::from(16));
+                let args = [x.clone(), m.clone(), nearest];
+                let odd = usize::from(matches!(
+                    x,
+                    Value::Number(_)
+                        | Value::Complex(..)
+                        | Value::List(_)
+                        | Value::Matrix(_)
+                        | Value::Object(_)
+                ));
+                return call_checked(it, "mod", f_mod, &args).map_err(|message| {
+                    match message.starts_with("E_") {
+                        true => message,
+                        false => format!("E_MOD_{}", odd + 1),
+                    }
+                });
+            }
+            _ => {}
         }
     }
     // calc gives up on these for a huge imaginary part.

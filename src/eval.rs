@@ -3,8 +3,10 @@
 use crate::block;
 use crate::builtins;
 use crate::calc;
+use crate::calc::arguments::{self, Shape};
 use crate::config::Config;
 use crate::errors;
+use crate::input::{Octet, Source};
 use crate::matrix::{self, is_true, Matrix, ObjType, Object};
 use crate::number::{self, Num};
 use crate::parser::{is_place, BinOp, Expr, Scope, UnOp};
@@ -21,7 +23,8 @@ use std::rc::Rc;
 const MAX_READ_DEPTH: usize = 32;
 
 /// Where `read` looks when `CALCPATH` is not set, after the current directory.
-const DEFAULT_CALCPATH: &str = "/usr/local/lib/calc:/usr/share/calc";
+const DEFAULT_CALCPATH: &str =
+    ".:./cal:~/.cal:/usr/local/share/calc:/usr/share/calc:/usr/share/calc/custom";
 
 /// What reading an association gives for indices it does not have.
 const NO_ELEMENT: &str = "no such element";
@@ -34,15 +37,31 @@ fn absent_is_null(found: Result<Value, String>) -> Result<Value, String> {
     }
 }
 
-/// The child of `value` that the first of `steps` selects, and how many of its
-/// indices remain for the next level: calc lets `a[i][j]` be written `a[i,j]`.
+/// The child of `value` that `step` selects, and how many of its indices are
+/// used if the next level takes the rest: calc lets `a[i][j]` be written `a[i,j]`.
 fn child<'a>(
     value: &'a mut Value,
     step: &Access,
     used: usize,
     create: bool,
 ) -> Result<(&'a mut Value, usize), String> {
-    let out_of_bounds = || "index out of bounds".to_string();
+    let shape = Shape::of(value.bare_ref());
+    find_child(value, step, used, create).map_err(|message| match step {
+        Access::Member(_) => message,
+        _ if message == NO_ELEMENT => message,
+        Access::Flat(at) => shape.no_position(*at),
+        Access::Index(all) => shape.no_element(all, used),
+    })
+}
+
+/// `child`, whose failures have no words of their own.
+fn find_child<'a>(
+    value: &'a mut Value,
+    step: &Access,
+    used: usize,
+    create: bool,
+) -> Result<(&'a mut Value, usize), String> {
+    let out_of_bounds = String::new;
     // A negative list index counts from the end.
     let from_end = |i: i64, len: usize| -> Result<usize, String> {
         let at = if i < 0 { i + len as i64 } else { i };
@@ -104,7 +123,7 @@ fn child<'a>(
             Ok((&mut o.values[at], 0))
         }
         (_, Access::Member(name)) => Err(format!("no member {name}: not an object")),
-        _ => Err("cannot index non-list value".to_string()),
+        _ => Err(String::new()),
     }
 }
 
@@ -179,13 +198,16 @@ fn conversions(format: &str) -> Vec<char> {
     out
 }
 
-fn octet_index(step: &Access) -> Result<usize, String> {
-    let at = match step {
-        Access::Flat(i) => *i,
-        Access::Index(all) if all.len() == 1 => all[0].position()?,
-        _ => return Err("a block takes one index".to_string()),
+/// The place of an octet in something of `size` octets.
+fn octet_index(step: &Access, shape: Shape, size: usize) -> Result<usize, String> {
+    let (at, wrong) = match step {
+        // calc has no such index; here it counts the octets too.
+        Access::Flat(i) => (Ok(*i), shape.no_element(&[], 0)),
+        Access::Index(all) if all.len() == 1 => (all[0].position(), shape.no_element(all, 0)),
+        _ => return Err("only one index leads to an octet".to_string()),
     };
-    usize::try_from(at).map_err(|_| "index out of bounds for block".to_string())
+    let at = at.ok().and_then(|at| usize::try_from(at).ok());
+    at.filter(|&at| at < size).ok_or(wrong)
 }
 
 /// A copy of what `path` leads to from `value`, which may be an octet.
@@ -195,13 +217,12 @@ fn load(value: &mut Value, path: &[Access], create: bool) -> Result<Value, Strin
     };
     let container = walk(value, rest, create)?.bare_mut();
     if let Value::Block(b) = container {
-        let octet = b.get(octet_index(last)?)?;
+        let octet = b.get(octet_index(last, Shape::Block, b.capacity())?)?;
         return Ok(Value::Number(Num::from_integer(octet.into())));
     }
     if let Value::Str(s) = container {
-        let octet = *crate::octets::bytes(s)
-            .get(octet_index(last)?)
-            .ok_or("index out of bounds for string")?;
+        let octets = crate::octets::bytes(s);
+        let octet = octets[octet_index(last, Shape::Text, octets.len())?];
         return Ok(Value::Number(Num::from_integer(octet.into())));
     }
     walk(container, std::slice::from_ref(last), create).map(|v| v.clone())
@@ -295,6 +316,8 @@ pub enum Halt {
     Input,
     /// `abort` ends the program.
     Everything,
+    /// An error that has been shown already.
+    Reported,
 }
 
 /// What calc's `-m` option lets a session do.
@@ -313,7 +336,13 @@ pub struct Interp {
     pub scope_stack: Vec<HashMap<String, Value>>, // Stack of local scopes
     pub(crate) frames: Vec<Frame>,                // One for each local scope
     statics: HashMap<StaticKey, Value>,           // Kept between calls
-    static_names: crate::parser::StaticNames,     // Of the file being run
+    pub(crate) static_names: crate::parser::StaticNames, // Of the file being run
+    /// What is being run on the command line, innermost last.
+    pub(crate) sources: Vec<crate::input::Source>,
+    /// Standard input that was read but not used yet.
+    pub(crate) typed: Vec<u8>,
+    /// What the check before running remembers.
+    pub(crate) compiled: crate::calc::syntax::Memory,
     pub builtins: HashMap<String, BuiltinFn>,
     /// calc's `rand()`, once calc's `zrand.c` or `srand(table)` provides it.
     pub calc_rand: Option<crate::rand::Generator>,
@@ -383,6 +412,9 @@ impl Default for Interp {
             frames: Vec::new(),
             statics: HashMap::new(),
             static_names: Default::default(),
+            sources: Vec::new(),
+            typed: Vec::new(),
+            compiled: Default::default(),
             builtins: HashMap::new(),
             calc_rand: None,
             rand_defaults: None,
@@ -699,20 +731,14 @@ impl Interp {
         stmts: &[Expr],
         mut each: impl FnMut(&mut Self, &Expr, Value),
     ) -> Result<Option<Value>, String> {
-        if self.console {
-            // As in calc, a line with an unknown name does not run at all.
-            let known = |name: &str| self.raw_var(name).is_some();
-            let new = crate::names::check(stmts, &known).map_err(|wrong| wrong.join("\n\n"))?;
-            for name in new {
-                self.global_vars.insert(name, Value::Number(Num::zero()));
-            }
-        }
         let mut last = None;
-        for s in stmts {
+        let mut at = 0;
+        while let Some(s) = stmts.get(at) {
             // As in calc, a `return` outside a function ends the line.
             if self.run_shown(s, &mut each, &mut last)? {
                 break;
             }
+            at = self.goto_target(stmts).unwrap_or(at + 1);
         }
         Ok(last)
     }
@@ -754,6 +780,12 @@ impl Interp {
                 (value?, false)
             }
         };
+        // As in calc, `.` is also the matrix or object just made.
+        if let (true, Expr::Decl(Scope::Current, vars)) = (self.saving, s) {
+            if let Some((name, _)) = vars.last() {
+                *last = self.raw_var(name);
+            }
+        }
         // As in calc, `.` follows assignments too, but not `print`.
         // A call that gives null takes the place of the line's earlier values.
         if self.saving && matches!(value, Value::Null) && matches!(s, Expr::Call(..)) {
@@ -833,6 +865,9 @@ impl Interp {
 
     /// Add text to the output; a line stays open until a newline.
     pub fn emit(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         for piece in text.split_inclusive('\n') {
             let room = self.output.len() < MAX_OUTPUT_LINES;
             let (body, ends) = match piece.strip_suffix('\n') {
@@ -862,15 +897,8 @@ impl Interp {
 
     /// Run `src` with its output going straight to the terminal.
     pub fn eval_console(&mut self, src: &str) -> Result<(), String> {
-        self.halted = None;
-        let src = &crate::octets::source(src);
-        let mut failed = None;
-        self.run(src, |it, stmt, value| {
-            if let Err(e) = it.echo(stmt, &value) {
-                failed = failed.take().or(Some(e));
-            }
-        })?;
-        failed.map_or(Ok(()), Err)
+        let text = crate::octets::source(src).to_string();
+        self.run_source(Source::whole(text, None)).1.map(|_| ())
     }
 
     /// A line typed at the terminal, without its newline; `None` at the end of
@@ -880,14 +908,13 @@ impl Interp {
             return Err(format!("{name}: this session has no terminal to read from"));
         }
         self.emit(prompt);
-        let mut line = String::new();
-        let read = std::io::stdin().read_line(&mut line);
+        let line = self.input_line();
         self.line_open = false;
-        match read {
-            Ok(0) => Ok(None),
-            Ok(_) => Ok(Some(line.trim_end_matches(['\n', '\r']).to_string())),
-            Err(e) => Err(format!("{name}: read error: {e}")),
-        }
+        let line = line.map_err(|e| format!("{name}: read error: {e}"))?;
+        Ok(line.map(|line| {
+            let line = String::from_utf8_lossy(&line);
+            line.trim_end_matches(['\n', '\r']).to_string()
+        }))
     }
 
     /// Write the value of a top-level statement, as calc shows it: a `print`
@@ -903,6 +930,7 @@ impl Interp {
                 format!("\"{}\"", text.split('\0').next().unwrap_or_default())
             }
             (Expr::Print(..), _) => self.show(value)?,
+            (_, Value::Number(_)) => self.show_from(stmt, value)?,
             (_, Value::File(fd)) => self.file_details(*fd)?,
             _ => self.show(value)?,
         };
@@ -952,8 +980,14 @@ impl Interp {
         let at = usize::try_from(fd - 3).ok();
         let file = at.and_then(|at| Some((self.open_files.get(at)?, self.file_modes.get(at)?)));
         Ok(match (fd, file) {
-            (0, _) => format!("FILE 0 {name} (r)"),
-            (1 | 2, _) => format!("FILE {fd} {name} (w) fileno: {fd}"),
+            (0..=2, _) => {
+                let mode = if fd == 0 { "r" } else { "w" };
+                match self.stream_position(fd) {
+                    Some(at) => format!("FILE {fd} {name} ({mode}, pos {at}) fileno: {fd} "),
+                    // As in calc, what has no position has no number either.
+                    None => format!("FILE {fd} {name} ({mode})"),
+                }
+            }
             (_, Some(((path, position), mode))) if !path.is_empty() => {
                 let mode = match (mode.append, mode.read, mode.write) {
                     (true, false, _) => "a",
@@ -986,28 +1020,125 @@ impl Interp {
         self.show_bare(value)
     }
 
-    fn show_bare(&mut self, value: &Value) -> Result<String, String> {
-        if matches!(value, Value::Object(_)) {
-            let before = std::mem::take(&mut self.output);
-            let open = std::mem::take(&mut self.line_open);
-            self.capturing += 1;
-            let result = matrix::user_op(self, "print", std::slice::from_ref(value));
-            self.capturing -= 1;
-            let printed = std::mem::replace(&mut self.output, before);
-            self.line_open = open;
-            if let Some(result) = result {
-                let result = result?;
-                return Ok(match result {
-                    Value::Str(text) if printed.is_empty() => text.into_string(),
-                    _ => printed.join(""),
-                });
+    /// The script's own function that prints values of this type: calc looks
+    /// for `list_print`, `mat_print` and so on.
+    pub(crate) fn printer(&self, value: &Value) -> Option<Value> {
+        let name = match value {
+            Value::Error(_) => "error_print",
+            Value::List(_) => "list_print",
+            Value::Matrix(_) => "mat_print",
+            Value::File(_) => "file_print",
+            Value::Block(b) if b.named.is_none() => "blk_print",
+            Value::Block(_) => "nblk_print",
+            _ => return None,
+        };
+        self.function(name)
+    }
+
+    /// Whether functions of the script may have a part in printing this.
+    pub(crate) fn prints(&self, value: &Value) -> bool {
+        let own = |v: &Value| matches!(v, Value::Object(_)) || self.printer(v).is_some();
+        own(value)
+            || match value {
+                Value::List(items) => items.iter().any(own),
+                Value::Matrix(m) => m.data.iter().any(own),
+                Value::Hash(map) => map.values().any(own),
+                _ => false,
             }
+    }
+
+    fn show_bare(&mut self, value: &Value) -> Result<String, String> {
+        if let Some(text) = self.printed_by_script(value) {
+            return text;
         }
         // calc prints the name of a file, or nothing once it is closed.
         if let Value::File(fd) = value {
             return Ok(self.file_name(*fd));
         }
-        Ok(value.render(&self.cfg))
+        let mut printed = HashMap::new();
+        self.print_elements(value, &mut printed)?;
+        if printed.is_empty() {
+            return Ok(value.render(&self.cfg));
+        }
+        let cfg = Config {
+            printed,
+            ..self.cfg.clone()
+        };
+        Ok(value.render(&cfg))
+    }
+
+    /// The text of the value of `from`, which `octet_print` prints if it is an
+    /// octet of a block or a string.
+    fn show_from(&mut self, from: &Expr, value: &Value) -> Result<String, String> {
+        if let Some(printer) = self.function("octet_print") {
+            if self.octet_at(from).is_some() {
+                let text = self.printed_by(value, |it| {
+                    Some(it.call_value(&printer, std::slice::from_ref(value)))
+                });
+                return text.unwrap_or_else(|| Ok(String::new()));
+            }
+        }
+        self.show(value)
+    }
+
+    /// The text of a value that a function of the script prints, if one does.
+    fn printed_by_script(&mut self, value: &Value) -> Option<Result<String, String>> {
+        let printer = self.printer(value);
+        if printer.is_none() && !matches!(value, Value::Object(_)) {
+            return None;
+        }
+        self.printed_by(value, |it| {
+            let given = std::slice::from_ref(value);
+            match &printer {
+                Some(printer) => Some(it.call_value(printer, given)),
+                None => matrix::user_op(it, "print", given),
+            }
+        })
+    }
+
+    /// What `print` writes to the output, as text.
+    fn printed_by(
+        &mut self,
+        value: &Value,
+        print: impl FnOnce(&mut Self) -> Option<Result<Value, String>>,
+    ) -> Option<Result<String, String>> {
+        let before = std::mem::take(&mut self.output);
+        let open = std::mem::take(&mut self.line_open);
+        self.capturing += 1;
+        let result = print(self);
+        self.capturing -= 1;
+        let printed = std::mem::replace(&mut self.output, before);
+        let unfinished = std::mem::replace(&mut self.line_open, open);
+        Some(result?.map(|result| match (result, value) {
+            // Here an object's function may also return its text.
+            (Value::Str(text), Value::Object(_)) if printed.is_empty() => text.into_string(),
+            _ if printed.is_empty() || unfinished => printed.join("\n"),
+            _ => printed.join("\n") + "\n",
+        }))
+    }
+
+    /// Have the script print the elements of `value` that it has functions for.
+    fn print_elements(
+        &mut self,
+        value: &Value,
+        printed: &mut HashMap<*const Value, String>,
+    ) -> Result<(), String> {
+        let most = self.cfg.maxprint;
+        let elements: Vec<&Value> = match value {
+            Value::List(items) => items.iter().take(most).collect(),
+            Value::Matrix(m) => m.data.iter().take(most).collect(),
+            Value::Hash(map) => map.iter().take(most).map(|(_, value)| value).collect(),
+            Value::Object(o) => o.values.iter().collect(),
+            _ => return Ok(()),
+        };
+        for element in elements {
+            if let Some(text) = self.printed_by_script(element) {
+                printed.insert(element, text?);
+            } else if let Value::Object(_) = element {
+                self.print_elements(element, printed)?;
+            }
+        }
+        Ok(())
     }
 
     /// The name of an open file in quotes.
@@ -1134,8 +1265,15 @@ impl Interp {
             ScanSource::Text(text) => (text.clone(), 0),
             ScanSource::File(slot) => self.rest_of_file(name, *slot)?,
             ScanSource::Terminal => {
-                let line = self.read_terminal(name, "")?;
-                (line.unwrap_or_default().into_bytes(), 0)
+                let found = self.scan_typed(name, |input| {
+                    let (found, at) = scan::scan(input, 0, format.as_bytes(), targets.len());
+                    let content = found.len() == targets.len();
+                    (found, at, content)
+                })?;
+                return match found {
+                    None => Ok(Value::Null),
+                    Some(found) => self.store_all_scanned(targets, found),
+                };
             }
         };
         if position >= input.len() {
@@ -1149,6 +1287,15 @@ impl Interp {
         if let ScanSource::File(slot) = source {
             self.open_files[slot].1 = reached as u64;
         }
+        self.store_all_scanned(targets, found)
+    }
+
+    /// Store what was scanned and count it.
+    fn store_all_scanned(
+        &mut self,
+        targets: &[Expr],
+        found: Vec<Scanned>,
+    ) -> Result<Value, String> {
         let count = found.len();
         for (target, value) in targets.iter().zip(found) {
             let value = match value {
@@ -1171,22 +1318,30 @@ impl Interp {
         let (mut input, mut at) = match &source {
             ScanSource::Text(text) => (text.clone(), 0),
             ScanSource::File(slot) => self.rest_of_file(name, *slot)?,
+            // As in calc, `scan` reads what is being run, and just one line.
+            ScanSource::Terminal if name == "scan" => match self.next_line(name)? {
+                Some(line) => (line.into_bytes(), 0),
+                None => return Ok(Value::Null),
+            },
             ScanSource::Terminal => (Vec::new(), 0),
         };
         let mut count = 0;
         for target in targets {
             let blank = |c: &u8| c.is_ascii_whitespace();
-            loop {
-                while input.get(at).is_some_and(blank) {
-                    at += 1;
-                }
-                if at < input.len() || !matches!(source, ScanSource::Terminal) {
-                    break;
-                }
-                let Some(line) = self.read_terminal(name, "")? else {
-                    break;
-                };
-                (input, at) = (line.into_bytes(), 0);
+            if matches!(source, ScanSource::Terminal) && name != "scan" {
+                let mut begun = false;
+                input = self.take_typed(name, |c| match blank(&c) {
+                    true if begun => Octet::Before,
+                    true => Octet::More,
+                    false => {
+                        begun = true;
+                        Octet::More
+                    }
+                })?;
+                at = 0;
+            }
+            while input.get(at).is_some_and(blank) {
+                at += 1;
             }
             let start = at.min(input.len());
             while at < input.len() && !blank(&input[at]) {
@@ -1417,11 +1572,11 @@ impl Interp {
 
     fn index_value(&mut self, e: &Expr) -> Result<i64, String> {
         let value = self.eval(e)?;
-        let n = value.as_number()?;
-        if !n.is_integer() {
-            return Err("index must be an integer".to_string());
+        match value.as_number() {
+            Ok(n) if n.is_integer() => (n.numer().to_i64())
+                .ok_or_else(|| "Index out of range for fast indexing".to_string()),
+            _ => Err("Fast indexing by non-integer".to_string()),
         }
-        n.numer().to_i64().ok_or("index out of range".to_string())
     }
 
     /// Split a place into its variable and the steps from there, evaluating the
@@ -1621,9 +1776,10 @@ impl Interp {
                 _ => value,
             };
             if let Value::Block(b) = container {
-                return b
-                    .write(octet_index(last)?, &[block::octet(&value)?])
-                    .map_err(|_| "index out of bounds for block".to_string());
+                return b.write(
+                    octet_index(last, Shape::Block, b.capacity())?,
+                    &[block::octet(&value)?],
+                );
             }
             if let Value::Str(s) = container {
                 // A string stores its first octet; a number its low one.
@@ -1632,8 +1788,8 @@ impl Interp {
                     other => block::octet(other)?,
                 };
                 let mut out = crate::octets::bytes(s);
-                *out.get_mut(octet_index(last)?)
-                    .ok_or("index out of bounds for string")? = octet;
+                let at = octet_index(last, Shape::Text, out.len())?;
+                out[at] = octet;
                 *s = crate::octets::string(&out).into();
                 return Ok(());
             }
@@ -1794,25 +1950,32 @@ impl Interp {
         self.read_stack.pop();
     }
 
-    pub(crate) fn find_file(&self, name: &str) -> Option<PathBuf> {
+    /// The file that `name` means, and how calc would write its path.
+    pub(crate) fn find_file(&self, name: &str) -> Option<(PathBuf, String)> {
+        let path_of = |text: &str| match text.strip_prefix("~/") {
+            Some(rest) => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest),
+            None => PathBuf::from(text),
+        };
+        let direct = matches!(name, "." | "..")
+            || ["/", "~", "./", "../"].iter().any(|s| name.starts_with(s));
         let calcpath = Self::calcpath();
-        let dirs = self
-            .read_stack
-            .last()
-            .cloned()
-            .into_iter()
-            .chain([PathBuf::new()])
-            .chain(
-                calcpath
-                    .split(':')
-                    .filter(|d| !d.is_empty())
-                    .map(PathBuf::from),
-            );
+        let mut dirs: Vec<String> = match direct {
+            true => vec![String::new()],
+            false => calcpath.split(':').map(String::from).collect(),
+        };
+        if !direct {
+            // The port's own: beside the file being read, and right here.
+            let beside = self.read_stack.last().map(|dir| dir.display().to_string());
+            dirs.extend(beside.filter(|dir| !dir.is_empty()));
+            dirs.push(".".to_string());
+        }
         for dir in dirs {
-            for file in [name.to_string(), format!("{name}.cal")] {
-                let path = dir.join(file);
+            let slash = if dir.is_empty() { "" } else { "/" };
+            for ending in ["", ".cal"] {
+                let shown = format!("{dir}{slash}{name}{ending}");
+                let path = path_of(&shown);
                 if path.is_file() {
-                    return path.canonicalize().ok();
+                    return path.canonicalize().ok().map(|path| (path, shown));
                 }
             }
         }
@@ -1821,57 +1984,29 @@ impl Interp {
 
     pub(crate) fn read_file(&mut self, name: &str, once: bool) -> Result<(), String> {
         if !self.allowed.read {
-            return Err("read: not allowed by -m".to_string());
+            return Err(self.placed("read command disallowed by -m mode\n"));
         }
-        let path = self
+        let (path, shown) = self
             .find_file(name)
-            .ok_or_else(|| format!("read: cannot find {name}"))?;
+            .ok_or_else(|| self.placed(&format!("Cannot open \"{name}\"")))?;
         if !self.read_done.insert(path.clone()) && once {
             return Ok(());
         }
         if self.read_stack.len() >= MAX_READ_DEPTH {
-            return Err("read: files nested too deeply".to_string());
+            return Err(self.placed("Maximum input depth reached"));
         }
         let fail = |e: String| format!("read {name}: {e}");
         let source = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
         let source = crate::octets::string(&source);
-        // The file's `static` names are its own.
-        let mut names = Default::default();
-        let whole = crate::parser::parse_within(&source, &mut names);
         self.read_stack
             .push(path.parent().map(PathBuf::from).unwrap_or_default());
-        // Read line by line, a file runs up to what is wrong in it, and past
-        // that if errors do not end the program.
-        let goes_on = |it: &Self| it.stop_on_error < 0 || (it.stop_on_error == 0 && it.keep_going);
-        let mut result = Ok(());
-        match whole {
-            Ok(lines) if !goes_on(self) => result = self.run_file_lines(&lines),
-            _ => {
-                let mut names = Default::default();
-                let mut pending = String::new();
-                let mut rest = source.split_inclusive('\n').peekable();
-                while let Some(line) = rest.next() {
-                    pending.push_str(line);
-                    if rest.peek().is_some() && crate::lexer::unfinished(&pending) {
-                        continue;
-                    }
-                    result = crate::parser::parse_within(&pending, &mut names)
-                        .map_err(fail)
-                        .and_then(|lines| self.run_file_lines(&lines));
-                    pending.clear();
-                    match &result {
-                        Err(e) if self.halted.is_none() && goes_on(self) => {
-                            if self.console {
-                                eprintln!("{e}\n");
-                            }
-                            result = Ok(());
-                        }
-                        Err(_) => break,
-                        Ok(()) => {}
-                    }
-                }
-            }
-        }
+        let result = match self.console {
+            true => self.run_named(source.to_string(), shown),
+            false => self.run_lines(&source).map_err(|e| match self.halted {
+                Some(_) => e,
+                None => fail(e),
+            }),
+        };
         self.read_stack.pop();
         // `quit` ends the file it is in, and no more.
         if result.is_err() && self.halted == Some(Halt::Input) {
@@ -1881,8 +2016,37 @@ impl Interp {
         result
     }
 
+    /// Run a file outside the command line. It runs up to what is wrong in it,
+    /// and past that if errors do not end the program.
+    fn run_lines(&mut self, source: &str) -> Result<(), String> {
+        // The file's `static` names are its own.
+        let mut names = Default::default();
+        if !self.goes_on() {
+            if let Ok(lines) = crate::parser::parse_within(source, &mut names) {
+                return self.run_file_lines(&lines);
+            }
+            names = Default::default();
+        }
+        let mut pending = String::new();
+        let mut rest = source.split_inclusive('\n').peekable();
+        while let Some(line) = rest.next() {
+            pending.push_str(line);
+            if rest.peek().is_some() && crate::lexer::unfinished(&pending) {
+                continue;
+            }
+            let result = crate::parser::parse_within(&pending, &mut names)
+                .and_then(|lines| self.run_file_lines(&lines));
+            pending.clear();
+            match result {
+                Err(_) if self.halted.is_none() && self.goes_on() => {}
+                other => other?,
+            }
+        }
+        Ok(())
+    }
+
     /// Run statements of a file, line by line.
-    fn run_file_lines(&mut self, lines: &[Vec<Expr>]) -> Result<(), String> {
+    pub(crate) fn run_file_lines(&mut self, lines: &[Vec<Expr>]) -> Result<(), String> {
         for line in lines {
             let mut failed = None;
             let ran = self.run_statements(line, |it, stmt, value| {
@@ -2220,7 +2384,12 @@ impl Interp {
                     .builtins
                     .get(name)
                     .ok_or_else(|| format!("Function \"{name}\" is undefined"))?;
-                let result = copy(self, &values)?;
+                let result = match builtins::call(self, name, copy, &values) {
+                    Ok(result) => result,
+                    Err(message) => {
+                        return self.failure(&name.to_uppercase(), &values, message);
+                    }
+                };
                 let place = self.resolve(&args[0])?;
                 self.store(&place, result.clone())?;
                 Ok(result)
@@ -2286,6 +2455,10 @@ impl Interp {
             Expr::Deref(inner) => match self.eval(inner)? {
                 Value::Pointer(place) => self.load_raw(&place, false),
                 Value::Literal(address) => Ok(address.value()),
+                // As in calc since 2.15.1.1, only a variable stands for itself.
+                Value::Number(_) if !is_place(inner) && !matches!(**inner, Expr::Var(_)) => {
+                    Err("E_INVALID_DEREF".to_string())
+                }
                 other => Ok(other),
             },
             // `matfill(m, x[, diagonal])` changes the matrix it is given.
@@ -2299,7 +2472,7 @@ impl Interp {
             }
             Expr::Call(name, args) => {
                 // These look at error values, so they capture them.
-                let inspects = matches!(name.as_str(), "iserror" | "errsym" | "strerror");
+                let inspects = matches!(name.as_str(), "iserror" | "errsym" | "strerror" | "errno");
                 // Only a function of the user's gets copies.
                 let copies = name == "list" || self.function(name).is_some();
                 let eval_args = |it: &mut Self| {
@@ -2330,11 +2503,17 @@ impl Interp {
                     return Ok(value);
                 }
                 builtins::call(self, name, f, &argv).or_else(|message| {
-                    // An error value passed in comes back out.
-                    match argv.iter().find(|v| matches!(v, Value::Error(_))) {
-                        Some(error) => Ok(error.clone()),
-                        None => self.failure(&name.to_uppercase(), &argv, message),
+                    if self.wants_errors() && !message.starts_with("E_") {
+                        let defined = |f: &str| self.function(f).is_some();
+                        if let Some(text) = arguments::explain(name, &argv, defined) {
+                            return Err(text);
+                        }
                     }
+                    // A variable that holds something else, not no variable.
+                    if message == "E_MATFILL_1" && args.first().is_some_and(writable) {
+                        return self.raise_or("E_MATFILL_2", &message);
+                    }
+                    self.failure(&name.to_uppercase(), &argv, message)
                 })
             }
             Expr::Define(name, params, body) => {
@@ -2501,6 +2680,10 @@ impl Interp {
                 self.emit(&(text + "\n"));
                 Ok(Value::Null)
             }
+            // A check has warned about it already, as calc does.
+            Expr::Show(what) if self.console && !what.is_empty() && !crate::show::knows(what) => {
+                Ok(Value::Null)
+            }
             Expr::Show(what) => {
                 let text = crate::show::show(self, what)?;
                 self.emit(&text);
@@ -2609,11 +2792,11 @@ impl Interp {
                     .collect::<Result<_, String>>()?;
                 let mut output = String::new();
                 // As in calc, a null prints as nothing but keeps its space.
-                for (v, spaced) in &values {
+                for ((v, spaced), (from, _)) in values.iter().zip(args) {
                     if *spaced {
                         output.push(' ');
                     }
-                    output.push_str(&self.show(v)?);
+                    output.push_str(&self.show_from(from, v)?);
                 }
                 if *open == Some(true) {
                     output.push(' ');
@@ -2659,8 +2842,14 @@ impl Interp {
             let v = v.bare_ref();
             let at = v.as_number()?.is_integer().then(|| v.as_number());
             let at = at.transpose()?.and_then(|n| n.numer().to_usize());
-            at.filter(|&i| i <= len)
-                .ok_or_else(|| format!("{name}: index out of range"))
+            at.filter(|&i| i <= len).ok_or_else(|| {
+                let what = if name == "insert" {
+                    "insertion"
+                } else {
+                    "deletion"
+                };
+                format!("Index out of bounds for list {what}")
+            })
         };
         let taken = |v: Option<Value>| v.unwrap_or(Value::Null);
         Ok(match name {
@@ -2684,7 +2873,7 @@ impl Interp {
             _ => {
                 let at = index(&values[0], items.len())?;
                 if at == items.len() {
-                    return Err(format!("{name}: index out of range"));
+                    return Err("Index out of bounds for list deletion".to_string());
                 }
                 items.remove(at)
             }
@@ -2758,6 +2947,18 @@ impl Interp {
             };
             if !error.is_empty() {
                 return self.raise_or(error, "copy: protected");
+            }
+        }
+        if self.wants_errors() && matches!(name, "copy" | "blkcpy") {
+            let wrong = match crate::argcheck::check(name, &argv) {
+                None => match arguments::second(name, &argv) {
+                    Some(arguments::Verdict::Fails(error)) => Some(error),
+                    _ => None,
+                },
+                error => error,
+            };
+            if let Some(error) = wrong {
+                return self.failure("COPY", &argv, error);
             }
         }
         match builtins::write_into(self, name, &argv) {
@@ -2938,7 +3139,11 @@ impl Interp {
                 };
                 let mut whole = (*place).clone();
                 let last = whole.path.pop()?;
-                (self.load(&whole, false).ok()?, octet_index(&last).ok()?)
+                {
+                    let held = self.load(&whole, false).ok()?;
+                    let at = octet_index(&last, Shape::of(&held), usize::MAX).ok()?;
+                    (held, at)
+                }
             }
             _ => return None,
         };
@@ -3431,7 +3636,14 @@ fn literal_value(s: &str) -> Result<Value, String> {
     } else {
         number::parse_number(digits)
     };
-    let n = value.ok_or_else(|| format!("invalid number literal: {s}"))?;
+    let n = value
+        .or_else(|| match s {
+            // As in calc, no digits after a prefix or an `e` count as 0.
+            "0x" | "0X" | "0b" | "0B" => Some(Num::zero()),
+            _ if octal => None,
+            _ => number::parse_number(s.trim_end_matches(['+', '-']).trim_end_matches(['e', 'E'])),
+        })
+        .ok_or_else(|| format!("invalid number literal: {s}"))?;
     Ok(if imaginary && !n.is_zero() {
         Value::Complex(Num::zero(), n)
     } else {

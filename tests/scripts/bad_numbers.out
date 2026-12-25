@@ -1,0 +1,65 @@
+5
+5
+3
+3
+14
+0
+2
+-2
+-5
+0
+0
+-1
+0
+0
+2
+-2
+-2
+-2
+5
+0
+1
+1
+2
+1
+1
+-3
+"cba"
+~3.14150943396226415094
+System error E_13
+Error E_MAX
+System error E_13
+System error E_14
+System error E_14
+7
+7
+7
+Error E_STRCPY
+"abc"
+Error E_COPY_11
+5
+0 0
+0
+0
+0
+0
+0
+0
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_POWER_2
+4
+Error E_DIVBYZERO
+Error E_DIVBYZERO
+Error E_MAX
+Error E_DIVBYZERO
+Error E_DIVBYZERO

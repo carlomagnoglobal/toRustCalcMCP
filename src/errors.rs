@@ -99,9 +99,25 @@ pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
     if message == "power: result too large" {
         return code("E_POWER_4");
     }
+    let numeric = |v: &Value| {
+        matches!(
+            v,
+            Value::Number(_) | Value::Complex(..) | Value::List(_) | Value::Error(_)
+        )
+    };
     let site = match site {
         "INVERSE" if !message.contains("division by zero") => return code("E_INV"),
-        "AVG" => return code("E_ADD"),
+        "HMEAN" if message.contains("division by zero") && args.iter().all(numeric) => "HMEAN",
+        "HMEAN" if matches!(args, [Value::Matrix(_)]) => return code("E_DIV"),
+        "HMEAN" if !args.iter().any(|v| matches!(v, Value::Matrix(_))) => return code("E_INV"),
+        "SSQ"
+            if args
+                .iter()
+                .any(|v| matches!(v, Value::Block(_) | Value::Str(_) | Value::Hash(_))) =>
+        {
+            return code("E_SQUARE");
+        }
+        "AVG" | "HMEAN" | "SSQ" | "SUM" => return code("E_ADD"),
         // A complex value is fine as `abs`'s first argument.
         "ABS" if args.len() == 2 => return code("E_ABS_2"),
         other => other,
