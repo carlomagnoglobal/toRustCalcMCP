@@ -5479,6 +5479,27 @@ fn test_command_line_options_follow_calc() {
         ),
         (&["-q", "-d", "-p"], "define f(x)=x\nf(2)\n", "2\n", 0),
         (&["-q", "-m", "4", "system(\"echo hi\")"], "", "", 1),
+        (&["-q", "-m", "4", "command(\"echo hi\")"], "", "", 1),
+        (
+            &["-q", "-m", "4", "rm(\"/no/such\")"],
+            "",
+            "Error E_RM_1\n",
+            0,
+        ),
+        (&["-q", "-m", "4", "mkdir(\"/no/such\")"], "", "", 1),
+        (
+            &["-q", "-m", "4", "rename(\"/no/a\", \"/no/b\")"],
+            "",
+            "",
+            1,
+        ),
+        (
+            &["-q", "-m", "4", "cp(\"/etc/hostname\", \"/no/b\")"],
+            "",
+            "",
+            1,
+        ),
+        (&["-q", "-m", "4", "write x"], "", "", 1),
         (&["-q", "print 1; quit; print 2"], "", "1\n", 0),
         (
             &["-q", "print argv(), argv(1)"],

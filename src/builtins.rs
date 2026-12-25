@@ -3372,8 +3372,17 @@ fn f_ungetc(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Number(Num::zero()))
 }
 
+/// Whether `-m` lets a builtin change files.
+fn may_write(it: &Interp, name: &str) -> Result<(), String> {
+    match it.allowed.write {
+        true => Ok(()),
+        false => Err(format!("{name}: not allowed by -m")),
+    }
+}
+
 // cp(src, dst): copy a file, returns bytes copied
-fn f_cp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_cp(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "cp")?;
     argc("cp", a, 2)?;
     let src = str_arg("cp", a, 0)?;
     let dst = str_arg("cp", a, 1)?;
@@ -3556,7 +3565,8 @@ fn f_eof(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Remove (delete) a file
 // calc's rm(["-f",] name, ...)
-fn f_rm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rm(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "rm")?;
     let force = matches!(a.first(), Some(Value::Str(s)) if s == "-f");
     let names = &a[usize::from(force)..];
     if names.is_empty() {
@@ -3576,7 +3586,8 @@ fn f_rm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-fn f_remove(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_remove(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "remove")?;
     argc("remove", a, 1)?;
     let filename = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -3590,7 +3601,8 @@ fn f_remove(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Rename a file
-fn f_rename(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_rename(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "rename")?;
     argc("rename", a, 2)?;
     let old_name = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -3991,7 +4003,8 @@ fn f_isdir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Create directory
-fn f_mkdir(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_mkdir(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    may_write(it, "mkdir")?;
     argc("mkdir", a, 1)?;
     let path = match &a[0] {
         Value::Str(s) => s.clone(),
@@ -4278,7 +4291,10 @@ fn f_cmdbuf(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Execute shell command
-fn f_command(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_command(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if !it.allowed.execute {
+        return Err("command: not allowed by -m".to_string());
+    }
     argc("command", a, 1)?;
     let cmd = match &a[0] {
         Value::Str(s) => s.clone(),
