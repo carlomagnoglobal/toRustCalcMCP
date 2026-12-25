@@ -36,8 +36,5 @@ UPDATE_UPSTREAM_BASELINE=1 cargo test --release --test upstream_regress
 cargo test --release --test upstream_regress -- --ignored     # full parity
 ```
 
-`RCALC_RAND_DIGITS` may name calc's `zrand.c`: then the cases for `rand()` pass
-too. Leave it unset when updating the baseline.
-
 The last run writes every non-passing case, with its reason, to
 `target/upstream_failures.tsv`.

@@ -344,10 +344,8 @@ pub struct Interp {
     /// What the check before running remembers.
     pub(crate) compiled: crate::calc::syntax::Memory,
     pub builtins: HashMap<String, BuiltinFn>,
-    /// calc's `rand()`, once calc's `zrand.c` or `srand(table)` provides it.
+    /// The generator of `rand()`, once it is used.
     pub calc_rand: Option<crate::rand::Generator>,
-    /// What `zrand.c` gives, read once.
-    pub rand_defaults: Option<Rc<crate::rand::Defaults>>,
     /// The generator of `random()`.
     pub blum: crate::blum::Blum,
     pub rng_seed: u64,                        // Seed for RNG (LCG-style)
@@ -417,7 +415,6 @@ impl Default for Interp {
             compiled: Default::default(),
             builtins: HashMap::new(),
             calc_rand: None,
-            rand_defaults: None,
             blum: Default::default(),
             rng_seed: FIRST_SEED,
             error_count: 0,

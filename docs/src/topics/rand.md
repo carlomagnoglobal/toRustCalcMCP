@@ -9,11 +9,11 @@
   > print israndom(srandom()), randombit(8) < 256
   1 1
 
-random gives calc's own numbers. For calc's rand numbers after srand(0) or
-srand(n), the digits of a RAND book are needed, which cannot be part of this port:
-name a file that has them, or calc's source file zrand.c, in RCALC_RAND_DIGITS.
-srand of a matrix or list of 100 numbers matches calc without it. Otherwise rand
-uses a generator of this port's own.
+Both give calc's own numbers, from the start and after any seed. rand is quick;
+random is slow. rand also takes its table from a matrix or list of 100 numbers:
+srand(m). As in calc, what srand(n) gives also depends on how many numbers were
+taken before it; seed(n), this port's own, always gives the same, and seeds
+randint and randperm too.
 
 Neither is meant for secrets.
 ```

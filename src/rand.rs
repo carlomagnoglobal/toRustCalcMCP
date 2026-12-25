@@ -3,23 +3,14 @@
 //! table is filled, and what happens to the skipped values) was matched
 //! against calc's output for tables given to `srand`.
 //!
-//! calc's starting table and the two constants that scramble seeds are not
-//! part of this project: the constants are digits of RAND's *A Million Random
-//! Digits*. They are read from the user's own copy of calc's `zrand.c`, named
-//! by `RCALC_RAND_DIGITS`.
-//!
-//! `help rand` says that the table comes from RAND's digits too. The comments
-//! in `zrand.c` say LavaRnd, and the table does not hold the groups that
-//! RAND's book starts with, so a file of RAND's digits cannot give it.
+//! The starting tables and the two constants that scramble seeds are calc's:
+//! see `calc/randtable.rs`.
 
+use crate::calc::randtable;
 use std::collections::VecDeque;
-
-/// Names the copy of `zrand.c`.
-pub const DIGITS_VARIABLE: &str = "RCALC_RAND_DIGITS";
 
 const TABLE: usize = 100;
 const SHUFFLE: usize = 256;
-const FILLED: usize = TABLE + SHUFFLE;
 /// Values used between skips of `SKIP`, the one that follows a skip aside.
 const RUN: u32 = 100;
 const SKIP: u32 = 909;
@@ -139,115 +130,57 @@ impl Generator {
     }
 }
 
-/// The hexadecimal numbers of `digits` digits in the C variable that `name`
-/// starts to define.
-fn array(text: &str, name: &str, digits: usize) -> Vec<u64> {
-    let Some((_, body)) = text.split_once(name) else {
-        return Vec::new();
-    };
-    body.split("};")
-        .next()
-        .unwrap_or_default()
-        .split("0x")
+/// The state that `srand(0)` gives, which is not one made from `TABLE`.
+fn start() -> Generator {
+    Generator {
+        recent: randtable::START.iter().copied().collect(),
+        shuffle: randtable::SHUFFLE.to_vec(),
+        left: RUN,
+        steps: 0,
+        word: 0,
+        bits: 0,
+    }
+}
+
+/// A one-to-one scramble of a seed chunk that keeps 0 as 0.
+fn scramble(chunk: u64) -> u64 {
+    if chunk == 0 {
+        return 0;
+    }
+    let out = randtable::MULTIPLIER.wrapping_mul(chunk);
+    match out.wrapping_add(randtable::ADDER) {
+        // The one chunk that would give 0 takes what 0 would have given.
+        0 => randtable::ADDER,
+        out => out,
+    }
+}
+
+/// The generator for `srand(seed)`; `chunks` are the seed's 64-bit parts,
+/// lowest first, and `left` is as in `Generator::new`.
+pub fn seeded(chunks: &[u64], left: u32) -> Result<Generator, String> {
+    use num_bigint::BigUint;
+    use num_traits::{ToPrimitive, Zero};
+
+    if chunks.iter().all(|&c| c == 0) {
+        return Ok(start());
+    }
+    let low = scramble(chunks.first().copied().unwrap_or(0));
+    let mut table: Vec<u64> = randtable::TABLE.iter().map(|v| v ^ low).collect();
+    let mut rest = chunks
+        .iter()
         .skip(1)
-        .filter_map(|n| {
-            let end = n.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(n.len());
-            (end == digits).then(|| u64::from_str_radix(&n[..end], 16).ok())?
-        })
-        .collect()
-}
-
-/// What `zrand.c` gives: the default table, and the multiplier and adder
-/// that scramble seeds.
-pub struct Defaults {
-    table: Vec<u64>,
-    /// The state `srand(0)` gives, which is not one made from `table`.
-    start: Generator,
-    multiplier: u64,
-    adder: u64,
-}
-
-impl Defaults {
-    /// Read the file named by `RCALC_RAND_DIGITS`.
-    pub fn load() -> Result<Self, String> {
-        let path = std::env::var(DIGITS_VARIABLE)
-            .map_err(|_| format!("rand: set {DIGITS_VARIABLE} to a copy of calc's zrand.c"))?;
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("rand: cannot read {path}: {e}"))?;
-        Self::parse(&text)
-    }
-
-    /// The table is `def_subtract`, and `init_s100` holds the start state's
-    /// two tables. The constants are stored as 32-bit halves, the lower first.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let constant = |name| match array(text, name, 8)[..] {
-            [low, high] => Some(high << 32 | low),
-            _ => None,
-        };
-        let table = array(text, "def_subtract[SCNT] =", 16);
-        let start = array(text, "RAND init_s100 =", 16);
-        let constants = (constant("a_vec[SHALFS] ="), constant("c_vec[SHALFS] ="));
-        let ((Some(multiplier), Some(adder)), TABLE, FILLED) =
-            (constants, table.len(), start.len())
-        else {
-            return Err(format!(
-                "rand: the file named by {DIGITS_VARIABLE} is not calc's zrand.c"
-            ));
-        };
-        Ok(Defaults {
-            table,
-            start: Generator {
-                recent: start[..TABLE].iter().copied().collect(),
-                shuffle: start[TABLE..].to_vec(),
-                left: RUN,
-                steps: 0,
-                word: 0,
-                bits: 0,
-            },
-            multiplier,
-            adder,
-        })
-    }
-
-    /// A one-to-one scramble of a seed chunk that keeps 0 as 0.
-    fn scramble(&self, chunk: u64) -> u64 {
-        if chunk == 0 {
-            return 0;
+        .rev()
+        .fold(BigUint::zero(), |n, &c| (n << 64u32) + scramble(c));
+    for i in (1..TABLE).rev() {
+        if rest.is_zero() {
+            break;
         }
-        match self.multiplier.wrapping_mul(chunk).wrapping_add(self.adder) {
-            // The one chunk that would give 0 takes what 0 would have given.
-            0 => self.adder,
-            out => out,
-        }
+        let ways = BigUint::from(i + 1);
+        let j = (&rest % &ways).to_usize().unwrap_or(0);
+        rest /= ways;
+        table.swap(i, j);
     }
-
-    /// The generator for `srand(seed)`; `chunks` are the seed's 64-bit parts,
-    /// lowest first, and `left` is as in `Generator::new`.
-    pub fn seeded(&self, chunks: &[u64], left: u32) -> Result<Generator, String> {
-        use num_bigint::BigUint;
-        use num_traits::{ToPrimitive, Zero};
-
-        if chunks.iter().all(|&c| c == 0) {
-            return Ok(self.start.clone());
-        }
-        let low = self.scramble(chunks.first().copied().unwrap_or(0));
-        let mut table: Vec<u64> = self.table.iter().map(|v| v ^ low).collect();
-        let mut rest = chunks
-            .iter()
-            .skip(1)
-            .rev()
-            .fold(BigUint::zero(), |n, &c| (n << 64u32) + self.scramble(c));
-        for i in (1..TABLE).rev() {
-            if rest.is_zero() {
-                break;
-            }
-            let ways = BigUint::from(i + 1);
-            let j = (&rest % &ways).to_usize().unwrap_or(0);
-            rest /= ways;
-            table.swap(i, j);
-        }
-        Generator::new(&table, left)
-    }
+    Generator::new(&table, left)
 }
 
 /// The count to the first skip of a generator that follows no other.
@@ -281,28 +214,5 @@ mod tests {
                 846397835
             ]
         );
-    }
-
-    #[test]
-    fn takes_table_and_constants_from_the_c_source() {
-        // Laid out as zrand.c, with made-up numbers.
-        let list =
-            |n: u64| -> String { (0..n).map(|i| format!("(FULL)U(0x{i:016x}), ")).collect() };
-        let text = format!(
-            "static const RAND init_s100 = {{\n {{0}},\n {{{}}},\n}};\n\
-             static const FULL def_subtract[SCNT] = {{\n{}\n#else\n0x0001\n}};\n\
-             static const HALF a_vec[SHALFS] = {{(HALF)0x0000000d, (HALF)0x61247fed}};\n\
-             static const HALF c_vec[SHALFS] = {{(HALF)0x000000dd, (HALF)0x1bc16d67}};\n",
-            list(356),
-            list(100)
-        );
-        let defaults = Defaults::parse(&text).unwrap();
-        assert_eq!(defaults.table, (0..100).collect::<Vec<_>>());
-        assert_eq!(defaults.multiplier, 0x61247fed0000000d);
-        assert_eq!(defaults.adder, 0x1bc16d67000000dd);
-        let start = defaults.seeded(&[0], 7).unwrap();
-        assert_eq!(start.left(), FIRST_RUN);
-        assert_ne!(defaults.seeded(&[1], FIRST_RUN).unwrap(), start);
-        assert!(Defaults::parse("123").is_err());
     }
 }

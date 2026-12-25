@@ -1,0 +1,78 @@
+random limit must > 0
+
+srand low range >= beyond range
+
+random limit must > 0
+
+rand limit must > 0
+
+rand limit must be an integer
+
+srand low range >= beyond range
+
+srand low range >= beyond range
+
+srand number seed must be an integer
+
+srandom seed must be 0 or >= 2^32
+
+srandom seed must be 0 or >= 2^32
+
+srandom Blum modulus must be an integer
+
+srandom small newn must be [1,20]
+
+srandom large newn must be 1 mod 4
+
+srandom 4th arg must be an integer
+
+matrix for srand has < 100 elements
+
+matrix for srand must contain ints
+
+rand bit count must be an integer
+
+random bit count must be an integer
+
+illegal type of arg passed to srand()
+
+illegal type of arg passed to srandom()
+
+srandom number seed must be an integer
+
+srandom seed must be an integer
+
+srandom newn == 0 reserved for future use
+
+srandom newn must be [1,20] or >= 2^32
+
+srandom newn == 0 reserved for future use
+
+srandom 2nd arg must be an integer
+
+srandom trials count is excessive
+
+srandom seed must be 0 or >= 2^32
+
+bad arg count to srandom()
+
+Non-real argument for builtin function rand
+
+Non-real argument for builtin function rand
+
+rand range must be integers
+
+random range must be integers
+
+Non-real argument for builtin function random
+
+illegal type of arg passed to srand()
+
+Non-real argument for builtin function randbit
+
+srandom newn must be [1,20] or >= 2^32
+
+srandom small newn must be [1,20]
+
+srandom large newn must be 1 mod 4
+

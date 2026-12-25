@@ -1271,13 +1271,6 @@ pub fn lcg_next(seed: u64) -> (u64, u64) {
     (next_seed, next_seed)
 }
 
-/// Random integer (32-bit)
-pub fn rand(seed: &mut u64) -> i32 {
-    let (new_seed, value) = lcg_next(*seed);
-    *seed = new_seed;
-    (value >> 32) as i32
-}
-
 /// Random float [0, 1)
 pub fn random(seed: &mut u64) -> f64 {
     let (new_seed, value) = lcg_next(*seed);
@@ -1285,11 +1278,11 @@ pub fn random(seed: &mut u64) -> f64 {
     ((value >> 11) as f64) * (1.0 / 9007199254740992.0)
 }
 
-/// Random bit
-pub fn randbit(seed: &mut u64) -> u32 {
+/// 32 random bits for `randint` and `randperm`.
+fn rand(seed: &mut u64) -> i32 {
     let (new_seed, value) = lcg_next(*seed);
     *seed = new_seed;
-    (value & 1) as u32
+    (value >> 32) as i32
 }
 
 /// Random integer in range [a, b]
