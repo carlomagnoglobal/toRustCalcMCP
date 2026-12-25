@@ -4872,3 +4872,49 @@ fn test_cli_file_needs_no_semicolons() {
     assert_eq!(it.eval_render(&src).unwrap(), "6\n7");
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn test_calc_details_found_by_the_upstream_suite() {
+    // Expected values are calc's.
+    assert_eq!(render("abs(3+4i); 1i < 2; 1+1i < 2+1i"), "5\n0\n1");
+    assert_eq!(render("static x = 5; global x; x == 0"), "1");
+    assert_eq!(render("static mat a[2] = {1,2}; global a; a == 0"), "1");
+    assert_eq!(
+        render("define f(n) = n+1; define g() { local f; f = f(1); return f; } g()"),
+        "2"
+    );
+    assert_eq!(
+        render("a = config(\"all\", \"oldstd\"); config(\"outround\"); a = config(\"all\", \"newstd\"); config(\"outround\")"),
+        "2\n24"
+    );
+    assert!(Interp::new()
+        .eval_str("rm(\"-f\", \"/no/such/file\")")
+        .is_ok());
+    assert!(Interp::new().eval_str("abs(2+3i, 0)").is_err());
+}
+
+#[test]
+fn test_repeated_steps_and_compound_order() {
+    // Expected values are calc's.
+    assert_eq!(render("a = 1; v = ++++a++++; v; a"), "3\n5");
+    assert_eq!(render("a = 3; v = a----; v; a"), "3\n1");
+    assert_eq!(render("a = 5; x = (++a)++; x; a"), "6\n7");
+    assert_eq!(render("a = 33; b = 3; a /= (--a / ++b); a"), "4");
+}
+
+#[test]
+fn test_prime_functions_of_any_size() {
+    assert_eq!(
+        render("ptest(2^100+277); nextcand(2^100) - 2^100; 2^100 - prevcand(2^100)"),
+        "1\n277\n15"
+    );
+    assert_eq!(render("nextcand(2^50,4,5,1,4) - 2^50"), "145");
+    assert_eq!(
+        render("prevcand(2^50,4,5,2,4); pix(2^32-1)"),
+        "2\n203280221"
+    );
+    assert_eq!(
+        render("ptest(1,-1); ptest(-7); prevcand(100,1,1,3,0)"),
+        "0\n1\n3"
+    );
+}

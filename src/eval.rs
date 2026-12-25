@@ -549,8 +549,11 @@ impl Interp {
 
     /// The user function of this name, if one is defined.
     pub fn function(&self, name: &str) -> Option<Value> {
+        let is_function = |v: &Value| matches!(v, Value::Function(..));
+        // As in calc, a variable does not hide a function of its name.
         self.get_var(name)
-            .filter(|v| matches!(v, Value::Function(..)))
+            .filter(is_function)
+            .or_else(|| self.global_vars.get(name).cloned().filter(is_function))
     }
 
     /// The text of a value; an object with a `type_print` function prints itself.
@@ -1115,11 +1118,15 @@ impl Interp {
             Expr::Index(..) | Expr::Flat(..) | Expr::Member(..) => self.element(e),
             Expr::Store(place, op, rhs) => {
                 let place = self.resolve(place)?;
-                let old = self.load(&place, true)?;
+                // The right side is worked out before the old value is read.
                 let mut new = match &**rhs {
-                    Expr::InitList(items) => self.initialise(old.clone(), items)?,
+                    Expr::InitList(items) => {
+                        let old = self.load(&place, true)?;
+                        self.initialise(old, items)?
+                    }
                     other => self.eval(other)?,
                 };
+                let old = self.load(&place, true)?;
                 if let Some(op) = op {
                     new = self.binary_values(*op, old, new)?;
                 }
@@ -1169,6 +1176,10 @@ impl Interp {
             }
             Expr::Decl(scope, vars) => {
                 for (name, init) in vars {
+                    // `global x` ends the hiding by a file's `static x`.
+                    if matches!(scope, Scope::Global) {
+                        self.file_statics.remove(name);
+                    }
                     let value = self.eval(init)?;
                     match (scope, self.scope_stack.last_mut()) {
                         (Scope::Current, _) => self.set_var(name.clone(), value),
@@ -1193,6 +1204,11 @@ impl Interp {
                 self.catching(|it| it.eval_binary(*op, l, r))
             }
             Expr::Binary(op, l, r) => self.eval_binary(*op, l, r),
+            Expr::Compound(op, l, r) => {
+                let rv = self.eval(r)?;
+                let lv = self.eval(l)?;
+                self.combine(*op, (l, lv), (r, rv))
+            }
             Expr::Call(name, args)
                 if name == "quomod" && args.len() >= 4 && self.get_var(name).is_none() =>
             {
@@ -1271,7 +1287,7 @@ impl Interp {
                 };
                 let mut argv = argv;
                 // Check if it's a user-defined function first
-                if let Some(Value::Function(params, body)) = self.get_var(name) {
+                if let Some(Value::Function(params, body)) = self.function(name) {
                     return self.apply_with_references(&params, &body, args, &argv);
                 }
                 // Otherwise look for builtin
@@ -1439,6 +1455,10 @@ impl Interp {
                 let old = self
                     .get_var(name)
                     .ok_or_else(|| format!("undefined variable: {name}"))?;
+                // `x++--` adds nothing.
+                if *delta == 0 {
+                    return Ok(old);
+                }
                 let new = match self.step_value(old.clone(), *delta) {
                     Ok(new) => new,
                     Err(message) => {
@@ -1741,6 +1761,16 @@ impl Interp {
             };
         }
         let rv = self.eval(r)?;
+        self.combine(op, (l, lv), (r, rv))
+    }
+
+    /// `op` on two values, `l` and `r` being where they came from.
+    fn combine(
+        &mut self,
+        op: BinOp,
+        (l, lv): (&Expr, Value),
+        (r, rv): (&Expr, Value),
+    ) -> Result<Value, String> {
         // An octet equals the one-character string that holds it.
         let (lv, rv) = match (op, lv, rv) {
             (BinOp::Eq | BinOp::Ne, Value::Number(n), v @ Value::Str(_)) => {
@@ -1924,30 +1954,12 @@ impl Interp {
             }
             BinOp::Eq => Value::boolean(lr == rr && li == ri),
             BinOp::Ne => Value::boolean(lr != rr || li != ri),
-            BinOp::Lt => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr < rr)
-            }
-            BinOp::Le => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr <= rr)
-            }
-            BinOp::Gt => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr > rr)
-            }
-            BinOp::Ge => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("comparison not defined for complex numbers".to_string());
-                }
-                Value::boolean(lr >= rr)
-            }
+            // As in calc, an ordering holds only between numbers whose
+            // imaginary parts are equal.
+            BinOp::Lt => Value::boolean(li == ri && lr < rr),
+            BinOp::Le => Value::boolean(li == ri && lr <= rr),
+            BinOp::Gt => Value::boolean(li == ri && lr > rr),
+            BinOp::Ge => Value::boolean(li == ri && lr >= rr),
         };
 
         // Simplify: if imaginary part is zero, return just the real part

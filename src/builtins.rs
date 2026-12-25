@@ -71,7 +71,17 @@ fn imag_part(v: &Value) -> Result<Num, String> {
 
 // Absolute value
 fn f_abs(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("abs", a, 1)?;
+    argc_range("abs", a, 1, 2)?;
+    if let Value::Complex(re, im) = &a[0] {
+        let eps = match a.get(1) {
+            Some(_) => n(a, 1)?.abs(),
+            None => _it.epsilon(),
+        };
+        if eps.is_zero() {
+            return Err("abs: epsilon must not be zero".to_string());
+        }
+        return Ok(Value::Number(number::sqrt(&(re * re + im * im), &eps)?));
+    }
     Ok(Value::Number(n(a, 0)?.abs()))
 }
 
@@ -462,6 +472,9 @@ fn f_isprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
     let n = int(a, 0)?;
     // As in calc, the sign is ignored.
+    if n.is_even() {
+        return Ok(Value::boolean(n.magnitude() == &2u32.into()));
+    }
     if let Some(n_u64) = n.magnitude().to_u64() {
         let is_p = is_prime(n_u64);
         Ok(Value::Number(Num::from_integer(BigInt::from(if is_p {
@@ -514,62 +527,40 @@ fn f_prevprime(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }))
 }
 
-// Next candidate prime: nextcand(n [, count [, skip [, residue [, modulus]]]])
-fn f_nextcand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("nextcand", a, 1, 5)?;
-    let n = int(a, 0)?.to_i64().ok_or("nextcand: n too large")?;
-    let count = if a.len() > 1 {
-        int(a, 1)?.to_i64().ok_or("nextcand: count too large")?
-    } else {
-        1
+/// The arguments of `nextcand` and `prevcand`:
+/// `(n [, count [, skip [, residue [, modulus]]]])`.
+fn candidate_args(
+    name: &str,
+    a: &[Value],
+) -> Result<(BigInt, i64, BigInt, BigInt, BigInt), String> {
+    argc_range(name, a, 1, 5)?;
+    let or = |i: usize, default: i64| match a.get(i) {
+        Some(_) => int(a, i),
+        None => Ok(BigInt::from(default)),
     };
-    let skip = if a.len() > 2 {
-        int(a, 2)?.to_i64().ok_or("nextcand: skip too large")?
-    } else {
-        1
-    };
-    let residue = if a.len() > 3 {
-        int(a, 3)?.to_i64().ok_or("nextcand: residue too large")?
-    } else {
-        0
-    };
-    let modulus = if a.len() > 4 {
-        int(a, 4)?.to_i64().ok_or("nextcand: modulus too large")?
-    } else {
-        0
-    };
-    Ok(Value::Number(Num::from_integer(number::nextcand(
-        n, count, skip, residue, modulus,
-    )?)))
+    let count = prime_count(name, &or(1, 1)?)?;
+    Ok((int(a, 0)?, count, or(2, 1)?, or(3, 0)?, or(4, 1)?))
 }
 
-// Previous candidate prime: prevcand(n [, count [, skip [, residue [, modulus]]]])
+fn prime_count(name: &str, count: &BigInt) -> Result<i64, String> {
+    count
+        .to_i64()
+        .filter(|c| c.unsigned_abs() < 1 << 24)
+        .ok_or_else(|| format!("{name}: count too large"))
+}
+
+// nextcand(n [, count [, skip [, residue [, modulus]]]])
+fn f_nextcand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let (n, count, skip, residue, modulus) = candidate_args("nextcand", a)?;
+    let found = number::nextcand(&n, count, &skip, &residue, &modulus)?;
+    Ok(integer(found))
+}
+
+// prevcand(n [, count [, skip [, residue [, modulus]]]])
 fn f_prevcand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc_range("prevcand", a, 1, 5)?;
-    let n = int(a, 0)?.to_i64().ok_or("prevcand: n too large")?;
-    let count = if a.len() > 1 {
-        int(a, 1)?.to_i64().ok_or("prevcand: count too large")?
-    } else {
-        1
-    };
-    let skip = if a.len() > 2 {
-        int(a, 2)?.to_i64().ok_or("prevcand: skip too large")?
-    } else {
-        1
-    };
-    let residue = if a.len() > 3 {
-        int(a, 3)?.to_i64().ok_or("prevcand: residue too large")?
-    } else {
-        0
-    };
-    let modulus = if a.len() > 4 {
-        int(a, 4)?.to_i64().ok_or("prevcand: modulus too large")?
-    } else {
-        0
-    };
-    Ok(Value::Number(Num::from_integer(number::prevcand(
-        n, count, skip, residue, modulus,
-    )?)))
+    let (n, count, skip, residue, modulus) = candidate_args("prevcand", a)?;
+    let found = number::prevcand(&n, count, &skip, &residue, &modulus)?;
+    Ok(integer(found))
 }
 
 // gcdrem(x, y): remove factors common with y from x
@@ -750,10 +741,17 @@ fn f_lfactor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Probabilistic primality test
 fn f_ptest(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("ptest", a, 2)?;
-    let n = int(a, 0)?.to_i64().ok_or("ptest: n too large")?;
-    let k = int(a, 1)?.to_i64().ok_or("ptest: k too large")?;
-    Ok(Value::Number(number::ptest(n, k)?))
+    argc_range("ptest", a, 1, 3)?;
+    let or_one = |i: usize| match a.get(i) {
+        Some(_) => int(a, i),
+        None => Ok(BigInt::from(1)),
+    };
+    let count = prime_count("ptest", &or_one(1)?)?;
+    Ok(Value::boolean(number::ptest(
+        &int(a, 0)?,
+        count,
+        &or_one(2)?,
+    )))
 }
 
 // Euler numbers
@@ -777,12 +775,7 @@ fn f_jacobi(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if !y.is_positive() || (&y % 2u32).is_zero() {
         return Ok(integer(BigInt::from(0)));
     }
-    let n_val = y.to_i64().ok_or("jacobi: n too large")?;
-    let x = int(a, 0)?
-        .mod_floor(&y)
-        .to_i64()
-        .ok_or("jacobi: a too large")?;
-    Ok(Value::Number(number::jacobi(x, n_val)?))
+    Ok(Value::Number(number::jacobi(&int(a, 0)?, &y)?))
 }
 
 // Numerator
@@ -1758,7 +1751,28 @@ fn config_all(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         let value = f_config(it, &[Value::Str(item.to_string())])?;
         old.insert(vec![Atom::Str(item.to_string())], value);
     }
-    if let Some(saved) = a.get(1) {
+    // The two named sets of calc: the start-up one with these changes.
+    if let Some(Value::Str(name)) = a.get(1) {
+        let text = |s: &str| Value::Str(s.to_string());
+        let number = |n: i64| Value::Number(Num::from_integer(n.into()));
+        let changes = match name.as_str() {
+            "newstd" => vec![("tab", number(1))],
+            "oldstd" => vec![
+                ("tab", number(1)),
+                ("outround", number(2)),
+                ("leadzero", number(0)),
+                ("prompt", text("> ")),
+                ("more", text(">> ")),
+            ],
+            _ => return Err(format!("config: unknown configuration {name}")),
+        };
+        it.cfg = crate::config::Config::default();
+        it.debug_levels.clear();
+        it.config_strings.clear();
+        for (item, value) in changes {
+            f_config(it, &[text(item), value])?;
+        }
+    } else if let Some(saved) = a.get(1) {
         let Value::Settings(saved) = saved else {
             return Err("config: \"all\" takes a saved configuration".to_string());
         };
@@ -3286,6 +3300,27 @@ fn f_eof(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Remove (delete) a file
+// calc's rm(["-f",] name, ...)
+fn f_rm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    let force = matches!(a.first(), Some(Value::Str(s)) if s == "-f");
+    let names = &a[usize::from(force)..];
+    if names.is_empty() {
+        return Err("rm: expected a file name".to_string());
+    }
+    for name in names {
+        let Value::Str(name) = name else {
+            return Err("rm: filename must be a string".to_string());
+        };
+        match std::fs::remove_file(name) {
+            Err(e) if !(force && e.kind() == std::io::ErrorKind::NotFound) => {
+                return Err(format!("rm: cannot delete {name}: {e}"));
+            }
+            _ => {}
+        }
+    }
+    Ok(Value::Null)
+}
+
 fn f_remove(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("remove", a, 1)?;
     let filename = match &a[0] {
@@ -5421,18 +5456,51 @@ fn f_pfact(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // pix(n): number of primes <= n
 fn f_pix(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    argc("pix", a, 1)?;
-    let n_val = int(a, 0)?.to_u64().ok_or("pix: n out of range")?;
-    if n_val > 10_000_000 {
-        return Err("pix: n too large".to_string());
+    argc_range("pix", a, 1, 2)?;
+    let n = n(a, 0)?;
+    let limit = BigInt::from(1u64 << 32);
+    if !n.is_integer() || *n.numer() >= limit {
+        return match a.get(1) {
+            Some(err) => Ok(err.clone()),
+            None => Err("pix: argument must be an integer below 2^32".to_string()),
+        };
     }
-    let mut count: i64 = 0;
-    for k in 2..=n_val {
-        if is_prime(k) {
-            count += 1;
+    Ok(integer(
+        prime_count_up_to(n.numer().to_u64().unwrap_or(0)).into(),
+    ))
+}
+
+/// The number of primes up to `n`, by Lucy's sieve over the values of `n / i`.
+fn prime_count_up_to(n: u64) -> u64 {
+    if n < 2 {
+        return 0;
+    }
+    let root = (n as f64).sqrt() as u64;
+    let root = if root * root > n { root - 1 } else { root };
+    // `small[v]` counts for v <= root, `large[i]` for n / i.
+    let mut small: Vec<u64> = (0..=root).map(|v| v.saturating_sub(1)).collect();
+    let mut large: Vec<u64> = (0..=root)
+        .map(|i| n.checked_div(i).map_or(0, |q| q - 1))
+        .collect();
+    for p in 2..=root {
+        if small[p as usize] == small[p as usize - 1] {
+            continue;
+        }
+        let before = small[p as usize - 1];
+        for i in 1..=root.min(n / (p * p)) {
+            let d = i * p;
+            let smaller = if d <= root {
+                large[d as usize]
+            } else {
+                small[(n / d) as usize]
+            };
+            large[i as usize] -= smaller - before;
+        }
+        for v in (p * p..=root).rev() {
+            small[v as usize] -= small[(v / p) as usize] - before;
         }
     }
-    Ok(Value::Number(Num::from_integer(BigInt::from(count))))
+    large[1]
 }
 
 // mmin(x, m): residue of x mod m with minimal absolute value
@@ -8551,7 +8619,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("isatty".to_string(), f_isatty as BuiltinFn);
     builtins.insert("ungetc".to_string(), f_ungetc as BuiltinFn);
     builtins.insert("cp".to_string(), f_cp as BuiltinFn);
-    builtins.insert("rm".to_string(), f_remove as BuiltinFn);
+    builtins.insert("rm".to_string(), f_rm as BuiltinFn);
     builtins.insert("feof".to_string(), f_eof as BuiltinFn);
     builtins.insert("ftell".to_string(), f_tell as BuiltinFn);
     builtins.insert("fputstr".to_string(), f_fputstr as BuiltinFn);
@@ -9138,7 +9206,11 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
         ("isatty", "isatty(fd)", "1 if descriptor is a terminal"),
         ("ungetc", "ungetc(fd)", "push last-read byte back"),
         ("cp", "cp(src,dst)", "copy a file (returns bytes copied)"),
-        ("rm", "rm(name)", "delete a file (alias for remove)"),
+        (
+            "rm",
+            "rm([\"-f\",] name, ...)",
+            "delete files; -f ignores missing ones",
+        ),
         ("feof", "feof(fd)", "1 at end of file (alias for eof)"),
         (
             "ftell",

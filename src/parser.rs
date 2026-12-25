@@ -16,6 +16,8 @@ pub enum Expr {
     Member(Box<Expr>, String),   // p.x
     /// Assignment to an element or member, with the operator of `+=` and co.
     Store(Box<Expr>, Option<BinOp>, Box<Expr>),
+    /// The value of `a op= b`: `b` is worked out before `a` is read.
+    Compound(BinOp, Box<Expr>, Box<Expr>),
     /// `++`/`--` on an element or member; true when written in front.
     PlaceStep(Box<Expr>, i8, bool),
     /// `{a, , b}`: values for successive elements, blanks left as they are.
@@ -288,23 +290,39 @@ impl Parser {
         Ok(Expr::Quit(message))
     }
 
+    /// Make a `static mat` or `static obj` declaration a static one.
+    fn keep(&mut self, decl: Expr, kept: bool) -> Expr {
+        match decl {
+            Expr::Decl(_, vars) if kept => {
+                self.statics.extend(vars.iter().map(|(n, _)| n.clone()));
+                Expr::Static(vars.into_iter().map(|(n, v)| (n, Some(v))).collect())
+            }
+            Expr::Block(steps) if kept => {
+                Expr::Block(steps.into_iter().map(|s| self.keep(s, kept)).collect())
+            }
+            other => other,
+        }
+    }
+
     /// `local`, `global` or `static`, possibly followed by `mat` or `obj`.
     fn parse_scoped(&mut self) -> Result<Expr, String> {
         let scope = match self.peek() {
             Some(Tok::Ident(w)) if w == "global" => Scope::Global,
             _ => Scope::Local,
         };
+        let kept = matches!(self.peek(), Some(Tok::Ident(w)) if w == "static");
         match self.toks.get(self.pos + 1) {
             Some(Tok::Ident(w)) if w == "mat" => {
                 self.pos += 2;
-                self.parse_mat(scope)
+                let decl = self.parse_mat(scope)?;
+                Ok(self.keep(decl, kept))
             }
             Some(Tok::Ident(w)) if w == "obj" => {
                 self.pos += 2;
-                self.parse_obj(scope)
+                let decl = self.parse_obj(scope)?;
+                Ok(self.keep(decl, kept))
             }
             _ => {
-                let kept = matches!(self.peek(), Some(Tok::Ident(w)) if w == "static");
                 let names = self.parse_declarations()?;
                 Ok(match scope {
                     _ if kept => {
@@ -912,7 +930,7 @@ impl Parser {
                 false => value,
             };
             let value = match op {
-                Some(op) => Expr::Binary(op, target(), Box::new(value)),
+                Some(op) => Expr::Compound(op, target(), Box::new(value)),
                 None => value,
             };
             expr = after_target(expr, Expr::Assign(name, Box::new(value)));
@@ -1124,13 +1142,7 @@ impl Parser {
     fn parse_prefix_step(&mut self, delta: i8) -> Result<Expr, String> {
         self.advance();
         let target = self.parse_unary()?;
-        if is_place(&target) {
-            return Ok(Expr::PlaceStep(Box::new(target), delta, true));
-        }
-        let Some(name) = assigned_name(&target).map(str::to_string) else {
-            return Err("expected variable after ++ or --".to_string());
-        };
-        Ok(after_target(target, Expr::Step(name, delta, true)))
+        prefix_step(target, delta)
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
@@ -1187,10 +1199,12 @@ impl Parser {
                     } else {
                         -1
                     };
-                    expr = match &expr {
-                        Expr::Var(name) => Expr::Step(name.clone(), delta, false),
-                        place if is_place(place) => Expr::PlaceStep(Box::new(expr), delta, false),
-                        _ => break,
+                    expr = match postfix_step(expr, delta) {
+                        Ok(stepped) => stepped,
+                        Err(unchanged) => {
+                            expr = unchanged;
+                            break;
+                        }
                     };
                     self.advance();
                 }
@@ -1290,6 +1304,61 @@ pub fn parse_lines(src: &str) -> Result<Vec<Vec<Expr>>, String> {
     }
 
     Ok(exprs)
+}
+
+/// `++x` and `--x`. As in calc, a prefix step goes before the postfix steps
+/// of the same operand, as in `++++a++++`.
+fn prefix_step(target: Expr, delta: i8) -> Result<Expr, String> {
+    match target {
+        Expr::Step(name, after, false) => {
+            let first = Expr::Step(name.clone(), delta, true);
+            Ok(Expr::Block(vec![first, Expr::Step(name, after, false)]))
+        }
+        Expr::Block(mut items) if matches!(items.last(), Some(Expr::Step(_, _, false))) => {
+            let after = items.pop().unwrap_or(Expr::Block(Vec::new()));
+            let before = match items.pop() {
+                Some(only) if items.is_empty() => only,
+                last => {
+                    items.extend(last);
+                    Expr::Block(items)
+                }
+            };
+            let stepped = prefix_step(before, delta)?;
+            Ok(Expr::Block(vec![stepped, after]))
+        }
+        place if is_place(&place) => Ok(Expr::PlaceStep(Box::new(place), delta, true)),
+        target => {
+            let Some(name) = assigned_name(&target).map(str::to_string) else {
+                return Err("expected variable after ++ or --".to_string());
+            };
+            Ok(after_target(target, Expr::Step(name, delta, true)))
+        }
+    }
+}
+
+/// `x++` and `x--`, or `x` back when it cannot be stepped. Further steps add
+/// up, the value staying the one before them all.
+fn postfix_step(target: Expr, delta: i8) -> Result<Expr, Expr> {
+    match target {
+        Expr::Step(name, before, false) => {
+            Ok(Expr::Step(name, before.saturating_add(delta), false))
+        }
+        Expr::PlaceStep(place, before, false) => {
+            Ok(Expr::PlaceStep(place, before.saturating_add(delta), false))
+        }
+        Expr::Block(mut items) if matches!(items.last(), Some(Expr::Step(_, _, false))) => {
+            if let Some(Expr::Step(_, before, _)) = items.last_mut() {
+                *before = before.saturating_add(delta);
+            }
+            Ok(Expr::Block(items))
+        }
+        Expr::Var(name) => Ok(Expr::Step(name, delta, false)),
+        place if is_place(&place) => Ok(Expr::PlaceStep(Box::new(place), delta, false)),
+        target => match assigned_name(&target).map(str::to_string) {
+            Some(name) => Ok(after_target(target, Expr::Step(name, delta, false))),
+            None => Err(target),
+        },
+    }
 }
 
 /// The variable that `expr` leaves assignable, as in `(a = 3) = 4` or `++++a`.

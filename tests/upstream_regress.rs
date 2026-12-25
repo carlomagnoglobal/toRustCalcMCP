@@ -18,7 +18,12 @@ const BLOCKED: &[&str] = &[
     "system", "command", "getline", "input", "scan", "scanf", "cd",
 ];
 
+/// The condition of an enclosing `if`, and the value that enters the branch.
+type Gate = (String, bool);
+
 struct Stmt {
+    /// The `if`s around the statement, outermost first.
+    gates: Vec<Gate>,
     code: String,
     /// `Some(id)` for a `vrfy` assertion, `None` for setup.
     case: Option<String>,
@@ -71,9 +76,26 @@ fn plain_block(src: &str) -> Option<usize> {
 /// Split source into statements at `;`, `{` and `}` outside brackets and
 /// strings, dropping comments and line continuations. A block without any
 /// `vrfy` stays whole, so loops, branches and helper functions run as written.
-fn split(src: &str) -> Vec<(usize, String)> {
+struct Split {
+    line: usize,
+    code: String,
+    /// Outside every function and block.
+    top: bool,
+    gates: Vec<Gate>,
+}
+
+fn split(src: &str) -> Vec<Split> {
     let mut out = Vec::new();
     let (mut cur, mut line, mut start, mut depth) = (String::new(), 1, 1, 0usize);
+    // The gate of each open brace, and the condition an `else` would negate.
+    let mut braces: Vec<Option<Gate>> = Vec::new();
+    let mut closed: Option<String> = None;
+    let piece = |line, code, braces: &[Option<Gate>]| Split {
+        line,
+        code,
+        top: braces.is_empty(),
+        gates: braces.iter().flatten().cloned().collect(),
+    };
     let mut chars = src.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         if c == '\n' {
@@ -120,13 +142,30 @@ fn split(src: &str) -> Vec<(usize, String)> {
                 }
                 // Comments inside are dropped by a second pass over the block.
                 if !src[end..].trim_start().starts_with("else") {
-                    out.push((start, strip_comments(cur.trim())));
+                    out.push(piece(start, strip_comments(cur.trim()), &braces));
                     cur.clear();
                 }
             }
             ';' | '{' | '}' if depth == 0 => {
                 if !cur.trim().is_empty() {
-                    out.push((start, cur.trim().to_string()));
+                    out.push(piece(start, cur.trim().to_string(), &braces));
+                }
+                match c {
+                    '{' => {
+                        let head = cur.trim();
+                        let gate = match head.strip_prefix("if") {
+                            Some(cond) if cond.trim_start().starts_with('(') => {
+                                Some((cond.trim().to_string(), true))
+                            }
+                            _ if head == "else" => closed.take().map(|cond| (cond, false)),
+                            _ => None,
+                        };
+                        braces.push(gate);
+                    }
+                    '}' => {
+                        closed = braces.pop().flatten().map(|(cond, _)| cond);
+                    }
+                    _ => {}
                 }
                 cur.clear();
             }
@@ -204,34 +243,38 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         let src = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
         let mut group: Vec<Stmt> = Vec::new();
-        // calc runs a file in one interpreter, so functions and globals made
-        // by earlier sections are in scope. Each section starts with them.
-        let mut earlier: Vec<String> = Vec::new();
-        for (line, code) in split(&src) {
+        // calc runs a file in one interpreter, so whatever earlier sections
+        // did at the top level is in scope. Each section starts by redoing it.
+        let mut earlier: Vec<(String, Vec<Gate>)> = Vec::new();
+        for Split {
+            line,
+            code,
+            top,
+            gates,
+        } in split(&src)
+        {
             if code.starts_with("define ") && !group.is_empty() {
-                // What was read just before a function is part of its setup.
-                let reads: Vec<Stmt> = group
-                    .iter()
-                    .rev()
-                    .take_while(|s| s.case.is_none() && !s.code.starts_with("define "))
-                    .filter(|s| s.code.starts_with("read "))
-                    .map(|s| Stmt {
-                        code: s.code.clone(),
-                        case: None,
-                    })
-                    .collect();
                 groups.push(std::mem::take(&mut group));
-                group.extend(earlier.iter().map(|code| Stmt {
+                group.extend(earlier.iter().map(|(code, gates)| Stmt {
+                    gates: gates.clone(),
                     code: code.clone(),
                     case: None,
                 }));
-                group.extend(reads.into_iter().rev());
             }
             let Some((expr, label)) = parse_vrfy(&code) else {
-                if is_declaration(&code) {
-                    earlier.push(code.clone());
+                let carried = if top {
+                    !code.starts_with("print ")
+                } else {
+                    is_declaration(&code)
+                };
+                if carried {
+                    earlier.push((code.clone(), gates.clone()));
                 }
-                group.push(Stmt { code, case: None });
+                group.push(Stmt {
+                    gates,
+                    code,
+                    case: None,
+                });
                 continue;
             };
             // Identify a case by its label number, which survives line shifts.
@@ -251,6 +294,7 @@ fn load(dir: &Path) -> Vec<Vec<Stmt>> {
                 id = format!("{id}#{n}");
             }
             group.push(Stmt {
+                gates,
                 // As inside `vrfy(...)`: `#x` must not start the line.
                 code: format!("({expr})"),
                 case: Some(id),
@@ -285,7 +329,32 @@ fn run_stmt(it: &mut Interp, stmt: &Stmt) -> Outcome {
     if is_blocked(&stmt.code) {
         return Outcome::Skip;
     }
-    match it.eval_str(&stmt.code) {
+    // Setup in a branch that is not taken is not run. Its cases are still
+    // checked, against what the taken branch left.
+    let mut untaken = |(cond, wanted): &Gate| {
+        let code = format!("!!{cond}");
+        // A condition on a parameter, which the runner does not bind, takes
+        // the `if` side.
+        let entered = match it.eval_str(&code) {
+            _ if is_blocked(&code) => return false,
+            Ok(Value::Number(n)) => n.is_one(),
+            _ => true,
+        };
+        entered != *wanted
+    };
+    if stmt.case.is_none() && stmt.gates.iter().any(&mut untaken) {
+        return Outcome::Pass;
+    }
+    // A call to `vrfy` returns null, so it leaves `.` alone.
+    let dot = stmt
+        .case
+        .as_ref()
+        .and_then(|_| it.global_vars.get(".").cloned());
+    let result = it.eval_str(&stmt.code);
+    if let Some(dot) = dot {
+        it.global_vars.insert(".".into(), dot);
+    }
+    match result {
         Ok(Value::Number(n)) if n.is_one() => Outcome::Pass,
         Ok(_) => Outcome::Fail("result is not 1".into()),
         Err(e) => Outcome::Fail(e.replace(['\n', '\t'], " ")),
