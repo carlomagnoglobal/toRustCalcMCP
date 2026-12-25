@@ -1917,6 +1917,19 @@ pub fn config_mode(it: &Interp, name: &str) -> u8 {
 fn f_config(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("config", a, 1, 2)?;
     let name = str_arg("config", a, 0)?.to_string();
+    // As in calc, what is neither a number nor a string sets no flag.
+    let flags = [
+        "tilde",
+        "tilde_space",
+        "leadzero",
+        "fullzero",
+        "fraction_space",
+        "complex_space",
+    ];
+    let ignored = a.len() == 2
+        && (flags.contains(&name.as_str()) || CONFIG_FLAGS.contains(&name.as_str()))
+        && !matches!(a[1], Value::Number(_) | Value::Str(_));
+    let a = if ignored { &a[..1] } else { a };
     // calc's older or other spellings.
     let name = match name.as_str() {
         "all" => return config_all(it, a),
@@ -2186,7 +2199,7 @@ fn f_hash(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         pointer || matches!(v, Value::Error(_) | Value::Function(..))
     };
     if a.iter().any(unknown) {
-        return Err("hash: this type has no hash".to_string());
+        return Err("Hashing unknown value".to_string());
     }
     let h = a.iter().fold(crate::assoc::BASIS, crate::assoc::hash);
     Ok(Value::Number(Num::from_integer(BigInt::from(h))))
@@ -9117,7 +9130,8 @@ fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Resul
     }
     let (eps, args) = a.split_last().ok_or("missing eps")?;
     let eps = match eps {
-        Value::Number(e) if e.is_positive() => e.clone(),
+        // calc rounds to a multiple of it, whatever its sign.
+        Value::Number(e) if e.is_positive() || (either_sign(name) && !e.is_zero()) => e.abs(),
         _ => return Err(format!("{name}: eps must be a positive number")),
     };
     // Each function allows for its own rounding, as calc's do.
@@ -9125,6 +9139,11 @@ fn call_checked(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Resul
     let result = f(it, args);
     it.cfg.epsilon = saved;
     result
+}
+
+/// Whether calc lets the `eps` of a function be negative.
+fn either_sign(name: &str) -> bool {
+    matches!(name, "atan2" | "hypot" | "pi" | "agd")
 }
 
 /// A function of one number, with calc's optional `eps`, whose argument or
@@ -9154,11 +9173,13 @@ fn rounded_as_set(
     mode: u8,
 ) -> Result<Value, String> {
     let eps = match a.get(arity) {
-        Some(Value::Number(e)) if e.is_positive() => e.clone(),
+        Some(Value::Number(e)) if e.is_positive() || (either_sign(name) && !e.is_zero()) => {
+            e.clone()
+        }
         Some(_) => return Err(format!("{name}: eps must be a positive number")),
         None => it.epsilon(),
     };
-    let fine = &eps / Num::from_integer(BigInt::from(10).pow(10));
+    let fine = eps.abs() / Num::from_integer(BigInt::from(10).pow(10));
     let mut args = a[..a.len().min(arity)].to_vec();
     args.push(Value::Number(fine));
     it.debug_levels.insert("triground".to_string(), 24);

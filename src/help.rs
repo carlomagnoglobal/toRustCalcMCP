@@ -1,4 +1,5 @@
-//! Help topics, in this port's own words.
+//! Help: calc's own texts (see `calc/help.rs`), and this port's topics, which
+//! `help rcalc` lists.
 //!
 //! In a topic, a line that starts with `  > ` is input and what follows it is
 //! the output; the tests run them all.
@@ -34,6 +35,95 @@ pub const TOPICS: &[&str] = &[
     "mcp",
     "credit",
 ];
+
+/// The topics that a `help` command names; `None` if `text` is no such command.
+pub fn asked(text: &str) -> Option<Vec<String>> {
+    let rest = text.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+    let rest = rest.strip_prefix("help")?;
+    if rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let mut topics = Vec::new();
+    let mut rest = rest.trim_start_matches([' ', '\t']);
+    while !rest.is_empty() && !rest.starts_with(['\n', ';']) {
+        let first = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+        let (name, after) = match first {
+            Some(quote) => {
+                let inner = &rest[1..];
+                inner.split_once(quote).unwrap_or((inner, ""))
+            }
+            None => {
+                let ends = |c: char| c.is_whitespace() || c == ';';
+                rest.split_at(rest.find(ends).unwrap_or(rest.len()))
+            }
+        };
+        topics.push(name.to_string());
+        rest = after.trim_start_matches([' ', '\t']);
+    }
+    if topics.is_empty() {
+        topics.push("help".to_string());
+    }
+    Some(topics)
+}
+
+/// The help on `name`: calc's, or else this port's.
+pub fn find(name: &str) -> Result<String, String> {
+    let wanted = if name.is_empty() { "help" } else { name };
+    let missing = match crate::calc::help::topic(wanted) {
+        Ok(text) => return Ok(text),
+        Err(missing) => missing,
+    };
+    if wanted == "rcalc" {
+        let intro = "This port's own topics; help rcalc/TOPIC shows one:\n\n";
+        let names: Vec<String> = TOPICS.iter().map(|t| format!("  rcalc/{t}\n")).collect();
+        let rest = "\nhelp NAME also knows the functions that only this port has.\n";
+        return Ok(format!("{intro}{}{rest}", names.concat()));
+    }
+    if let Some(text) = topic(wanted.strip_prefix("rcalc/").unwrap_or(wanted)) {
+        return Ok(format!("{text}\n"));
+    }
+    let entry = crate::builtins::catalog().iter();
+    let entry = entry.clone().find(|(known, ..)| *known == wanted);
+    entry
+        .map(|(_, usage, about)| format!("{usage}\n    {about}\n"))
+        .ok_or(missing)
+}
+
+/// Show a text on the terminal, through `$PAGER` as calc does.
+pub fn page(text: &str) {
+    use std::io::{IsTerminal, Write};
+    let chosen = std::env::var("PAGER").unwrap_or_default();
+    let pager = match chosen.trim() {
+        "" => "less",
+        chosen => chosen,
+    };
+    let (shell, option) = match cfg!(windows) {
+        true => ("cmd", "/C"),
+        false => ("sh", "-c"),
+    };
+    let start = || {
+        std::process::Command::new(shell)
+            .args([option, pager])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .ok()
+    };
+    let mut child = match std::io::stdout().is_terminal() {
+        true => start(),
+        false => None,
+    };
+    let Some(child) = &mut child else {
+        return print!("{text}");
+    };
+    if let Some(mut input) = child.stdin.take() {
+        // The reader may leave before the end.
+        let _ = input.write_all(text.as_bytes());
+    }
+    // 127: the shell found no such program.
+    if child.wait().is_ok_and(|status| status.code() == Some(127)) {
+        print!("{text}");
+    }
+}
 
 pub fn topic(name: &str) -> Option<&'static str> {
     Some(match name.to_ascii_lowercase().as_str() {
@@ -101,8 +191,9 @@ A number that had to be cut short is printed with a leading ~:
 
 Leave with quit, exit or Ctrl-D.
 
-help TOPIC shows a topic, help NAME a builtin function, and show builtin lists
-every builtin. Start with: help usage, help statement, help operator.
+help TOPIC and help NAME show calc's own help; help rcalc lists this port's
+topics, such as this one. show builtin lists every builtin. Start with: help
+rcalc/usage, help rcalc/statement, help rcalc/operator.
 "##;
 
 const USAGE: &str = r##"

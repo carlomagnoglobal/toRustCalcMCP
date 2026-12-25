@@ -49,10 +49,19 @@ pub enum Known {
 /// What the compiler remembers from one command to the next.
 #[derive(Clone, Default, Debug)]
 pub struct Memory {
-    elements: HashSet<String>,
+    /// Element names, numbered as they are first seen.
+    elements: HashMap<String, usize>,
     objects: HashMap<String, Vec<String>>,
     /// Every name that was called or defined as a function.
     functions: HashSet<String>,
+}
+
+impl Memory {
+    /// The number of an element's name, given one if it is new.
+    pub fn number(&mut self, element: &str) -> usize {
+        let next = self.elements.len();
+        *self.elements.entry(element.to_string()).or_insert(next)
+    }
 }
 
 /// The session as the checker sees it.
@@ -89,6 +98,10 @@ pub struct Command {
     pub cut_off: bool,
     /// The variables it makes, which begin as 0.
     pub new: Vec<String>,
+    /// The `static` names outside functions and the object types that it
+    /// declares, which calc makes even if the command has errors.
+    pub statics: Vec<String>,
+    pub objects: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -203,6 +216,7 @@ struct Checker<'a> {
     locals: HashSet<String>,
     /// What this command declares outside functions and inside one.
     declared: HashMap<String, Known>,
+    objects: Vec<(String, Vec<String>)>,
     own_statics: HashSet<String>,
     labels: Vec<(String, bool)>,
     last: Code,
@@ -243,6 +257,7 @@ pub fn command(
         params: HashSet::new(),
         locals: HashSet::new(),
         declared: HashMap::new(),
+        objects: Vec::new(),
         own_statics: HashSet::new(),
         labels: Vec::new(),
         last: Code::None,
@@ -269,6 +284,13 @@ pub fn command(
         quote: checker.quote,
         cut_off: checker.cut_off,
         new: checker.new,
+        statics: checker
+            .declared
+            .into_iter()
+            .filter(|(_, known)| *known == Known::Static)
+            .map(|(name, _)| name)
+            .collect(),
+        objects: checker.objects,
     })
 }
 
@@ -1166,7 +1188,7 @@ impl Checker<'_> {
         loop {
             match self.get()? {
                 Tok::Symbol(element) => {
-                    self.memory.elements.insert(element.clone());
+                    self.memory.number(&element);
                     if elements.contains(&element) {
                         let text = format!("Duplicate element name \"{element}\"");
                         self.error(Skip::ToSemicolon, text)?;
@@ -1195,6 +1217,7 @@ impl Checker<'_> {
             }
             Some(_) => {}
             None => {
+                self.objects.push((name.clone(), elements.clone()));
                 self.memory.objects.insert(name.clone(), elements);
             }
         }
@@ -2125,7 +2148,7 @@ impl Checker<'_> {
         let Some(name) = self.identifier()? else {
             return Ok(());
         };
-        if !self.memory.elements.contains(&name) {
+        if !self.memory.elements.contains_key(&name) {
             return self.say(&format!("Element \"{name}\" is undefined"));
         }
         self.add(Code::Other);

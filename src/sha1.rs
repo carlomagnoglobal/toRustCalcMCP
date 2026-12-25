@@ -9,6 +9,7 @@
 use num_bigint::{BigInt, Sign};
 use num_traits::Zero;
 
+use crate::calc::settings::{self, Item};
 use crate::number::Num;
 use crate::value::Value;
 
@@ -29,6 +30,7 @@ mod kind {
     pub const FILE: u32 = 10;
     pub const RAND: u32 = 11;
     pub const RANDOM: u32 = 12;
+    pub const CONFIG: u32 = 13;
     pub const HASH: u32 = 14;
 }
 
@@ -290,6 +292,20 @@ impl State {
                 self.integer(&residue.clone().into());
                 self.integer(&modulus.clone().into());
             }
+            Value::Settings(all) => {
+                self.mark_type(kind::CONFIG);
+                for (at, item) in settings::for_digest(all).into_iter().enumerate() {
+                    match item {
+                        Item::Word(word) => self.machine(word as u64),
+                        Item::Number(n) => self.number(&n),
+                        Item::Text(text) => {
+                            self.octets(&crate::octets::bytes(&text));
+                            // calc goes on from the two prompts as from words.
+                            self.bytes = !settings::PROMPTS.contains(&at);
+                        }
+                    }
+                }
+            }
             Value::Sha1(other) => self.hash_state(&other.clone()),
             _ => return Err("sha1: cannot hash this type of value".to_string()),
         }
@@ -304,16 +320,21 @@ impl State {
         self.machine(other.bytes.into());
         self.machine(BASE.into());
         self.machine(BLOCK as u64);
-        // The digest, the count in two halves, the bytes filled, the block.
-        let counts = [other.count as u32, (other.count >> 32) as u32];
-        let filled = [other.filled as u32];
-        let words: Vec<u32> = [&other.digest[..], &counts, &filled].concat();
-        self.machine((words.len() * 4 + BLOCK) as u64);
-        for word in words {
-            self.update(&word.to_le_bytes());
-        }
-        self.update(&other.block);
+        let held = other.octets_held();
+        self.machine(held.len() as u64);
+        self.update(&held);
         self.bytes = false;
+    }
+
+    /// The state as calc keeps it in memory: the digest, the count in two
+    /// halves, the bytes filled and the block.
+    pub fn octets_held(&self) -> Vec<u8> {
+        let counts = [self.count as u32, (self.count >> 32) as u32];
+        let filled = [self.filled as u32];
+        let words = self.digest.iter().chain(&counts).chain(&filled);
+        let mut held: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
+        held.extend(self.block);
+        held
     }
 
     /// An open file: its size, position, device and inode.

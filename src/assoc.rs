@@ -5,6 +5,7 @@
 //! table. The table's sizes, the growth rule and the numbers each type adds to
 //! a hash are calc's own (`assocfunc.c`, `quickhash.c` and `value.h`).
 
+use crate::calc::settings::{self, Item};
 use crate::number::Num;
 use crate::octets;
 use crate::value::{Atom, Value};
@@ -40,6 +41,11 @@ fn number(h: u32, n: &Num) -> u32 {
         false => integer(h, n.denom()),
     };
     integer(h, n.numer())
+}
+
+/// Feed an octet of a block or string into a hash.
+pub fn hash_octet(h: u32, octet: u8) -> u32 {
+    step(h.wrapping_add(16), octet.into())
 }
 
 /// Feed one value into a hash. Large values are only sampled.
@@ -83,7 +89,37 @@ pub fn hash(h: u32, v: &Value) -> u32 {
             let h = step(h.wrapping_add(12), buffer.wrapping_add(bits));
             magnitude(magnitude(h, false, residue), false, modulus)
         }
-        // These hold what only calc has, so their hashes are the port's own.
+        Value::Rand(state) => {
+            let (bits, buffer, j, k, left, slots, shuffle) = state.parts();
+            let h = [j as u32, k as u32, bits, left]
+                .into_iter()
+                .fold(h.wrapping_add(11), step);
+            // calc reads as many words as it has from the buffer on, but in
+            // memory two come between, of `j` and `left`: so the last two of
+            // the table are left out.
+            let words = [buffer, j, left.into()];
+            let words = words
+                .iter()
+                .chain(&slots)
+                .chain(&shuffle[..shuffle.len() - 2]);
+            words.fold(h, |h, word| step(h, *word as u32))
+        }
+        Value::Settings(all) => {
+            let (mixed, rest) = settings::for_hash(all);
+            let h = step(h.wrapping_add(13), mixed);
+            rest.iter().fold(h, |h, item| match item {
+                Item::Word(word) => step(h, *word as u32),
+                Item::Number(n) => number(h, n),
+                Item::Text(text) => octets::bytes(text)
+                    .into_iter()
+                    .fold(h, |h, b| step(h, i32::from(b as i8) as u32)),
+            })
+        }
+        Value::Sha1(state) => state
+            .octets_held()
+            .into_iter()
+            .fold(h, |h, b| step(h, b.into())),
+        // calc hashes no others; these tell the keys of associations apart.
         other => {
             let text = format!("{other:?}");
             text.bytes().fold(h, |h, b| step(h, b.into()))

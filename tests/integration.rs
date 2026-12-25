@@ -4524,7 +4524,9 @@ fn test_write_help_and_shell_statements() {
     std::fs::remove_file(&file).unwrap();
     assert_eq!(shown, "5 1 2-3i a\"b");
     assert_eq!(written, "r = -33/7;\ns = \"a\\\"b\";\nx = 5;\nz = 2-3i;\n");
-    assert!(render("help sin").starts_with("sin("));
+    // calc's text, and the port's for what only it has.
+    assert!(render("help sin").starts_with("NAME\n    sin - "));
+    assert!(render("help cbrt").starts_with("cbrt("));
     // These words are still names for variables.
     assert_eq!(
         render("help = 6; print help / 2; write = 1; print write"),
@@ -5913,4 +5915,43 @@ fn test_inverses_and_digits_with_negative_arguments() {
         render("digit(1234567,2,-10); digits(12345,-10); places(1/8,-2); reverse(\"abc\")"),
         "5\n5\n3\n\"cba\""
     );
+}
+
+/// Every file of calc's help is found by its name, without its `##` lines.
+#[test]
+fn test_help_gives_calcs_files() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/calc/help");
+    let mut count = 0;
+    for entry in std::fs::read_dir(folder).expect("src/calc/help") {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines = text.split_inclusive('\n');
+        let shown: String = lines.filter(|line| !line.starts_with("##")).collect();
+        // These names stand for other topics.
+        if !["copy", "copying", "define"].contains(&name) {
+            assert_eq!(torustcalcmcp::help::find(name).unwrap(), shown, "{name}");
+        }
+        count += 1;
+    }
+    assert!(count >= 390);
+    let full = torustcalcmcp::help::find("full").unwrap();
+    assert!(full.starts_with("*************\n* intro\n"));
+    assert!(torustcalcmcp::help::find("rcalc/mcp")
+        .unwrap()
+        .contains("JSON-RPC"));
+    assert!(torustcalcmcp::help::find("../secret").is_err());
+}
+
+#[test]
+fn test_declarations_inside_expressions() {
+    assert_eq!(
+        render("define f(n) { while (local c < n) c++; return c; }; f(4)"),
+        "4"
+    );
+    assert_eq!(
+        render("define g() { if (static k++ > 1) return 0; return k; }; g(); g(); g()"),
+        "1\n2\n0"
+    );
+    assert_eq!(render("(global gk) = 6; gk; abs(global gm)"), "6\n0");
 }

@@ -22,14 +22,11 @@ calc 2.15.1.0, as installed, is the reference.
 
 Small ones left:
 
-- A line with an error does nothing at all here; in calc its `static` names and
-  its `obj` types are declared all the same.
-- `x.name` of a value that is no object fails with the port's own text, and
-  `m[]` of a one-dimensional matrix is its first element, not an error.
-- An `eps` below 0 or above 1 is refused by `atan2` and `hypot`, where calc
-  rounds to it.
-- A declaration inside an expression, as in `while (global x > 0)`, is an error.
-- `help` shows this port's own texts.
+- An element of a temporary value, as in `list(1)[0]`, may be an argument of
+  `hash`; calc reports an error.
+- An `undefine` on a line with an error does nothing; calc still removes the
+  function.
+- `help $x`, with a variable that does not exist, gives another error text.
 
 Cannot be matched, or would mean nothing here:
 
@@ -71,6 +68,15 @@ bytes from beyond its string.
   undefined variable does not run, and a function that uses one is not defined; a
   function must declare the variables it assigns; an error ends piped input
   without `-c`; the 21st error value ends the session (`errmax`).
+- `help` shows calc's own help files, through `$PAGER` on a terminal. This port's
+  topics are listed by `help rcalc` and shown by `help rcalc/TOPIC`.
+- `m[]` of a matrix with dimensions is an error, as in calc; it gave the first
+  element. `x.name` of a matrix or list is the element with that name's number.
+- `config` and `epsilon` take only what calc takes (`epsilon` must be below 1).
+- `hash()` and `sha1()` give calc's values for every type that calc hashes.
+- A line with an error still declares its `static` names and `obj` types.
+- `global x`, `local x` and `static x` may stand inside an expression.
+- `atan2`, `hypot`, `pi` and `agd` take a negative `eps`.
 - Mistakes are told in calc's words, with the file and line, and with its
   warnings, before anything on the line runs. A missing expression is null, as
   in `x = ;`.
@@ -125,7 +131,7 @@ bytes from beyond its string.
   `asinh`, `acosh`) are rounded step by step at `eps`, as `calc`. They can be off
   by more than `eps` where before they were accurate.
 - `hash()` gives `calc`'s values for strings, numbers, null and lists (of a list,
-  only the last and first elements count, as in `calc`); other types do not match.
+  only the last and first elements count, as in `calc`).
 - `acovercos`, `ahavercos`, `ahacoversin` and `ahacovercos` give `calc`'s values
   and no longer always invert their functions.
 - `strcpy` and `strncpy` keep the first string's size and change it, as `calc`;

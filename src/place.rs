@@ -11,7 +11,8 @@ use crate::value::Atom;
 pub enum Access {
     Index(Vec<Atom>),
     Flat(i64),
-    Member(String),
+    /// `x.name`, with the number calc gives the name.
+    Member(String, usize),
 }
 
 /// Which variable a name means.
@@ -40,7 +41,7 @@ impl Place {
                 Atom::Num(n) if n.is_integer() => n.numer().to_i64(),
                 _ => None,
             },
-            Access::Member(_) => None,
+            Access::Member(..) => None,
         }
     }
 

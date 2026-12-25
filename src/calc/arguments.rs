@@ -20,6 +20,7 @@
 //! A copy of version 2.1 of the GNU Lesser General Public License is in the
 //! file `COPYING-LGPL` beside this one.
 
+use crate::calc::settings;
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -103,6 +104,23 @@ pub fn first(name: &str, a: &[Value]) -> Option<Verdict> {
         }
     }
     match (name, a) {
+        ("config", [Value::Str(item), value]) if settings::beyond(item.as_str(), value) => {
+            settings::refused(item.as_str(), value).map(Verdict::Fails)
+        }
+        ("epsilon", [value]) if settings::beyond("epsilon", value) => {
+            settings::refused("epsilon", value).map(Verdict::Fails)
+        }
+        ("power", [x, y, eps])
+            if number(eps).is_some_and(|e| *e >= Num::one())
+                && [x, y]
+                    .iter()
+                    .all(|v| matches!(v, Value::Number(_) | Value::Complex(..)))
+                && (number(y).is_none() || number(x).is_none_or(Num::is_negative)) =>
+        {
+            Some(Verdict::Fails(
+                "Invalid epsilon value for complex power".to_string(),
+            ))
+        }
         ("abs", [v, _])
             if !matches!(
                 v,
@@ -120,7 +138,9 @@ pub fn first(name: &str, a: &[Value]) -> Option<Verdict> {
                 fails("E_AGD_1")
             } else if !matches!(v, Value::Number(_) | Value::Complex(..)) {
                 fails("E_AGD_2")
-            } else if number(v).is_some_and(|n| !n.is_zero()) && !below_one(eps) {
+            } else if number(v).is_some_and(|n| !n.is_zero())
+                && !number(eps).is_some_and(|e| e.abs() < Num::from_integer(1.into()))
+            {
                 fails("E_AGD_3")
             } else {
                 None
@@ -413,6 +433,10 @@ fn numbers(name: &str, a: &[Value]) -> Option<String> {
             let text = format!("{name} count arg (2nd) must be an integer or omitted");
             when(broken(1), &text)
         }),
+        "atan2" | "hypot" if a.len() == 3 => {
+            when(sign(2) == 0, &format!("Zero epsilon value for {name}"))
+        }
+        "pi" if a.len() == 1 => when(sign(0) == 0, "zero epsilon value for pi"),
         "power" => when(sign(0) == 0 && sign(1) < 0, "Negative power of zero"),
         "ltol" => {
             let leg = number(a.first()?)?;
@@ -460,6 +484,14 @@ pub fn explain(name: &str, a: &[Value], defined: impl Fn(&str) -> bool) -> Optio
         return (!text.starts_with("E_")).then_some(text);
     }
     let v = a.first()?;
+    match (name, a) {
+        ("config", [Value::Str(item), rest @ ..]) => {
+            return settings::refused(item.as_str(), rest.first().unwrap_or(&Value::Null));
+        }
+        ("config", _) => return Some("Non-string for config".to_string()),
+        ("epsilon", [value]) => return settings::refused(name, value),
+        _ => {}
+    }
     if let Some(text) = random(name, a) {
         return Some(text.to_string());
     }
@@ -502,6 +534,14 @@ pub fn explain(name: &str, a: &[Value], defined: impl Fn(&str) -> bool) -> Optio
         _ => None,
     }
 }
+
+/// What calc says when `errmax` is passed.
+pub fn too_many_errors(code: i64) -> String {
+    format!("Error {code} caused errcount to exceed errmax")
+}
+
+/// `x.name` where `x` has no elements.
+pub const NO_ELEMENTS: &str = "Not initializing matrix, object or list";
 
 /// Seeds and moduli below this are special to `srandom`.
 fn limit() -> Num {
@@ -634,6 +674,9 @@ impl Shape {
     pub fn no_element(self, indices: &[Atom], used: usize) -> String {
         let what = self.name();
         let left = &indices[used.min(indices.len())..];
+        if left.is_empty() && matches!(self, Shape::List) {
+            return "list has only one dimension".to_string();
+        }
         match self {
             Shape::Object | Shape::Other if used > 0 => {
                 return "Non-matrix argument for matindex".to_string();

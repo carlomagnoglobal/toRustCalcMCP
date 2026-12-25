@@ -1,0 +1,72 @@
+Element "p" is undefined
+
+Semicolon expected
+
+"p" is undefined
+
+Not initializing matrix, object or list
+
+Not initializing matrix, object or list
+
+Not initializing matrix, object or list
+
+Semicolon expected
+
+"p" is undefined
+
+Not initializing matrix, object or list
+
+Not initializing matrix, object or list
+
+Semicolon expected
+
+"p" is undefined
+
+"ix" is undefined
+
+Not initializing matrix, object or list
+
+Not initializing matrix, object or list
+
+Element "zzz" is undefined
+
+Indexing a 1d matrix as a 0d matrix
+
+Indexing a 1d matrix as a 0d matrix
+
+Indexing a 2d matrix as a 0d matrix
+
+list has only one dimension
+
+Illegal value for indexing
+
+Indexing a 1d matrix as a 0d matrix
+
+Missing operator
+
+Missing operator
+
+Warning: Unnecessary global specifier
+Illegal assignment
+
+Warning: Unnecessary global specifier
+Warning: Unnecessary global specifier
+Warning: redeclaration of global "v"
+Bad syntax in declaration statement
+
+Warning: Constant before comma operator
+Missing operator
+
+"s5" is undefined
+
+Missing operator
+
+Missing operator
+
+Warning: Constant before comma operator
+Compilation of "lost" failed: 1 error(s)
+
+"sl" is undefined
+
+Missing operator
+

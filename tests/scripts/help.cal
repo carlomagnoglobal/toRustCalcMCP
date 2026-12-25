@@ -1,0 +1,9 @@
+help abs
+help =
+help nothere
+help "a b"
+help mod // quo
+help copyright; 1
+help
+abs(-1)
+quit

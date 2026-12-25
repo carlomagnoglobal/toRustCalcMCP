@@ -1,0 +1,670 @@
+NAME
+    abs - absolute value
+
+SYNOPSIS
+    abs(x [,eps])
+
+TYPES
+    If x is an object of type xx, the function xx_abs has to have
+    been defined; this will determine the types for x, eps and
+    the returned value.
+
+    For non-object x and eps:
+
+    x           number (real or complex)
+    eps         ignored if x is real, nonzero real for complex x,
+                defaults to epsilon().
+
+    return      non-negative real
+
+DESCRIPTION
+    If x is real, returns the absolute value of x, i.e. x if x >= 0,
+    -x if x < 0.
+
+    For complex x with zero real part, returns the absolute value of im(x).
+
+    For other complex x, returns the multiple of eps nearest to the absolute
+    value of x, or in the case of two equally near nearest values, the
+    the nearest even multiple of eps.  In particular, with eps = 10^-n,
+    the result will be the absolute value correct to n decimal places.
+
+EXAMPLE
+    ; print abs(3.4), abs(-3.4)
+    3.4 3.4
+
+    ; print abs(3+4i, 1e-5), abs(4+5i, 1e-5), abs(4+5i, 1e-10)
+    5 6.40312 6.4031242374
+
+LIMITS
+    when x is complex, eps != 0
+
+LINK LIBRARY
+    NUMBER *qqabs(NUMBER *x)
+
+SEE ALSO
+    cmp, epsilon, hypot, norm, near, obj
+
+NAME
+    & - address operator
+
+SYNOPSIS
+    &X
+
+TYPES
+    X           expression specifying an octet, lvalue, string or number
+
+    return      pointer
+
+DESCRIPTION
+    &X returns the address at which information for determining the current
+    value of X is stored.  After an assignment as in p = &X, the
+    value of X is accessible by *p so long as the connection between p
+    and the value is not broken by relocation of the information or by the
+    value ceasing to exist.  Use of an address after the connection
+    is broken is unwise since the calculator may use that address for other
+    purposes; the consequences of attempting to write data to, or
+    otherwise accessing, such a vacated address may be catastrophic.
+
+    An octet is normally expressed by B[i] where B is a block and
+    0 <= i < sizeof(B).  &B[i] then returns the address at which this
+    octet is located until the block is freed or relocated.  Freeing
+    of an unnamed block B occurs when a new value is assigned to B or
+    when B ceases to exist; a named block B is freed by blkfree(B).
+    A block is relocated when an operation like copying to B requires
+    a change of sizeof(B).
+
+    An lvalue may be expressed by an identifier for a variable, or by
+    such an identifier followed by one or more qualifiers compatible with
+    the type of values associated with the variable and earlier qualifiers.
+    If an identifier A specifies a global or static variable, the address
+    &A is permanently associated with that variable.  For a local variable
+    or function parameter A, the association of the variable with &A
+    is limited to each occasion when the function is called.  If X specifies a
+    component or element of a matrix or object, connection of
+    &X with that component or element depends only on the continued existence
+    of the matrix or object.  For example, after
+
+        ; mat A[3]
+
+    the addresses &A[0], &A[1], &A[2] locate the three elements
+    of the matrix specified by A until another value is assigned to A, etc.
+    Note one difference from C in that &A[0] is not the same as A.
+
+    An element of a list has a fixed address while the list exists and
+    the element is not removed by pop(), remove(), or delete(); the index
+    of the element changes if an element is pushed onto the list, or if
+    earlier elements are popped or deleted.
+
+    Elements of an association have fixed addresses so long as the association
+    exists.  If A[a,b,...] has not been defined for the association A,
+    &A[a,b,...] returns the constant address of a particular null value.
+
+    Some other special values have fixed addresses; e.g. the old value (.).
+
+    Some arithmetic operations are defined for addresses but these should
+    be used only for octets or components of a matrix or object where the
+    results refer to octets in the same block or existing components of the
+    same matrix or object.  For example, immediately after
+
+        ; mat A[10]
+        ; p = &A[5]
+
+    it is permitted to use expressions like p + 4, p - 5, p++ .
+
+    Strings defined literally have fixed addresses, e.g., after
+
+        ; p = &"abc"
+        ; A = "abc"
+
+    the address &*A of the value of A will be equal to p.
+
+    Except in cases like strcat(A, "") when *A identified with a literal
+    string as above, definitions of string values using strcat() or substr()
+    will copy the relevant strings to newly allocated addresses which will
+    be usable only while the variables retain these defined values.
+    For example, after
+
+        ; B = C = strcat("a", "bc");
+
+    &*B and &*C will be different.  If p is defined by p = &*B, p should
+    not be used after a new value is assigned to B, or B ceases to exist,
+    etc.
+
+    When compilation of a function encounters for the first time a particular
+    literal number or the result of simple arithmetic operations (like +, -, *,
+    or /) on literal numbers, that number is assigned to a particular
+    address which is then used for later similar occurrences of that number
+    so long as the number remains associated with at least one function or
+    lvalue.  For example, after
+
+        ; x = 27;
+        ; y = 3 * 9;
+        ; define f(a) = 27 + a;
+
+    the three occurrences of 27 have the same address which may be displayed
+    by any of &27, &*x, &*y and &f(0).  If x and y are assigned
+    other values and f is redefined or undefined and the 27 has not been
+    stored elsewhere (e.g. as the "old value" or in another function
+    definition or as an element in an association), the address assigned at
+    the first occurrence of 27 will be freed and calc may later use it for
+    another number.
+
+    When a function returns a number value, that number value is usually
+    placed at a newly allocated address, even if an equal number is stored
+    elsewhere.  For example calls to f(a), as defined above, with the same
+    non-zero value for a will be assigned to different addresses as can be
+    seen from printing &*A, &*B, &*C after
+
+        ; A = f(2); B = f(2); C = f(2);
+
+    (the case of f(0) is exceptional since 27 + 0 simply copies the 27
+    rather than creating a new number value).  Here it is clearly more
+    efficient to use
+
+        ; A = B = C = f(2);
+
+    which, not only performs the addition in f() only once, but stores the
+    number values for A, B and C at the same address.
+
+    Whether a value V is a pointer and if so, its type, is indicated by the
+    value returned by isptr(V): 1, 2, 3, 4 for octet-, value-, string-
+    and number-pointer respectively, and 0 otherwise.
+
+    The output when addresses are printed consists of a description (o_ptr,
+    v_ptr, s_ptr, n_ptr) followed by : and the address printed in
+    %p format.
+
+    Iteration of & is not permitted; &&X causes a "non-variable operand"
+    scan error.
+
+EXAMPLE
+    Addresses for particular systems may differ from those displayed here.
+
+    ; mat A[3]
+    ; B = blk()
+
+    ; print &A, &A[0], &A[1]
+    v-ptr: 1400470d0 v-ptr: 140044b70 v-ptr: 140044b80
+
+    ; print &B, &B[0], &B[1]
+    v-ptr: 140047130 o-ptr: 140044d00 o-ptr: 140044d01
+
+    ; a = A[0] = 27
+    ; print &*a, &*A[0]. &27
+    n_ptr: 14003a850 n_ptr: 14003a850 n_ptr: 14003a850
+
+    ; a = A[0] = "abc"
+    ; print &*a, &*A[0], &"abc"
+    s_ptr: 14004cae0 s_ptr: 14004cae0 s_ptr: 14004cae0
+
+LIMITS
+    none
+
+LINK LIBRARY
+    none
+
+SEE ALSO
+    dereference, isptr
+
+NAME
+    mod - compute the remainder for an integer quotient
+
+SYNOPSIS
+    mod(x, y [,rnd])
+    x % y
+
+TYPES
+    If x is a matrix or list, the returned value is a matrix or list v of
+    the same structure for which each element v[[i]] = mod(x[[i]], y, rnd).
+
+    If x is an xx-object or x is not an object and y is an xx-object,
+    this function calls the user-defined function xx_mod(x, y, rnd);
+    the types of arguments and returned value are as required by the
+    definition of xx_mod().
+
+    If neither x nor y is an object, or x is not a matrix or list:
+
+    x           number (real or complex)
+    y           real
+    rnd         integer, defaults to config("mod")
+
+    return      number
+
+DESCRIPTION
+    The expression:
+
+        x % y
+
+    is equivalent to call:
+
+        mod(x, y)
+
+    The function:
+
+        mod(x, y, rnd)
+
+    is equivalent to:
+
+        config("mod", rnd), x % y
+
+    except that the global config("mod") value does not change.
+
+    If x is real or complex and y is zero, mod(x, y, rnd) returns x.
+
+    If x is complex, mod(x, y, rnd) returns
+                mod(re(x), y, rnd) + mod(im(x), y, rnd) * 1i.
+
+    In the following it is assumed x is real and y is nonzero.
+
+    If x/y is an integer mod(x, y, rnd) returns zero.
+
+    If x/y is not an integer, mod(x, y, rnd) returns one of the two
+    values of r for which for some integer q exists such that x = q * y + r
+    and abs(r) < abs(y).  Which of the two values or r that is returned is
+    controlled by rnd.
+
+    If bit 4 of rnd is set (e.g. if 16 <= rnd < 32) abs(r) <= abs(y)/2;
+    this uniquely determines r if abs(r) < abs(y)/2.  If bit 4 of rnd is
+    set and abs(r) = abs(y)/2, or if bit 4 of r is not set, the result for
+    r depends on rnd as in the following table:
+
+             rnd & 15      sign of r            parity of q
+
+                0            sgn(y)
+                1           -sgn(y)
+                2            sgn(x)
+                3           -sgn(x)
+                4             +
+                5             -
+                6            sgn(x/y)
+                7           -sgn(x/y)
+                8                                  even
+                9                                  odd
+               10                               even if x/y > 0, otherwise odd
+               11                               odd if x/y > 0, otherwise even
+               12                               even if y > 0, otherwise odd
+               13                               odd if y > 0, otherwise even
+               14                               even if x > 0, otherwise odd
+               15                               odd if x > 0, otherwise even
+
+                NOTE: Blank entries in the table above indicate that the
+                     description would be complicated and probably not of
+                     much interest.
+
+    The C language method of modulus and integer division is:
+
+            config("quomod", 2)
+            config("quo", 2)
+            config("mod", 2)
+
+    This dependence on rnd is consistent with quo(x, y, rnd) and
+    appr(x, y, rnd) in that for any real x and y and any integer rnd,
+
+            x = y * quo(x, y, rnd) + mod(x, y, rnd).
+            mod(x, y, rnd) = x - appr(x, y, rnd)
+
+    If y and rnd are fixed and mod(x, y, rnd) is to be considered as
+    a canonical residue of x % y, bits 1 and 3 of rnd should be
+    zero: if 0 <= rnd < 32, it is only for rnd = 0, 1, 4, 5, 16, 17,
+    20, or 21, that the set of possible values for mod(x, y, rnd)
+    form an interval of length y, and for any x1, x2,
+
+            mod(x1, y, rnd) = mod(x2, y, rnd)
+
+    is equivalent to:
+
+            x1 is congruent to x2 modulo y.
+
+    This is particularly relevant when working with the ring of
+    integers modulo an integer y.
+
+EXAMPLE
+    ; print mod(11,5,0), mod(11,5,1), mod(-11,5,2), mod(-11,-5,3)
+    1 -4 -1 4
+
+    ; print mod(12.5,5,16), mod(12.5,5,17), mod(12.5,5,24), mod(-7.5,-5,24)
+    2.5 -2.5 2.5 2.5
+
+    ; A = list(11,13,17,23,29)
+    ; print mod(A,10,0)
+
+    list (5 elements, 5 nonzero):
+        [[0]] = 1
+        [[1]] = 3
+        [[2]] = 7
+        [[3]] = 3
+        [[4]] = 9
+
+LIMITS
+    none
+
+LINK LIBRARY
+    void modvalue(VALUE *x, VALUE *y, VALUE *rnd, VALUE *result)
+    NUMBER *qmod(NUMBER *y, NUMBER *y, long rnd)
+
+SEE ALSO
+    quo, quomod, //, %
+
+NAME
+    quo - compute integer quotient of a value by a real number
+
+SYNOPSIS
+    quo(x, y [,rnd]) or x // y
+
+TYPES
+    If x is a matrix or list, the returned value is a matrix or list v of
+    the same structure for which each element v[[i]] = quo(x[[i]], y, rnd).
+
+    If x is an xx-object or x is not an object and y is an xx-object,
+    this function calls the user-defined function xx_quo(x, y, rnd);
+    the types of arguments and returned value are as required by the
+    definition of xx_quo().
+
+    If neither x nor y is an object, and x is not a matrix or list:
+
+    x           number (real or complex)
+    y           real
+    rnd         integer, defaults to config("quo")
+
+    return      number
+
+DESCRIPTION
+    If x is real or complex and y is zero, quo(x, y, rnd) returns zero.
+
+    If x is complex, quo(x, y, rnd) returns
+                 quo(re(x), y, rnd) + quo(im(x), y, rnd) * 1i.
+
+    In the following it is assumed that x is real and y is nonzero.
+
+    If x/y is an integer quo(x, y, rnd) returns x/y.
+
+    If x is real, y nonzero and x/y is not an integer, x // y returns
+   one of the two integers v for which abs(x/y - v) < 1.  Which
+   integer is returned is controlled by rnd as follows:
+
+                rnd     sign of x/y - v         Description of rounding
+
+                0             +                 down, towards minus infinity
+                1             -                 up, towards infinity
+                2           sgn(x/y)            towards zero
+                3          -sgn(x/y)            from zero
+                4           sgn(y)
+                5          -sgn(y)
+                6           sgn(x)
+                7          -sgn(x)
+                8                               to nearest even integer
+                9                               to nearest odd integer
+               10                               even if x/y > 0, otherwise odd
+               11                               odd if x/y > 0, otherwise even
+               12                               even if y > 0, otherwise odd
+               13                               odd if y > 0, otherwise even
+               14                               even if x > 0, otherwise odd
+               15                               odd if x > 0, otherwise even
+
+             16-31                              to nearest integer when this
+                                                is uniquely determined;
+                                                otherwise, when x/y is a
+                                                half-integer, as if
+                                                rnd replaced by rnd & 15
+
+                NOTE: Blank entries in the table above indicate that the
+                     description would be complicated and probably not of
+                     much interest.
+
+    The C language method of modulus and integer division is:
+
+            config("quomod", 2)
+            config("quo", 2)
+            config("mod", 2)
+
+EXAMPLE
+    print quo(11,5,0), quo(11,5,1), quo(-11,5,2), quo(-11,-5,3)
+    2 3 -2 3
+
+    print quo(12.5,5,16), quo(12.5,5,17), quo(12.5,5,24), quo(-7.5,-5,24)
+    2 3 2 2
+
+LIMITS
+    none
+
+LINK LIBRARY
+    void quovalue(VALUE *x, VALUE *y, VALUE *rnd, VALUE *result)
+    NUMBER *qquo(NUMBER *x, NUMBER *y, long rnd)
+
+SEE ALSO
+    mod, quomod, //, %
+
+NAME
+    quo - compute integer quotient of a value by a real number
+
+SYNOPSIS
+    quo(x, y [,rnd]) or x // y
+
+TYPES
+    If x is a matrix or list, the returned value is a matrix or list v of
+    the same structure for which each element v[[i]] = quo(x[[i]], y, rnd).
+
+    If x is an xx-object or x is not an object and y is an xx-object,
+    this function calls the user-defined function xx_quo(x, y, rnd);
+    the types of arguments and returned value are as required by the
+    definition of xx_quo().
+
+    If neither x nor y is an object, and x is not a matrix or list:
+
+    x           number (real or complex)
+    y           real
+    rnd         integer, defaults to config("quo")
+
+    return      number
+
+DESCRIPTION
+    If x is real or complex and y is zero, quo(x, y, rnd) returns zero.
+
+    If x is complex, quo(x, y, rnd) returns
+                 quo(re(x), y, rnd) + quo(im(x), y, rnd) * 1i.
+
+    In the following it is assumed that x is real and y is nonzero.
+
+    If x/y is an integer quo(x, y, rnd) returns x/y.
+
+    If x is real, y nonzero and x/y is not an integer, x // y returns
+   one of the two integers v for which abs(x/y - v) < 1.  Which
+   integer is returned is controlled by rnd as follows:
+
+                rnd     sign of x/y - v         Description of rounding
+
+                0             +                 down, towards minus infinity
+                1             -                 up, towards infinity
+                2           sgn(x/y)            towards zero
+                3          -sgn(x/y)            from zero
+                4           sgn(y)
+                5          -sgn(y)
+                6           sgn(x)
+                7          -sgn(x)
+                8                               to nearest even integer
+                9                               to nearest odd integer
+               10                               even if x/y > 0, otherwise odd
+               11                               odd if x/y > 0, otherwise even
+               12                               even if y > 0, otherwise odd
+               13                               odd if y > 0, otherwise even
+               14                               even if x > 0, otherwise odd
+               15                               odd if x > 0, otherwise even
+
+             16-31                              to nearest integer when this
+                                                is uniquely determined;
+                                                otherwise, when x/y is a
+                                                half-integer, as if
+                                                rnd replaced by rnd & 15
+
+                NOTE: Blank entries in the table above indicate that the
+                     description would be complicated and probably not of
+                     much interest.
+
+    The C language method of modulus and integer division is:
+
+            config("quomod", 2)
+            config("quo", 2)
+            config("mod", 2)
+
+EXAMPLE
+    print quo(11,5,0), quo(11,5,1), quo(-11,5,2), quo(-11,-5,3)
+    2 3 -2 3
+
+    print quo(12.5,5,16), quo(12.5,5,17), quo(12.5,5,24), quo(-7.5,-5,24)
+    2 3 2 2
+
+LIMITS
+    none
+
+LINK LIBRARY
+    void quovalue(VALUE *x, VALUE *y, VALUE *rnd, VALUE *result)
+    NUMBER *qquo(NUMBER *x, NUMBER *y, long rnd)
+
+SEE ALSO
+    mod, quomod, //, %
+
+
+calc - arbitrary precision calculator
+
+Copyright (C) 1999-2023  David I. Bell, Landon Curt Noll and Ernest Bowen
+
+Initial author:  David I. Bell
+
+Calc is open software; you can redistribute it and/or modify it under
+the terms of the version 2.1 of the GNU Lesser General Public License
+as published by the Free Software Foundation.
+
+Please see the file COPYING, or use the calc command:
+
+	help copying
+
+for important copyright and license information!
+1
+For more information while running calc, type  help  followed by one of the
+following topics:
+
+    topic               description
+    -----               -----------
+    intro               introduction to calc
+    overview            overview of calc
+    calc                calc man page, how to invoke the calc command
+
+    assoc               using associations
+    builtin             builtin functions
+    command             top level commands
+    config              configuration parameters
+    custom              information about the custom builtin interface
+    define              how to define functions
+    environment         how environment variables affect calc
+    errorcodes          calc generated error codes
+    expression          expression sequences
+    file                using files
+    history             command history
+    interrupt           how interrupts are handled
+    list                using lists
+    mat                 using matrices
+    obj                 user defined data types
+    operator            math, relational, logic and variable access operators
+    resource            standard calc resource files
+    script              using calc shell scripts
+    statement           flow control and declaration statements
+    types               builtin data types
+    unexpected          unexpected syntax/usage surprises for C programmers
+    variable            variables and variable declarations
+
+    bindings            input & history character bindings
+    custom_cal          information about custom calc resource files
+    libcalc             using the arbitrary precision routines in a C program
+    new_custom          information about how to add new custom functions
+    cscript             info on the calc shell scripts supplied with calc
+
+    archive             where to get the latest versions of calc
+    bugs                known bugs and mis-features
+    changes             recent changes to calc
+    contrib             how to contribute scripts, code or custom functions
+    todo                list of priority action items for calc
+    wishlist            wish list of future enhancements of calc
+
+    credit              who wrote calc and who helped
+    copyright           calc copyright and the GNU LGPL
+    copying             details on the Calc GNU Lesser General Public License
+    copying-lgpl        calc GNU Lesser General Public License text
+    questions           how to ask simple general question about calc
+    release             on calc versions and releases
+
+    help                this file
+    full                all of the above (in the above order)
+
+For example:
+
+    help usage
+
+will print the calc command usage information.  One can obtain calc help
+without invoking any startup code by running calc as follows:
+
+    calc -q help topic
+
+where 'topic' is one of the topics listed above.
+
+You can also ask for help on a particular builtin function name.  For example:
+
+    help asinh
+    help round
+
+See:
+
+    help builtin
+
+for a list of builtin functions.
+
+Some calc operators have their own help pages:
+
+    help =
+    help ->
+    help *
+    help .
+    help %
+    help //
+    help #
+
+If the -m mode disallows opening files for reading or execution of programs,
+then the help facility will be disabled.  See:
+
+    help usage
+
+for details of the -m mode.
+
+The help command is able to display installed help files for custom builtin
+functions.  However, if the custom name is the same as a standard help
+file, the standard help file will be displayed instead.  The custom help
+builtin should be used to directly access the custom help file.
+
+For example, the custom help builtin has the same name as the standard
+help file.  That is:
+
+    help help
+
+will print this file only.  However the custom help builtin will print
+only the custom builtin help file:
+
+    custom("help", "help");
+
+will by-pass a standard help file and look for the custom version directly.
+
+As a hack, the following:
+
+     help custhelp/anything
+
+as the same effect as:
+
+    custom("help", "anything");
+
+The man command is an alias for the help command.  For example:
+
+    man sin
+
+Any help file that the help command is able to display may be
+displayed by the man command.  The man command may only display
+calc help files.
+
+1
