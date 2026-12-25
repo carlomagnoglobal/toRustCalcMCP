@@ -138,7 +138,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
             '#' if chars
                 .clone()
                 .nth(1)
-                .is_some_and(|c| c.is_alphanumeric() || "_(\"'".contains(c))
+                .is_some_and(|c| c.is_alphanumeric() || "_(\"'~".contains(c))
                 && !first =>
             {
                 chars.next();

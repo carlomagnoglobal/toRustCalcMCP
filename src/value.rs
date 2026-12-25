@@ -146,7 +146,8 @@ impl Value {
                     format!("{}-{}i", real_str, imag_clean.trim_start_matches('-'))
                 }
             }
-            Value::Str(s) => s.clone(),
+            // As in calc, writing stops at a NUL.
+            Value::Str(s) => s.split('\0').next().unwrap_or_default().to_string(),
             Value::File(fd) => format!("file({fd})"),
             Value::Sha1(_) => "sha1 hash state".to_string(),
             Value::Matrix(m) => matrix::matrix_text(m, cfg),

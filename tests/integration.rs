@@ -4728,3 +4728,35 @@ fn test_octets_of_a_block() {
         "\"AB|A\""
     );
 }
+
+#[test]
+fn test_string_operators() {
+    // Expected values are calc's.
+    let setup = "A = \"abcdef\"; B = \"xyz\";";
+    assert_eq!(
+        render(&format!("{setup} A + B; -A; 2.5 * B; A / 2; A & B")),
+        "\"abcdefxyz\"\n\"fedcba\"\n\"xyzxyzx\"\n\"abc\"\n\"``b\""
+    );
+    assert_eq!(
+        render(&format!(
+            "{setup} #A; A[1]; A[2] == \"c\"; head(A, -3); !\"\""
+        )),
+        "21\n98\n1\n\"cba\"\n1"
+    );
+    assert_eq!(
+        render(&format!("{setup} A[0] = \"Z\"; setbit(A, 8, 1); A")),
+        "\"Zccdef\""
+    );
+}
+
+#[test]
+fn test_matrix_rounding_and_average() {
+    assert_eq!(
+        render("mat M[2] = {10, 20}; x = mod(M, 7); x[0]; x[1]"),
+        "3\n6"
+    );
+    assert_eq!(
+        render("mat A[2] = {1, 2}; mat B[2] = {3, 4}; dp(A, B)"),
+        "11"
+    );
+}

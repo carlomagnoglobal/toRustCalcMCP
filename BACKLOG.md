@@ -4,7 +4,7 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Where things stand
 
-- Upstream: **3,010 of 3,753** pass in release, 741 fail, 2 are skipped.
+- Upstream: **3,119 of 3,753** pass in release, 632 fail, 2 are skipped.
 - `calc-compat-12` is merged (PR #15): blocks, pointers, more error values and
   `calc`'s `rand()`. CI passed on the PR, macOS included.
 - `calc-compat-11` is merged (PR #14): association indexing, `mod` over lists,
@@ -26,17 +26,17 @@ Last updated: 2026-12-24. Goal: pass the upstream `calc` tests in `tests/upstrea
 
 ## Next, in order
 
-The 741 failures, grouped by sampling each section (counts are approximate):
+The 632 failures, grouped by sampling each section (counts are approximate and
+from before the string and matrix work, which removed the two largest groups):
 
 | Cases | Cause | Notes |
 |------:|-------|-------|
-| 65 | String operators: `+ - * & \| \\ # ~` on strings, indexing, `segment` | `test_newstring`, `test_natnumset` |
-| 35 | `mod` and friends on matrices; `avg` of a matrix | most of `test_matrix` |
 | 35 | `goto` labels and other increment forms | `test_newop`; causes not all checked |
 | 30 | Pointer corners: `` `A[0] `` arguments, `***q`, `&*a` | `test_ptr` |
 | 30 | Builtin details: `xor` of one argument, `isqrt` of fractions, `popcnt` of rationals, `cfappr`'s third argument, `jacobi` | `test_functions` |
 | 20 | `ptest` and friends on large numbers | `test_prime` |
 | 10 | `param(n)` as something to assign to | `g_param`, `h_param` |
+| 10 | Matrix leftovers: rows as values (`mat_C[0]`), `quomod` into elements | `test_matrix` |
 | 165 | Need `random()` or RAND's digits | see "Needs your decision" |
 | rest | Smaller sections and unsorted | includes about 20 timeouts |
 
@@ -64,6 +64,9 @@ Also open: `calc` error values from more builtins.
   `memread` take a block, and `blkcpy` takes `calc`'s arguments.
 - `copy` and `swap` change the variables they are given.
 - A braced function returns nothing unless it says `return`.
+- Strings take `calc`'s operators and `s[i]`; `""` and all-NUL strings are
+  false; a string prints up to its first NUL; `size` counts every octet.
+- `avg` takes lists; `dp` and a leading `/` are new.
 - `d2dm`, `d2dms`, `g2gm`, `g2gms`, `h2hm` and `h2hms` store into variables
   when given them; `d2r`, `r2d`, `g2r` and `r2g` multiply by pi exactly.
 - `config()` knows `calc`'s other items; `mod`, `quo`, `quomod`, `round`,

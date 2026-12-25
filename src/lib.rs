@@ -12,6 +12,7 @@ pub mod lexer;
 pub mod matrix;
 pub mod mcp;
 pub mod number;
+pub mod octets;
 pub mod parser;
 pub mod place;
 pub mod rand;

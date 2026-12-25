@@ -156,15 +156,30 @@ fn f_round(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Maximum
 
 // Average
-fn f_avg(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_avg(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("avg", a, 1, 100)?;
-    let mut sum = Num::from_integer(BigInt::from(0));
-    for v in a {
-        sum += v.as_number()?;
+    // Lists count element by element; a matrix is one value.
+    fn gather<'a>(a: &'a [Value], out: &mut Vec<&'a Value>) {
+        for v in a {
+            match v {
+                Value::List(items) => gather(items, out),
+                Value::Null => {}
+                v => out.push(v),
+            }
+        }
     }
-    Ok(Value::Number(
-        sum / Num::from_integer(BigInt::from(a.len())),
-    ))
+    let mut all = Vec::new();
+    gather(a, &mut all);
+    let count = Value::Number(Num::from_integer(BigInt::from(all.len())));
+    let mut all = all.into_iter();
+    let Some(first) = all.next() else {
+        return Ok(Value::Null);
+    };
+    let mut sum = first.clone();
+    for v in all {
+        sum = it.binary_values(BinOp::Add, sum, v.clone())?;
+    }
+    it.binary_values(BinOp::Div, sum, count)
 }
 
 // GCD
@@ -3712,6 +3727,14 @@ fn f_blk(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 /// The new value of the destination of `copy`, `blkcpy` or `poke`.
 pub(crate) fn write_into(it: &mut Interp, name: &str, a: &[Value]) -> Result<Value, String> {
+    if let ("setbit", Some(Value::Str(text))) = (name, a.first()) {
+        let mut octets = crate::octets::bytes(text);
+        let at = int(a, 1)?.to_usize().ok_or("setbit: bit out of range")?;
+        let on = a.len() < 3 || !int(a, 2)?.is_zero();
+        let octet = octets.get_mut(at / 8).ok_or("setbit: bit out of range")?;
+        *octet = (*octet & !(1 << (at % 8))) | (u8::from(on) << (at % 8));
+        return Ok(Value::Str(crate::octets::string(&octets)));
+    }
     let arg = |at: usize| a.get(at).cloned().unwrap_or(Value::Null);
     let (src, mut dst, rest) = match name {
         "copy" => (arg(0), arg(1), [arg(2), arg(3), arg(4)]),
@@ -4478,7 +4501,9 @@ fn f_strlen(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("strlen", a, 1)?;
     let len = match &a[0] {
         // A NUL ends a string in calc, so char(0) is empty.
-        Value::Str(s) => s.find('\0').unwrap_or(s.len()) as i64,
+        Value::Str(s) => crate::octets::text(&crate::octets::bytes(s))
+            .chars()
+            .count() as i64,
         _ => return Err("strlen: argument must be a string".to_string()),
     };
     Ok(Value::Number(Num::from_integer(BigInt::from(len))))
@@ -4516,7 +4541,13 @@ fn f_strcat(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("strcat", a, 1, 100)?;
     let mut out = String::new();
     for (i, _) in a.iter().enumerate() {
-        out.push_str(str_arg("strcat", a, i)?);
+        // Each argument ends at its first NUL.
+        out.push_str(
+            str_arg("strcat", a, i)?
+                .split('\0')
+                .next()
+                .unwrap_or_default(),
+        );
     }
     Ok(Value::Str(out))
 }
@@ -5469,6 +5500,12 @@ fn f_polar(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // ssq(...): sum of squares of all arguments (lists included)
+/// `dp(a, b)` of matrices is handled before the call gets here.
+fn f_dp(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    argc("dp", a, 2)?;
+    Err("dp: needs two matrices".to_string())
+}
+
 fn f_ssq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("ssq", a, 1, 100)?;
     fn add_sq(acc: &mut Num, v: &Value) -> Result<(), String> {
@@ -5483,6 +5520,7 @@ fn f_ssq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
                 }
                 Ok(())
             }
+            Value::Matrix(m) => m.data.iter().try_for_each(|item| add_sq(acc, item)),
             _ => Err("ssq: arguments must be numbers or lists".to_string()),
         }
     }
@@ -5496,6 +5534,9 @@ fn f_ssq(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // setbit(x, n [, v]): set (v=1, default) or clear (v=0) bit n of integer x
 fn f_setbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("setbit", a, 2, 3)?;
+    if let Value::Str(_) = &a[0] {
+        return Err("setbit: needs a variable to change a string".to_string());
+    }
     let x = int(a, 0)?;
     let bit = int(a, 1)?.to_u64().ok_or("setbit: bit out of range")?;
     if bit > 1_000_000 {
@@ -5608,7 +5649,7 @@ fn f_bit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             let byte = usize::try_from(position / 8)
                 .ok()
                 .filter(|_| position >= 0)
-                .and_then(|i| s.as_bytes().get(i));
+                .and_then(|i| crate::octets::bytes(s).get(i).copied());
             match byte {
                 Some(byte) => byte >> (position % 8) & 1 == 1,
                 None => return Ok(Value::Null),
@@ -5633,6 +5674,15 @@ fn f_bit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Position of highest set bit (most significant bit)
 fn f_highbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("highbit", a, 1)?;
+    if let Value::Str(s) = &a[0] {
+        let octets = crate::octets::bytes(s);
+        let at = octets.iter().rposition(|&b| b != 0);
+        let bit = at.map_or(-1, |i| {
+            let byte = octets[i];
+            i as i64 * 8 + 7 - byte.leading_zeros() as i64
+        });
+        return Ok(integer(BigInt::from(bit)));
+    }
     let x = int(a, 0)?;
     // The sign is ignored; zero has no bits.
     let bits = x.magnitude().bits() as i64;
@@ -5642,6 +5692,15 @@ fn f_highbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Position of lowest set bit (least significant bit)
 fn f_lowbit(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("lowbit", a, 1)?;
+    if let Value::Str(s) = &a[0] {
+        let octets = crate::octets::bytes(s);
+        let at = octets.iter().position(|&b| b != 0);
+        let bit = at.map_or(-1, |i| {
+            let byte = octets[i];
+            i as i64 * 8 + byte.trailing_zeros() as i64
+        });
+        return Ok(integer(BigInt::from(bit)));
+    }
     let x = int(a, 0)?;
     if x.is_zero() {
         return Ok(Value::Number(Num::from_integer(BigInt::from(-1))));
@@ -5721,7 +5780,7 @@ fn f_size(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         | Value::Sha1(_)
         | Value::Pointer(_)
         | Value::Rand(_) => 1,
-        Value::Str(s) => s.split('\0').next().map_or(0, str::len),
+        Value::Str(s) => crate::octets::bytes(s).len(),
         Value::List(items) => items.len(),
         Value::Hash(map) => map.len(),
         Value::File(_) => {
@@ -6156,6 +6215,9 @@ fn f_unique(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Find minimum value in list
 fn f_min_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if let Some(result) = of_strings("min", a) {
+        return Ok(result);
+    }
     let mut all = Vec::new();
     numbers("min", a, &mut all)?;
     Ok(all
@@ -6165,6 +6227,24 @@ fn f_min_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Find maximum value in list
+/// `min`, `max` and `sum` of arguments that are all strings.
+fn of_strings(name: &str, a: &[Value]) -> Option<Value> {
+    let strings: Option<Vec<&String>> = a
+        .iter()
+        .map(|v| match v {
+            Value::Str(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let strings = strings.filter(|s| !s.is_empty())?;
+    let out = match name {
+        "min" => strings.into_iter().min()?.clone(),
+        "max" => strings.into_iter().max()?.clone(),
+        _ => strings.into_iter().map(String::as_str).collect(),
+    };
+    Some(Value::Str(out))
+}
+
 /// The numbers among the arguments, looking inside lists, as calc.
 fn numbers<'a>(name: &str, a: &'a [Value], out: &mut Vec<&'a Num>) -> Result<(), String> {
     for value in a {
@@ -6179,6 +6259,9 @@ fn numbers<'a>(name: &str, a: &'a [Value], out: &mut Vec<&'a Num>) -> Result<(),
 }
 
 fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if let Some(result) = of_strings("max", a) {
+        return Ok(result);
+    }
     let mut all = Vec::new();
     numbers("max", a, &mut all)?;
     Ok(all
@@ -6189,6 +6272,9 @@ fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Sum all numeric elements in list
 fn f_sum_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    if let Some(result) = of_strings("sum", a) {
+        return Ok(result);
+    }
     let mut all = Vec::new();
     numbers("sum", a, &mut all)?;
     Ok(Value::Number(all.into_iter().sum()))
@@ -6223,14 +6309,35 @@ fn list_arg<'a>(name: &str, a: &'a [Value], i: usize) -> Result<&'a [Value], Str
 // head(list, n): first n elements
 fn f_head(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("head", a, 2)?;
+    if let Value::Str(s) = &a[0] {
+        return end_of_string(s, int(a, 1)?, false);
+    }
     let items = list_arg("head", a, 0)?;
     let count = int(a, 1)?.to_usize().ok_or("head: n out of range")?;
     Ok(Value::List(items.iter().take(count).cloned().collect()))
 }
 
+/// The first or last `|n|` octets of a string, reversed when `n < 0`.
+fn end_of_string(s: &str, n: BigInt, last: bool) -> Result<Value, String> {
+    let mut octets = crate::octets::bytes(s);
+    let count = n.abs().to_usize().unwrap_or(usize::MAX).min(octets.len());
+    if last {
+        octets.drain(..octets.len() - count);
+    } else {
+        octets.truncate(count);
+    }
+    if n.is_negative() {
+        octets.reverse();
+    }
+    Ok(Value::Str(crate::octets::string(&octets)))
+}
+
 // tail(list, n): last n elements
 fn f_tail(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("tail", a, 2)?;
+    if let Value::Str(s) = &a[0] {
+        return end_of_string(s, int(a, 1)?, true);
+    }
     let items = list_arg("tail", a, 0)?;
     let count = int(a, 1)?.to_usize().ok_or("tail: n out of range")?;
     let skip = items.len().saturating_sub(count);
@@ -6240,6 +6347,19 @@ fn f_tail(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // segment(list, start [, end]): elements start..end inclusive (0-based)
 fn f_segment(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("segment", a, 2, 3)?;
+    if let Value::Str(s) = &a[0] {
+        // The same rule as for a list of the octets.
+        let octets = crate::octets::bytes(s);
+        let mut args = a.to_vec();
+        args[0] = Value::List(octets.iter().map(|&b| integer(b.into())).collect());
+        let Value::List(part) = f_segment(_it, &args)? else {
+            return Err("segment: not a list".to_string());
+        };
+        let part = part.iter().map(crate::block::octet);
+        return Ok(Value::Str(crate::octets::string(
+            &part.collect::<Result<Vec<_>, _>>()?,
+        )));
+    }
     let items = list_arg("segment", a, 0)?;
     // segment(x, n [, m]): elements n to m, reversed when n > m.
     let first = int(a, 1)?;
@@ -8185,8 +8305,17 @@ pub fn call(it: &mut Interp, name: &str, f: BuiltinFn, a: &[Value]) -> Result<Va
     // As in calc, these work on each element of a list.
     if matches!(
         name,
-        "mod" | "round" | "bround" | "appr" | "btrunc" | "trunc"
+        "mod" | "round" | "bround" | "appr" | "btrunc" | "trunc" | "quo"
     ) {
+        if let Some(Value::Matrix(m)) = a.first() {
+            let mut out = m.clone();
+            for slot in &mut out.data {
+                let mut args = a.to_vec();
+                args[0] = std::mem::replace(slot, Value::Null);
+                *slot = call(it, name, f, &args)?;
+            }
+            return Ok(Value::Matrix(out));
+        }
         if let Some(Value::List(items)) = a.first() {
             let each = |item: &Value| {
                 let mut args = a.to_vec();
@@ -8509,6 +8638,7 @@ pub fn register(builtins: &mut std::collections::HashMap<String, crate::eval::Bu
     builtins.insert("cfsim".to_string(), f_cfsim as BuiltinFn);
     builtins.insert("scale".to_string(), f_scale as BuiltinFn);
     // Matrix operations
+    builtins.insert("dp".to_string(), f_dp as BuiltinFn);
     builtins.insert("matdim".to_string(), f_matdim as BuiltinFn);
     builtins.insert("mattrans".to_string(), f_mattrans as BuiltinFn);
     builtins.insert("mattrace".to_string(), f_mattrace as BuiltinFn);
@@ -9353,6 +9483,7 @@ pub fn catalog() -> &'static [(&'static str, &'static str, &'static str)] {
             "continued fraction simplification",
         ),
         ("scale", "scale(x[,places])", "scale to decimal places"),
+        ("dp", "dp(a, b)", "dot product of two matrices"),
         ("matdim", "matdim(m)", "matrix dimensions [rows, cols]"),
         ("mattrans", "mattrans(m)", "matrix transpose"),
         ("mattrace", "mattrace(m)", "matrix trace (sum of diagonal)"),

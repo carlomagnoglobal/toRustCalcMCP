@@ -1039,6 +1039,13 @@ impl Parser {
                 let expr = self.parse_unary()?;
                 Ok(Expr::Unary(UnOp::Neg, Box::new(expr)))
             }
+            // `/x` is the reciprocal.
+            Some(Tok::Slash) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                let one = Box::new(Expr::Number("1".to_string()));
+                Ok(Expr::Binary(BinOp::Div, one, Box::new(expr)))
+            }
             Some(Tok::Plus) => {
                 self.advance();
                 let expr = self.parse_unary()?;
