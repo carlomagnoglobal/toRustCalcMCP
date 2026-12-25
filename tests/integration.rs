@@ -4848,3 +4848,27 @@ fn test_head_tail_join_and_sort_follow_calc() {
         "1"
     );
 }
+
+#[test]
+fn test_a_new_line_ends_a_statement() {
+    // Expected values are calc's.
+    assert_eq!(render("2+3\nprint ."), "5\n5");
+    assert_eq!(render("x = 1\n+2\nx"), "2\n1");
+    assert_eq!(render("x = (1\n+2)\ny = max(1,\n2)\nx; y"), "3\n2");
+    assert_eq!(render("x = 3\n++x\nx"), "4");
+    assert_eq!(render("\"a\"\n\"b\""), "\"a\"\n\"b\"");
+    assert_eq!(render("obj pt {x,y}\nobj pt P = {1,2}\nP.x"), "1");
+    assert_eq!(render("local a\nb = 2\nglobal g\ng = 3\nb; g"), "2\n3");
+    // A line that cannot end yet is carried on.
+    assert_eq!(render("if (1)\n  print 3\nx = 1 +\n2\nx"), "3\n3");
+}
+
+#[test]
+fn test_cli_file_needs_no_semicolons() {
+    let path = std::env::temp_dir().join("rcalc_lines.cal");
+    std::fs::write(&path, "a = 2\nb = 3\na * b\n. + 1\n").unwrap();
+    let mut it = Interp::new();
+    let src = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(it.eval_render(&src).unwrap(), "6\n7");
+    std::fs::remove_file(path).unwrap();
+}

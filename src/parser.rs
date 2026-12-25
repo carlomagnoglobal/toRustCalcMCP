@@ -1,6 +1,6 @@
 //! Parser: build an AST from tokens using Pratt parsing.
 
-use crate::lexer::{lex, Tok};
+use crate::lexer::{lex_lines, Tok};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -110,14 +110,32 @@ struct Parser {
     toks: Vec<Tok>,
     pos: usize,
     statics: Vec<String>, // Declared in the function being parsed
+    /// Whether each token begins a new line outside all brackets.
+    breaks: Vec<bool>,
 }
 
 impl Parser {
-    fn new(toks: Vec<Tok>) -> Self {
+    fn new(toks: Vec<Tok>, lines: Vec<usize>) -> Self {
+        let mut breaks = vec![false; toks.len()];
+        for i in lines {
+            if let Some(b) = breaks.get_mut(i) {
+                *b = true;
+            }
+        }
+        let mut depth = 0usize;
+        for (tok, b) in toks.iter().zip(&mut breaks) {
+            *b &= depth == 0;
+            match tok {
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
         Parser {
             toks,
             pos: 0,
             statics: Vec::new(),
+            breaks,
         }
     }
 
@@ -132,6 +150,21 @@ impl Parser {
             Some(tok)
         } else {
             None
+        }
+    }
+
+    /// Whether the next token begins a new line outside all brackets.
+    fn new_line(&self) -> bool {
+        self.breaks.get(self.pos) == Some(&true)
+    }
+
+    /// The next token, if it can carry on the expression before it: as in
+    /// calc, an operator that begins a line does not.
+    fn peek_infix(&self) -> Option<&Tok> {
+        if self.new_line() {
+            None
+        } else {
+            self.peek()
         }
     }
 
@@ -243,13 +276,13 @@ impl Parser {
         matches!(
             self.toks.get(self.pos + 1),
             None | Some(Tok::Semicolon | Tok::RBrace | Tok::String(_))
-        )
+        ) || self.breaks.get(self.pos + 1) == Some(&true)
     }
 
     fn parse_quit(&mut self) -> Result<Expr, String> {
         self.pos += 1;
         let message = match self.peek() {
-            Some(Tok::String(_)) => Some(Box::new(self.parse_assignment()?)),
+            Some(Tok::String(_)) if !self.new_line() => Some(Box::new(self.parse_assignment()?)),
             _ => None,
         };
         Ok(Expr::Quit(message))
@@ -312,7 +345,7 @@ impl Parser {
         let mut vars = Vec::new();
         loop {
             let mut names = Vec::new();
-            while let Some(Tok::Ident(name)) = self.peek() {
+            while let Some(Tok::Ident(name)) = self.peek_infix() {
                 names.push(name.clone());
                 self.pos += 1;
                 if self.peek() == Some(&Tok::Comma) {
@@ -413,7 +446,7 @@ impl Parser {
             steps.push(Expr::ObjDef(kind.clone(), fields));
         }
         let mut vars = Vec::new();
-        while let Some(Tok::Ident(name)) = self.peek() {
+        while let Some(Tok::Ident(name)) = self.peek_infix() {
             let name = name.clone();
             self.pos += 1;
             let value = self.parse_initialisers(Expr::ObjNew(kind.clone()))?;
@@ -493,7 +526,7 @@ impl Parser {
                 self.toks.get(self.pos + 1),
                 None | Some(Tok::Semicolon | Tok::Define | Tok::Ident(_))
             );
-            if !ends || next == "read" {
+            if !ends || next == "read" || self.new_line() {
                 break;
             }
             reads.push(Expr::Read(Box::new(Expr::Str(next.clone())), once));
@@ -599,7 +632,7 @@ impl Parser {
                     self.pos += 1;
                     group = names.len();
                 }
-                Some(Tok::Ident(_)) => {}
+                Some(Tok::Ident(_)) if !self.new_line() => {}
                 _ => return Ok(names),
             }
         }
@@ -802,7 +835,7 @@ impl Parser {
                 Some(Tok::Comma) => spaced = true,
                 Some(Tok::Colon) => spaced = false,
                 // As in calc, `print "x = " x` needs no separator.
-                Some(Tok::Ident(_)) if text => {
+                Some(Tok::Ident(_)) if text && !self.new_line() => {
                     spaced = false;
                     continue;
                 }
@@ -835,7 +868,7 @@ impl Parser {
     fn parse_assignment(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_conditional()?;
         loop {
-            let op = match self.peek() {
+            let op = match self.peek_infix() {
                 Some(Tok::Equal) => None,
                 Some(&Tok::OpEqual(op)) => Some(match op {
                     "+" => BinOp::Add,
@@ -889,7 +922,7 @@ impl Parser {
     /// `cond ? a : b`, grouping to the right.
     fn parse_conditional(&mut self) -> Result<Expr, String> {
         let cond = self.parse_logical_or()?;
-        if self.peek() != Some(&Tok::Question) {
+        if self.peek_infix() != Some(&Tok::Question) {
             return Ok(cond);
         }
         self.advance();
@@ -901,7 +934,7 @@ impl Parser {
 
     fn parse_logical_or(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_logical_and()?;
-        while self.peek() == Some(&Tok::OrOr) {
+        while self.peek_infix() == Some(&Tok::OrOr) {
             self.advance();
             let right = self.parse_logical_and()?;
             expr = Expr::Binary(BinOp::Or, Box::new(expr), Box::new(right));
@@ -911,7 +944,7 @@ impl Parser {
 
     fn parse_logical_and(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_comparison()?;
-        while self.peek() == Some(&Tok::AndAnd) {
+        while self.peek_infix() == Some(&Tok::AndAnd) {
             self.advance();
             let right = self.parse_comparison()?;
             expr = Expr::Binary(BinOp::And, Box::new(expr), Box::new(right));
@@ -923,7 +956,7 @@ impl Parser {
         let mut expr = self.parse_addition()?;
 
         loop {
-            let op = match self.peek() {
+            let op = match self.peek_infix() {
                 Some(Tok::EqEq) => BinOp::Eq,
                 Some(Tok::BangEq) => BinOp::Ne,
                 Some(Tok::Lt) => BinOp::Lt,
@@ -957,7 +990,7 @@ impl Parser {
         }
 
         loop {
-            let op = match self.peek() {
+            let op = match self.peek_infix() {
                 Some(Tok::Plus) => BinOp::Add,
                 Some(Tok::Minus) => BinOp::Sub,
                 _ => break,
@@ -974,7 +1007,7 @@ impl Parser {
         let mut expr = self.parse_bit_or()?;
 
         loop {
-            let op = match self.peek() {
+            let op = match self.peek_infix() {
                 Some(Tok::Star) => BinOp::Mul,
                 Some(Tok::Slash) => BinOp::Div,
                 Some(Tok::SlashSlash) => BinOp::IntDiv,
@@ -992,7 +1025,7 @@ impl Parser {
     // `|` and `&` bind tighter than arithmetic, unlike C.
     fn parse_bit_or(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_bit_and()?;
-        while self.peek() == Some(&Tok::Pipe) {
+        while self.peek_infix() == Some(&Tok::Pipe) {
             self.advance();
             let right = self.parse_bit_and()?;
             expr = Expr::Binary(BinOp::BitOr, Box::new(expr), Box::new(right));
@@ -1004,7 +1037,7 @@ impl Parser {
         let mut expr = self.parse_unary()?;
         // calc's `~` between values is exclusive or.
         loop {
-            let op = match self.peek() {
+            let op = match self.peek_infix() {
                 Some(Tok::Amp) => BinOp::BitAnd,
                 Some(Tok::Tilde) => BinOp::BitXor,
                 Some(Tok::Backslash) => BinOp::AndNot,
@@ -1021,7 +1054,7 @@ impl Parser {
     /// `^`, `<<` and `>>` share one right-associative level, above unary signs.
     fn parse_power(&mut self) -> Result<Expr, String> {
         let expr = self.parse_postfix()?;
-        let op = match self.peek() {
+        let op = match self.peek_infix() {
             Some(Tok::Caret) => BinOp::Pow,
             Some(Tok::Shl) => BinOp::Shl,
             Some(Tok::Shr) => BinOp::Shr,
@@ -1104,7 +1137,7 @@ impl Parser {
         let mut expr = self.parse_primary()?;
 
         loop {
-            match self.peek() {
+            match self.peek_infix() {
                 Some(Tok::LParen) => {
                     // Function call
                     if let Expr::Var(name) = expr {
@@ -1220,9 +1253,14 @@ impl Parser {
 }
 
 pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
-    let toks = lex(src)?;
-    let mut parser = Parser::new(toks);
-    let mut exprs = Vec::new();
+    Ok(parse_lines(src)?.into_iter().flatten().collect())
+}
+
+/// The statements of `src`, grouped by the line they begin on.
+pub fn parse_lines(src: &str) -> Result<Vec<Vec<Expr>>, String> {
+    let (toks, lines) = lex_lines(src)?;
+    let mut parser = Parser::new(toks, lines);
+    let mut exprs: Vec<Vec<Expr>> = Vec::new();
 
     while parser.peek().is_some() {
         if parser.peek() == Some(&Tok::Semicolon) {
@@ -1230,15 +1268,22 @@ pub fn parse(src: &str) -> Result<Vec<Expr>, String> {
             continue;
         }
         let first = parser.peek().cloned();
-        exprs.push(parser.parse_statement()?);
-        // The port does not see newlines, so it lets `read`, and whatever
-        // precedes a `define`, go without the `;`.
+        if parser.new_line() || exprs.is_empty() {
+            exprs.push(Vec::new());
+        }
+        let statement = parser.parse_statement()?;
+        if let Some(line) = exprs.last_mut() {
+            line.push(statement);
+        }
+        // A new line ends a statement. `read`, and whatever precedes a
+        // `define`, need no `;` even on the same line.
         let command = matches!(first, Some(Tok::Ident(w)) if w == "read");
         if parser.peek() == Some(&Tok::Semicolon) {
             parser.advance();
         } else if !matches!(parser.peek(), None | Some(Tok::Define))
             && !command
             && !parser.after_block()
+            && !parser.new_line()
         {
             return Err("expected ; or end of input".to_string());
         }

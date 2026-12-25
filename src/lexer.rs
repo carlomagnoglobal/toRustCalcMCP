@@ -116,7 +116,13 @@ impl fmt::Display for Tok {
 }
 
 pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
+    Ok(lex_lines(src)?.0)
+}
+
+/// The tokens of `src`, and the indices of those that follow a newline.
+pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
     let mut toks = Vec::new();
+    let mut lines = Vec::new();
     let mut chars = src.chars().peekable();
     // Whether the last token touches the next character, for `p.x`.
     let mut spaced = false;
@@ -131,6 +137,9 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
         match ch {
             // Whitespace
             ' ' | '\t' | '\n' | '\r' => {
+                if ch == '\n' {
+                    lines.push(toks.len());
+                }
                 chars.next();
             }
             // `#x` and `a # b` are operators when a value follows at once and
@@ -176,7 +185,16 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 if chars.peek() == Some(&'=') {
                     chars.next();
                     toks.push(Tok::OpEqual(if ch == '+' { "+" } else { "-" }));
-                } else if chars.peek() == Some(&ch) && is_step(&toks, chars.clone()) {
+                } else if chars.peek() == Some(&ch)
+                    && is_step(
+                        if begins_line(&toks, &lines) {
+                            &[]
+                        } else {
+                            &toks
+                        },
+                        chars.clone(),
+                    )
+                {
                     chars.next();
                     toks.push(if ch == '+' {
                         Tok::PlusPlus
@@ -368,7 +386,8 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
                     return Err("unterminated string".to_string());
                 }
                 // As in calc, adjacent strings are one string.
-                match toks.last_mut() {
+                let begins = begins_line(&toks, &lines);
+                match toks.last_mut().filter(|_| !begins) {
                     Some(Tok::String(before)) => before.push_str(&s),
                     _ => toks.push(Tok::String(s)),
                 }
@@ -417,7 +436,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, String> {
         }
     }
 
-    Ok(toks)
+    Ok((toks, lines))
 }
 
 /// Whether a doubled `+`/`-` is an increment or decrement: it must be attached
@@ -446,6 +465,16 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
 }
 
 /// Whether the `)` ending `toks` closes a group that starts with `*`.
+/// Whether the next token starts a new line outside all brackets.
+fn begins_line(toks: &[Tok], lines: &[usize]) -> bool {
+    lines.last() == Some(&toks.len())
+        && toks.iter().fold(0usize, |depth, tok| match tok {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth + 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth.saturating_sub(1),
+            _ => depth,
+        }) == 0
+}
+
 fn closes_deref(toks: &[Tok]) -> bool {
     let mut depth = 0;
     for (at, tok) in toks.iter().enumerate().rev() {
