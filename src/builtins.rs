@@ -4274,14 +4274,7 @@ fn f_acoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // acovercos: inverse of covercos(x) = 1 + sin(x)  =>  asin(x - 1)
 fn f_acovercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("acovercos", a, 1)?;
-    // calc takes asin(1 - x) for a real in range and asin(x - 1) otherwise.
-    let near = matches!(&a[0], Value::Number(x) if (x - Num::one()).abs() <= Num::one());
-    let (l, r) = if near {
-        (integer(1.into()), a[0].clone())
-    } else {
-        (a[0].clone(), integer(1.into()))
-    };
-    let y = it.binary_values(BinOp::Sub, l, r)?;
+    let y = it.binary_values(BinOp::Sub, a[0].clone(), integer(1.into()))?;
     through(it, "asin", y)
 }
 
@@ -4296,21 +4289,14 @@ fn f_ahaversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // ahavercos: inverse of havercos(x) = (1 + cos(x))/2  =>  acos(2x - 1)
 fn f_ahavercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahavercos", a, 1)?;
-    // As calc computes it, the same as `ahaversin`.
     let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
-    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    let y = it.binary_values(BinOp::Sub, double, integer(1.into()))?;
     through(it, "acos", y)
 }
 
 // ahacoversin: inverse of hacoversin(x) = (1 - sin(x))/2  =>  asin(1 - 2x)
 fn f_ahacoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahacoversin", a, 1)?;
-    // calc uses `asin(1 - x)` for a real in range and `asin(1 - 2x)` otherwise.
-    let near = matches!(&a[0], Value::Number(x) if (x - Num::one()).abs() <= Num::one());
-    if near {
-        let y = it.binary_values(BinOp::Sub, integer(1.into()), a[0].clone())?;
-        return through(it, "asin", y);
-    }
     let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
     let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
     through(it, "asin", y)
@@ -4319,14 +4305,8 @@ fn f_ahacoversin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // ahacovercos: inverse of hacovercos(x) = (1 + sin(x))/2  =>  asin(2x - 1)
 fn f_ahacovercos(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ahacovercos", a, 1)?;
-    // calc uses `acos(1 - x)` for a real in range and `asin(1 - 2x)` otherwise.
-    let near = matches!(&a[0], Value::Number(x) if (x - Num::one()).abs() <= Num::one() && x >= &Num::zero());
-    if near {
-        let y = it.binary_values(BinOp::Sub, integer(1.into()), a[0].clone())?;
-        return through(it, "acos", y);
-    }
     let double = it.binary_values(BinOp::Mul, a[0].clone(), integer(2.into()))?;
-    let y = it.binary_values(BinOp::Sub, integer(1.into()), double)?;
+    let y = it.binary_values(BinOp::Sub, double, integer(1.into()))?;
     through(it, "asin", y)
 }
 
