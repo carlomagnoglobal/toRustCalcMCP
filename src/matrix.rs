@@ -103,6 +103,9 @@ pub fn is_true(value: &Value) -> bool {
         Value::Null => false,
         Value::Str(s) => s.chars().any(|c| c != '\0'),
         Value::Matrix(m) => m.data.iter().any(is_true),
+        Value::List(items) => items.iter().any(is_true),
+        Value::Hash(map) => !map.is_empty(),
+        Value::Guarded(inner) => is_true(&inner.0),
         Value::Object(o) => o.values.iter().any(is_true),
         _ => true,
     }
@@ -461,15 +464,7 @@ pub fn matrix_binary(it: &mut Interp, op: BinOp, l: Value, r: Value) -> Result<V
         (BinOp::Mul, Value::Matrix(a), Value::Matrix(b)) => multiply(it, &a, &b).map(wrap),
         (BinOp::Pow, Value::Matrix(a), r) => power(it, &a, r.as_number()?).map(wrap),
         (
-            BinOp::Mul
-            | BinOp::Div
-            | BinOp::IntDiv
-            | BinOp::Mod
-            | BinOp::Shl
-            | BinOp::Shr
-            | BinOp::BitAnd
-            | BinOp::BitXor
-            | BinOp::BitOr,
+            BinOp::Mul | BinOp::Div | BinOp::IntDiv | BinOp::Mod | BinOp::Shl | BinOp::Shr,
             Value::Matrix(a),
             r,
         ) if !matches!(r, Value::Matrix(_)) => a

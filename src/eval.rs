@@ -2286,7 +2286,19 @@ impl Interp {
                 return result;
             }
         }
-        self.binary_values(BinOp::Add, old, step)
+        match (&old, delta > 0) {
+            // calc counts null up without a change, but not down.
+            (Value::Error(_), _) | (Value::Null, true) => Ok(old),
+            (Value::Number(_) | Value::Complex(..) | Value::Pointer(_) | Value::Object(_), _) => {
+                self.binary_values(BinOp::Add, old, step)
+            }
+            (_, true) => Ok(Value::Error(
+                crate::errors::code("E_INCV").unwrap_or_default(),
+            )),
+            (_, false) => Ok(Value::Error(
+                crate::errors::code("E_DECV").unwrap_or_default(),
+            )),
+        }
     }
 
     fn change_list(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
@@ -2642,10 +2654,12 @@ impl Interp {
 
     pub fn unary_value(&mut self, op: UnOp, v: Value) -> Result<Value, String> {
         Ok(match (op, v) {
-            (UnOp::Neg | UnOp::Pos, v @ Value::Error(_)) => v,
+            (UnOp::Neg | UnOp::Pos, v @ (Value::Error(_) | Value::Null)) => v,
             (UnOp::BitNot, Value::Number(n)) if n.is_integer() => {
                 Value::Number(Num::from_integer(-n.to_integer() - 1))
             }
+            // calc only negates a fraction.
+            (UnOp::BitNot, Value::Number(n)) => Value::Number(-n),
             (UnOp::BitNot, Value::Str(s)) => {
                 let out: Vec<u8> = crate::octets::bytes(&s).iter().map(|b| !b).collect();
                 Value::Str(crate::octets::string(&out))
@@ -2656,7 +2670,7 @@ impl Interp {
                     None => return Err("no comp function for this object".to_string()),
                 }
             }
-            (UnOp::BitNot, _) => return Err("~ needs an integer".to_string()),
+            (UnOp::BitNot, _) => return self.raise_or("E_COMP", "~ needs an integer"),
             (UnOp::Count, v @ Value::Object(_)) => {
                 match matrix::user_op(self, "content", std::slice::from_ref(&v)) {
                     Some(result) => result?,
@@ -2669,7 +2683,10 @@ impl Interp {
                     None => return self.raise_or("E_BACKSLASH", "\\\\ needs an object"),
                 }
             }
-            (UnOp::Count, v) => content(&v)?,
+            (UnOp::Count, v) => match content(&v) {
+                Ok(count) => count,
+                Err(message) => return self.raise_or("E_CONTENT", &message),
+            },
             (UnOp::Not, v) => Value::boolean(!self.test_value(&v)?),
             (UnOp::Neg, Value::Str(s)) => Value::Str(s.chars().rev().collect()),
             (UnOp::Pos, v @ Value::Str(_)) => v,
@@ -2741,7 +2758,19 @@ impl Interp {
                     BinOp::Shl | BinOp::Shr => "SHIFT",
                     BinOp::Pow if square => "SQUARE",
                     BinOp::Pow => "POWI",
+                    BinOp::IntDiv => "QUO",
+                    BinOp::Mod => "MOD",
+                    BinOp::BitAnd => "AND",
+                    BinOp::BitOr => "OR",
+                    BinOp::BitXor => "XOR",
+                    BinOp::AndNot => "SETMINUS",
+                    BinOp::AbsDiff => "HASHOP",
                     _ => "",
+                };
+                // The operator's error has no number, unlike the builtin's.
+                let message = match op {
+                    BinOp::BitXor => "E_XOR".to_string(),
+                    _ => message,
                 };
                 self.failure(site, &args, message)
             })
@@ -2820,15 +2849,32 @@ impl Interp {
         // As in calc, what `1/0` gives is taken for infinite: a number over
         // it, or it to a negative power, is zero.
         let infinite = |v: &Value| matches!(v, Value::Error(10001));
-        let over = op == BinOp::Div && matches!(lv, Value::Number(_)) && infinite(&rv);
+        let over =
+            op == BinOp::Div && matches!(&lv, Value::Number(n) if !n.is_zero()) && infinite(&rv);
         let negative = matches!(&rv, Value::Number(n) if n.is_integer() && n < &Num::zero());
         if over || (op == BinOp::Pow && infinite(&lv) && negative) {
             return Ok(Value::Number(Num::zero()));
         }
-        // An error value propagates through every operator but `==` and `!=`.
-        if !matches!(op, BinOp::Eq | BinOp::Ne) {
-            if let Some(error) = [&lv, &rv].iter().find(|v| matches!(v, Value::Error(_))) {
-                return Ok((*error).clone());
+        let (lv, rv) = match without_operand(op, lv, rv)? {
+            Operands::Result(value) => return Ok(value),
+            Operands::Both(lv, rv) => (lv, rv),
+        };
+        let object = matches!(lv, Value::Object(_)) || matches!(rv, Value::Object(_));
+        if op == BinOp::Div && !object && !self.test_value(&rv)? {
+            return Err("division by zero".to_string());
+        }
+        // A list counts as the sum of its elements.
+        if op == BinOp::Add {
+            if let Value::List(items) = lv {
+                let sum = items
+                    .into_iter()
+                    .try_fold(Value::Null, |sum, v| self.binary_values(op, sum, v))?;
+                return self.binary_values(op, sum, rv);
+            }
+            if let Value::List(items) = rv {
+                return items
+                    .into_iter()
+                    .try_fold(lv, |sum, v| self.binary_values(op, sum, v));
             }
         }
         let pointer = |v: &Value| matches!(v, Value::Pointer(_) | Value::Literal(_));
@@ -2861,7 +2907,11 @@ impl Interp {
                 return matrix::object_binary(self, op, lv, rv);
             }
         }
-        if matches!(lv, Value::Matrix(_)) || matches!(rv, Value::Matrix(_)) {
+        let both = matches!((&lv, &rv), (Value::Matrix(_), Value::Matrix(_)));
+        let compares = matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le)
+            || matches!(op, BinOp::Gt | BinOp::Ge);
+        let any = matches!(lv, Value::Matrix(_)) || matches!(rv, Value::Matrix(_));
+        if both || (any && !compares) {
             return matrix::matrix_binary(self, op, lv, rv);
         }
 
@@ -2886,6 +2936,8 @@ impl Interp {
                 (BinOp::Le, Some(o)) => return Ok(Value::boolean(o.is_le())),
                 (BinOp::Gt, Some(o)) => return Ok(Value::boolean(o.is_gt())),
                 (BinOp::Ge, Some(o)) => return Ok(Value::boolean(o.is_ge())),
+                // calc's answer for what has no order.
+                (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, None) => return Ok(Value::Null),
                 _ => {}
             }
         }
@@ -2935,10 +2987,16 @@ impl Interp {
                 unreachable!("handled above")
             }
             BinOp::IntDiv | BinOp::Mod => {
-                if !li.is_zero() || !ri.is_zero() {
-                    return Err("// and % are not supported for complex numbers".to_string());
+                if !ri.is_zero() {
+                    return Err("// and % need a real divisor".to_string());
                 }
-                Value::Number(divide(op, &lr, &rr, self.divide_mode(op)))
+                // As in calc, the parts of a complex number are divided alone.
+                let mode = self.divide_mode(op);
+                let part = |x: &Num| match x.is_zero() {
+                    true => Num::zero(),
+                    false => divide(op, x, &rr, mode),
+                };
+                Value::Complex(part(&lr), part(&li))
             }
             BinOp::Eq => Value::boolean(lr == rr && li == ri),
             BinOp::Ne => Value::boolean(lr != rr || li != ri),
@@ -2966,6 +3024,9 @@ impl Interp {
     /// the principal value to within epsilon.
     pub fn power_of(&mut self, x: (Num, Num), y: (Num, Num)) -> Result<Value, String> {
         let real = y.1.is_zero();
+        if !real && x.0.is_zero() && x.1.is_zero() {
+            return Ok(Value::Number(Num::zero()));
+        }
         let (re, im) = if real && y.0.is_integer() && x.1.is_zero() {
             return Ok(Value::Number(number::pow(&x.0, &y.0)?));
         } else if real && y.0.is_integer() {
@@ -3037,7 +3098,53 @@ const MAX_SHIFT: i64 = 1 << 24;
 
 /// Integer `&`, `|`, `<<`, `>>`. Negative values are two's complement for
 /// `&`/`|`; shifts move the magnitude and keep the sign, as in calc.
+enum Operands {
+    Result(Value),
+    Both(Value, Value),
+}
+
+/// What an operator does with null and error values. As in calc, most return
+/// such an operand; to `+`, `&` and `|` a null is as if it were not there.
+fn without_operand(op: BinOp, l: Value, r: Value) -> Result<Operands, String> {
+    let object = matches!(l, Value::Object(_)) || matches!(r, Value::Object(_));
+    let void = |v: &Value| matches!(v, Value::Null | Value::Error(_));
+    if object || !(void(&l) || void(&r)) {
+        return Ok(Operands::Both(l, r));
+    }
+    let list = |v: &Value| matches!(v, Value::List(_));
+    let result = match op {
+        BinOp::Eq | BinOp::Ne => return Ok(Operands::Both(l, r)),
+        BinOp::Add if list(&l) || list(&r) => return Ok(Operands::Both(l, r)),
+        BinOp::Add | BinOp::BitAnd | BinOp::BitOr => match (&l, &r) {
+            (Value::Null, _) => r,
+            (_, Value::Null) | (Value::Error(_), _) => l,
+            _ => r,
+        },
+        BinOp::Shl | BinOp::Shr if !void(&l) => return Err("E_SHIFT_2".to_string()),
+        BinOp::BitXor => return Err("E_XOR".to_string()),
+        BinOp::AndNot => return Err("E_SETMINUS".to_string()),
+        BinOp::AbsDiff => return Err("E_HASHOP".to_string()),
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Value::Null,
+        _ if void(&l) => l,
+        _ => r,
+    };
+    Ok(Operands::Result(result))
+}
+
 fn bit_op(op: BinOp, l: &Value, r: &Value) -> Result<Value, String> {
+    if let (BinOp::Shl | BinOp::Shr, Value::Complex(re, im)) = (op, l) {
+        let mut parts = [Num::zero(), Num::zero()];
+        for (shifted, part) in parts.iter_mut().zip([re, im]) {
+            *shifted = bit_op(op, &Value::Number(part.clone()), r)?
+                .as_number()?
+                .clone();
+        }
+        let [re, im] = parts;
+        return Ok(match im.is_zero() {
+            true => Value::Number(re),
+            false => Value::Complex(re, im),
+        });
+    }
     let (l, r) = (l.as_number()?, r.as_number()?);
     if !l.is_integer() || !r.is_integer() {
         return Err("bit operators need integers".to_string());

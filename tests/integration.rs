@@ -5677,3 +5677,59 @@ fn test_argument_checks_and_number_details() {
         assert_eq!(got, (format!("{output}\n"), 0), "{input}");
     }
 }
+
+#[test]
+fn test_return_of_a_prefix_step() {
+    let input = "define f() { static k = 0; return ++k; }\nf()\nf()\n\
+                 define g(k) { return --k * 2; }\ng(5)\n\
+                 define h(k) { switch (3) { case ++k: return 1; default: return ++k + k++; } }\n\
+                 h(2)\nh(4)\n";
+    let expected = "f() defined\n1\n2\ng(k) defined\n8\nh(k) defined\n1\n12\n";
+    assert_eq!(rcalc(&["-q", "-p"], input), (expected.to_string(), 0));
+}
+
+/// Every example in the help topics gives what the topic says.
+#[test]
+fn test_help_examples() {
+    for name in torustcalcmcp::help::TOPICS {
+        let text = torustcalcmcp::help::topic(name).unwrap();
+        let mut lines = text.lines().peekable();
+        let (mut input, mut expected) = (String::new(), String::new());
+        while let Some(line) = lines.next() {
+            let Some(command) = line.strip_prefix("  > ") else {
+                continue;
+            };
+            input += &format!("{command}\nprint \"@\"\n");
+            while let Some(output) =
+                lines.next_if(|l| l.starts_with("  ") && !l.starts_with("  > "))
+            {
+                expected += &format!("{}\n", &output[2..]);
+            }
+            expected += "@\n";
+        }
+        let (output, status) = rcalc(&["-q", "-p"], &input);
+        // Blank lines around a listing are left out of the topics.
+        let output: Vec<&str> = output.lines().filter(|l| !l.is_empty()).collect();
+        let expected: Vec<&str> = expected.lines().collect();
+        assert_eq!((output, status), (expected, 0), "help {name}");
+    }
+}
+
+/// Operators on null, error, complex and other values, as calc 2.15.1.0.
+#[test]
+fn test_operators_on_other_types() {
+    let lines = [
+        ("n = null(); print n + 5, 5 + n, n & 5, n | 5, isnull(n * 5), isnull(5 - n), isnull(5 / n)", "5 5 5 5 1 1 1"),
+        ("n = null(); print n ~ 5, n \\ 5, 2 << n, isnull(n << 2), n # 5, ~n, isnull(-n)", "Error E_XOR Error E_SETMINUS Error E_SHIFT_2 1 Error E_HASHOP Error E_COMP 1"),
+        ("n = null(); n += 2; print n; m = null(); m--; print m", "2\nError E_DECV"),
+        ("e = 1/0; print e & 1, e ~ 1, 1 / e, 0 / e, e^-1, e + 1", "Error E_DIVBYZERO Error E_XOR 0 Error E_DIVBYZERO 0 Error E_DIVBYZERO"),
+        ("print (3+2i) >> -1, (6+4i) >> 1, (3+4i) // 2, (7+4i) % 3, ~2.5, sgn(3+2i)", "6+4i 3+2i 1+2i 1+1i -2.5 1+1i"),
+        ("print list(1, 2) + 3, 3 + list(1, 2), 1/assoc(), !assoc(), test(list(0, 0))", "6 6 Error E_DIVBYZERO 1 0"),
+        ("A = \"ab\"; print A + 1, isnull(A < 1), A == 1, A / 0, A | 2, 1i // 2i", "Error E_ADD 1 0 Error E_DIVBYZERO Error E_OR Error E_QUO_2"),
+        ("n = null(); print isnull(int(n)), isnull(round(n)), isnull(abs(n)), frac(n)", "1 1 1 Error E_FRAC"),
+    ];
+    for (input, output) in lines {
+        let got = rcalc(&["-q", "-p"], &format!("{input}\n"));
+        assert_eq!(got, (format!("{output}\n"), 0), "{input}");
+    }
+}

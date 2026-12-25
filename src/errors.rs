@@ -3,7 +3,6 @@
 //! The names and codes are those `calc`'s `errsym` reports.
 
 use crate::value::Value;
-use num_traits::Zero;
 
 const NAMES: &str = include_str!("errnames.txt");
 
@@ -70,9 +69,8 @@ pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
         "ABS" if args.len() == 2 => return code("E_ABS_2"),
         other => other,
     };
-    let is_zero = |v: Option<&Value>| matches!(v, Some(Value::Number(n)) if n.is_zero());
     if message.contains("division by zero") {
-        let both = site == "DIV" && is_zero(args.first());
+        let both = site == "DIV" && args.first().is_some_and(|v| !crate::matrix::is_true(v));
         return code(if both { "E_ZERODIVZERO" } else { "E_DIVBYZERO" });
     }
     // A file that cannot be opened gives the system's error number.
@@ -96,6 +94,7 @@ pub fn classify(site: &str, args: &[Value], message: &str) -> Option<i64> {
         } else {
             1
         }),
+        "QUO" | "MOD" if matches!(args.first(), Some(Value::Complex(..))) => Some(2),
         "ADD" | "SUB" | "MUL" | "DIV" | "NEG" | "SQUARE" | "INCV" | "DECV" => None,
         _ => args
             .iter()

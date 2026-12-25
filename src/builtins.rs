@@ -73,6 +73,9 @@ fn imag_part(v: &Value) -> Result<Num, String> {
 // Absolute value
 fn f_abs(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("abs", a, 1, 2)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
     if let Value::Complex(re, im) = &a[0] {
         let eps = match a.get(1) {
             Some(_) => n(a, 1)?.abs(),
@@ -89,6 +92,12 @@ fn f_abs(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Sign: -1, 0, or 1
 fn f_sgn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("sgn", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
+    if let Value::Complex(re, im) = &a[0] {
+        return Ok(complex_or_real(re.signum(), im.signum()));
+    }
     let x = n(a, 0)?;
     let r = if x.is_positive() {
         Num::from_integer(BigInt::from(1))
@@ -103,6 +112,9 @@ fn f_sgn(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Integer part (truncate toward zero)
 fn f_int(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("int", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
     Ok(match &a[0] {
         Value::Complex(re, im) => {
             let (re, im) = (number::trunc(re), number::trunc(im));
@@ -133,6 +145,9 @@ fn f_frac(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Floor
 fn f_floor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("floor", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
     if let Value::Complex(..) = &a[0] {
         return appr_value(&a[0], &Num::one(), 0);
     }
@@ -142,6 +157,9 @@ fn f_floor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Ceiling
 fn f_ceil(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("ceil", a, 1)?;
+    if a[0] == Value::Null {
+        return Ok(Value::Null);
+    }
     if let Value::Complex(..) = &a[0] {
         return appr_value(&a[0], &Num::one(), 1);
     }
@@ -279,8 +297,29 @@ fn f_lcm(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Modulo
+/// A function of real numbers on both parts of a complex one.
+fn each_part(
+    it: &mut Interp,
+    f: BuiltinFn,
+    re: &Num,
+    im: &Num,
+    rest: &[Value],
+) -> Result<Value, String> {
+    let mut parts = [re.clone(), im.clone()];
+    for part in &mut parts {
+        let mut args = vec![Value::Number(part.clone())];
+        args.extend_from_slice(rest);
+        *part = f(it, &args)?.as_number()?.clone();
+    }
+    let [re, im] = parts;
+    Ok(complex_or_real(re, im))
+}
+
 fn f_mod(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("mod", a, 2, 3)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return each_part(it, f_mod, re, im, &a[1..]);
+    }
     let x = n(a, 0)?;
     let y = n(a, 1)?;
     // calc: x - appr(x, y, rnd), so by default the result has the sign of y.
@@ -2478,6 +2517,9 @@ fn f_quomod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 fn f_quo(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("quo", a, 2, 3)?;
+    if let Value::Complex(re, im) = &a[0] {
+        return each_part(it, f_quo, re, im, &a[1..]);
+    }
     let x = n(a, 0)?;
     let y = n(a, 1)?;
     // By default the quotient is rounded toward zero; x / 0 gives 0, as calc.
@@ -2577,6 +2619,7 @@ fn appr_value(x: &Value, epsilon: &Num, mode: u8) -> Result<Value, String> {
                 .map(|v| appr_value(v, epsilon, mode))
                 .collect::<Result<_, _>>()?,
         ),
+        Value::Null => Value::Null,
         _ => return Err("not a number".to_string()),
     })
 }
@@ -7119,24 +7162,9 @@ fn f_swap(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // test(x): 1 if x is "true" (nonzero / nonempty), else 0
-fn f_test(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_test(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("test", a, 1)?;
-    Ok(Value::boolean(match a[0].bare_ref() {
-        Value::Guarded(_) => false, // never outermost here
-        Value::Number(v) => !v.is_zero(),
-        Value::Complex(r, i) => !(r.is_zero() && i.is_zero()),
-        Value::Str(s) => !s.is_empty(),
-        Value::List(l) => !l.is_empty(),
-        Value::Hash(h) => !h.is_empty(),
-        Value::Settings(_) => true,
-        Value::Block(b) => b.bytes().iter().any(|&x| x != 0),
-        Value::Pointer(_) | Value::Literal(_) => true,
-        Value::Rand(_) | Value::Random(_) => true,
-        Value::Function(_, _) | Value::File(_) | Value::Sha1(_) => true,
-        Value::Matrix(_) | Value::Object(_) => crate::matrix::is_true(&a[0]),
-        Value::Null => false,
-        Value::Error(_) => true,
-    }))
+    Ok(Value::boolean(it.test_value(&a[0])?))
 }
 
 // null(): the null value
