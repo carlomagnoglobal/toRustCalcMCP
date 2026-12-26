@@ -1,8 +1,11 @@
 # Multi-stage Dockerfile for toRustCalcMCP
 
 # Stage 1: Builder
-# Latest Rust; same Debian release as the runtime stage so glibc matches
+# Same Debian release as the runtime stage so glibc matches
 FROM rust:slim-trixie AS builder
+
+# The image can be some days behind the newest stable Rust
+RUN rustup toolchain install stable --profile minimal && rustup default stable
 
 WORKDIR /app
 
@@ -39,4 +42,4 @@ LABEL org.opencontainers.image.title="toRustCalcMCP"
 LABEL org.opencontainers.image.description="Rust port of calc - exact-rational calculator as MCP server"
 LABEL org.opencontainers.image.authors="Elis Javier Mendez Perez"
 LABEL org.opencontainers.image.source="https://github.com/carlomagnoglobal/toRustCalcMCP"
-LABEL org.opencontainers.image.version="0.9.0"
+LABEL org.opencontainers.image.version="0.9.1"

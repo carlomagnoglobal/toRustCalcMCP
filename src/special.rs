@@ -65,7 +65,8 @@ fn bernoulli_even(fixed: &Fixed, count: usize) -> Vec<BigInt> {
         let shift = fixed.bits - 2 * k as i64;
         let t = t * (2 * k);
         let t = if shift >= 0 { t << shift } else { t >> -shift };
-        let size = t / (power * &factorial);
+        // Before Rust 1.101 the type cannot be inferred.
+        let size: BigInt = t / (power * &factorial);
         if k % 2 == 1 {
             size
         } else {
