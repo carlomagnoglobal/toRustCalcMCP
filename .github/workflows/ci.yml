@@ -21,6 +21,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --verbose
 
+  oldest-rust:
+    name: Oldest supported Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.95  # rust-version in Cargo.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --bins --tests
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
