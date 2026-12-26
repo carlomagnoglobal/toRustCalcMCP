@@ -506,7 +506,9 @@ impl Parser {
             let mut value = self.parse_mat_shape()?;
             value = self.parse_initialisers(value)?;
             vars.extend(names.into_iter().map(|n| (n, value.clone())));
-            if self.peek() == Some(&Tok::Comma)
+            // Without a scope, an expression follows the comma.
+            if scope != Scope::Current
+                && self.peek() == Some(&Tok::Comma)
                 && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
             {
                 self.pos += 1;
@@ -613,7 +615,9 @@ impl Parser {
             // `P, Q` and `P = {..}, R = {..}` carry on with another name.
             let named = matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)));
             let brace = matches!(self.toks.get(self.pos + 2), Some(Tok::LBrace));
-            if self.peek() != Some(&Tok::Comma) || !named || brace {
+            // Without a scope, an expression follows the comma.
+            let again = scope != Scope::Current;
+            if !again || self.peek() != Some(&Tok::Comma) || !named || brace {
                 break;
             }
             self.pos += 1;
@@ -1536,8 +1540,11 @@ impl Parser {
                     self.expect(Tok::RBracket)?;
                     expr = Expr::Index(Box::new(expr), indices);
                 }
-                Some(Tok::Dot) => {
-                    self.advance();
+                Some(Tok::Dot | Tok::Arrow) => {
+                    // `p->x` is `(*p).x`.
+                    if self.advance() == Some(Tok::Arrow) {
+                        expr = Expr::Deref(Box::new(expr));
+                    }
                     let Some(Tok::Ident(field)) = self.advance() else {
                         return Err("expected a member name".to_string());
                     };
@@ -1580,6 +1587,17 @@ impl Parser {
             }
             Some(Tok::Ident(s)) if s == "mat" && self.peek() == Some(&Tok::LBracket) => {
                 self.parse_mat_shape()
+            }
+            // As values, these are the variable they make.
+            Some(Tok::Ident(s)) if s == "mat" && matches!(self.peek(), Some(Tok::Ident(_))) => {
+                self.parse_mat(Scope::Current)
+            }
+            Some(Tok::Ident(s))
+                if s == "obj"
+                    && matches!(self.peek(), Some(Tok::Ident(_)))
+                    && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) =>
+            {
+                self.parse_obj(Scope::Current)
             }
             Some(Tok::Ident(s)) if s == "obj" && matches!(self.peek(), Some(Tok::Ident(_))) => {
                 let Some(Tok::Ident(kind)) = self.advance() else {

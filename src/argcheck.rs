@@ -203,9 +203,16 @@ pub fn check(name: &str, a: &[Value]) -> Option<String> {
         {
             let matrix = |v: &Value| matches!(v, Value::Matrix(_));
             let upper = name.to_uppercase();
+            let sizes = a.iter().map(|v| match v {
+                Value::Matrix(m) => m.data.len(),
+                _ => 0,
+            });
+            let sizes: Vec<usize> = sizes.collect();
+            let fits = sizes[0] == sizes[1] && (name == "dp" || sizes[0] == 3);
             first_failure(&[
                 (a.iter().all(matrix), &format!("E_{upper}_1")),
                 (a.iter().all(is_vector), &format!("E_{upper}_2")),
+                (fits, &format!("E_{upper}_3")),
             ])
         }
         ("digit", 2 | 3) => first_failure(&[

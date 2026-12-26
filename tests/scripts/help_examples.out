@@ -1,0 +1,176 @@
+obj q {7, 3}
+2
+7
+obj q {7, 9}
+1
+7
+7
+7
+7
+6
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 1
+  [1] = 6
+
+Error E_POSTINC_2
+Error E_PREINC_2
+Error E_PREDEC_2
+Error E_POSTDEC_2
+5
+Error E_ASSIGN_4
+5
+Error E_SWAP_3
+2
+3 2
+3 2
+Error E_QUOMOD_1
+-358 -30 0
+2
+4 5
+2 1
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 3
+  [1] = 2
+
+
+list (2 elements, 2 nonzero):
+	[[0]] = 5
+	[[1]] = 1
+
+
+list (3 elements, 3 nonzero):
+	[[0]] = 1
+	[[1]] = 9
+	[[2]] = 2
+
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 7
+  [1] = 8
+
+9
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 3
+  [1] = 4
+
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 1
+  [1] = 2
+
+obj q {3, 4}
+pr(k) defined
+in 1
+2 in 2
+4
+in 1
+2in 2
+4
+1 in 3
+next
+1.25 -1.25 -5 5 5
+-3-2i
+
+list (2 elements, 2 nonzero):
+	[[0]] = -3
+	[[1]] = -2
+
+200000
+15
+2.1875
+120
+-35
+0 1 0 0 0 0 0 0 0 1 0 0 1 0 0 0 0 0 0 0 
+0 0 0 0 0 0 1 0 0 0 0 0 1 1 0 0 0 0 1 0 
+1180591620717411303449 8 1180591620717411303389 37
+0 74
+obj po {1, 2}
+obj po {1, 2}
+obj po {1, 2}
+po_rel(a,b) defined
+po_max(a) defined
+4
+obj po {1, 2}
+5
+Error E_MAX
+Error E_LISTMAX
+
+mat [1:2] (2 elements, 0 nonzero):
+  [1] = 0
+  [2] = 0
+
+Error E_CP_3
+
+mat [3] (3 elements, 0 nonzero):
+  [0] = 0
+  [1] = 0
+  [2] = 0
+
+Error E_DP_3
+14
+Error E_CP_2
+
+list (2 elements, 1 nonzero):
+	[[0]] = 1
+	[[1]] = 0
+
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 4
+
+""a\0b\0002\09\0a""
+chunksize = 256, maxsize = 256, datalen = 4
+	02010000
+chunksize = 256, maxsize = 256, datalen = 12
+	020100000000000000010000
+chunksize = 256, maxsize = 256, datalen = 16
+	02010000000000000001000000000000
+Error E_LIST_1
+Error E_LIST_2
+Error E_LIST_3
+Error E_LIST_4
+Error E_LIST_5
+Error E_LIST_6
+
+list (2 elements, 2 nonzero):
+	[[0]] = 1
+	[[1]] = 2
+
+Error E_COPY_16
+1 4 9 16 25 7
+10
+6
+5
+4
+4
+ev(a,b) defined
+0
+
+mat [2] (2 elements, 2 nonzero):
+  [0] = 1/3
+  [1] = "a"
+ 
+list (1 element, 1 nonzero):
+	[[0]] = ~0.33333333333333333333
+
+
+list (1 element, 1 nonzero):
+	[[0]] = 011
+ 
+list (1 element, 1 nonzero):
+	[[0]] = 0x11
+ 
+list (1 element, 1 nonzero):
+	[[0]] = 0b101
+ 
+list (1 element, 1 nonzero):
+	[[0]] = ~3.33333333333333333333e-1
+
+fs(x) defined
+5
+ref(x) defined
+4

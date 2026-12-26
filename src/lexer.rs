@@ -46,7 +46,8 @@ pub enum Tok {
     Dollar,
     Hash,
     Question,
-    Dot, // member access, as in `p.x`
+    Dot,   // member access, as in `p.x`
+    Arrow, // member of what a pointer points to, as in `p->x`
     // Logic, factorial and in-place updates
     Bang,
     AndAnd,
@@ -101,6 +102,7 @@ impl fmt::Display for Tok {
             Tok::Dollar => write!(f, "$"),
             Tok::Hash => write!(f, "#"),
             Tok::Dot => write!(f, "."),
+            Tok::Arrow => write!(f, "->"),
             Tok::Bang => write!(f, "!"),
             Tok::AndAnd => write!(f, "&&"),
             Tok::OrOr => write!(f, "||"),
@@ -177,6 +179,9 @@ pub fn lex_lines(src: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
                 if chars.peek() == Some(&'=') {
                     chars.next();
                     toks.push(Tok::OpEqual(if ch == '+' { "+" } else { "-" }));
+                } else if ch == '-' && chars.peek() == Some(&'>') {
+                    chars.next();
+                    toks.push(Tok::Arrow);
                 } else if chars.peek() == Some(&ch)
                     && is_step(
                         if begins_line(&toks, &lines) {
@@ -476,7 +481,7 @@ fn is_step(toks: &[Tok], mut rest: std::iter::Peekable<std::str::Chars>) -> bool
         _ => {
             let second = rest.next();
             after.is_some_and(|c| {
-                names(c) || c == '(' || (matches!(c, '+' | '-') && second == Some(c))
+                names(c) || matches!(c, '(' | '*') || (matches!(c, '+' | '-') && second == Some(c))
             })
         }
     }

@@ -271,11 +271,21 @@ pub fn user_op(it: &mut Interp, op: &str, args: &[Value]) -> Option<Result<Value
     Some(it.call_value(&function, &args))
 }
 
-fn required(it: &mut Interp, op: &str, args: &[Value]) -> Result<Value, String> {
+/// The function that `op` of these objects needs, or calc's complaint.
+pub fn required(it: &mut Interp, op: &str, args: &[Value]) -> Result<Value, String> {
     user_op(it, op, args).unwrap_or_else(|| {
         let kind = object_type(&args.iter().collect::<Vec<_>>()).unwrap_or_default();
-        Err(format!("no function {kind}_{op} is defined"))
+        Err(format!("Function \"{kind}_{op}\" is undefined"))
     })
+}
+
+/// Whether a failure is one of those that end the statement in calc, and give
+/// no error value.
+pub fn is_final(message: &str) -> bool {
+    message.starts_with("Incompatible ")
+        || message.starts_with("Matrix ")
+        || message.starts_with("Raising ")
+        || message.starts_with("Function \"")
 }
 
 /// A binary operator with an object operand.
@@ -363,6 +373,21 @@ fn same_shape(a: &Matrix, b: &Matrix) -> bool {
             .all(|(&x, &y)| extent(x) == extent(y))
 }
 
+/// The bounds of `a + b` or `a - b`: those of `b` where `a` starts at zero.
+fn joined_bounds(a: &Matrix, b: &Matrix, what: &str) -> Result<Vec<(i64, i64)>, String> {
+    if a.dims.len() != b.dims.len() {
+        return Err(format!("Incompatible matrix dimensions for {what}"));
+    }
+    let pairs = a.dims.iter().zip(&b.dims);
+    let bounds = pairs.map(|(&x, &y)| {
+        let differ = x.0 != 0 && y.0 != 0 && x.0 != y.0;
+        let from = if x.0 != 0 { x.0 } else { y.0 };
+        (!differ && extent(x) == extent(y)).then_some((from, from + x.1 - x.0))
+    });
+    let bounds: Option<Vec<_>> = bounds.collect();
+    bounds.ok_or_else(|| format!("Incompatible matrix bounds for {what}"))
+}
+
 /// Element-wise `a op b` of equally shaped matrices, indexed as `a`.
 fn zip(it: &mut Interp, op: BinOp, a: &Matrix, b: &Matrix) -> Result<Matrix, String> {
     let data = a
@@ -394,11 +419,11 @@ fn sum_products<'a>(
 }
 
 fn multiply(it: &mut Interp, a: &Matrix, b: &Matrix) -> Result<Matrix, String> {
-    let incompatible = || "incompatible matrix sizes".to_string();
+    let incompatible = |what: &str| Err(format!("Incompatible bounds for {what}"));
     match (&a.dims[..], &b.dims[..]) {
         (&[rows, inner], &[inner2, columns]) => {
             if extent(inner) != extent(inner2) {
-                return Err(incompatible());
+                return incompatible("2D * 2D matrix mul");
             }
             let (m, n, p) = (extent(rows), extent(inner), extent(columns));
             if m.saturating_mul(p) > MAX_ELEMENTS {
@@ -444,7 +469,10 @@ fn multiply(it: &mut Interp, a: &Matrix, b: &Matrix) -> Result<Matrix, String> {
                 data,
             })
         }
-        _ => Err(incompatible()),
+        ([_], [_]) => incompatible("1D * 1D  matmul"),
+        ([_], [_, _]) => incompatible("1D * 2D matmul"),
+        ([_, _], [_]) => incompatible("2D * 1D matmul"),
+        _ => Err("Matrix dimensions not compatible for mul".to_string()),
     }
 }
 
@@ -459,10 +487,10 @@ pub fn matrix_binary(it: &mut Interp, op: BinOp, l: Value, r: Value) -> Result<V
             Ok(Value::boolean(equal == (op == BinOp::Eq)))
         }
         (BinOp::Add | BinOp::Sub, Value::Matrix(a), Value::Matrix(b)) => {
-            if !same_shape(&a, &b) {
-                return Err("incompatible matrix sizes".to_string());
-            }
-            zip(it, op, &a, &b).map(wrap)
+            let what = if op == BinOp::Add { "add" } else { "sub" };
+            let dims = joined_bounds(&a, &b, what)?;
+            let joined = zip(it, op, &a, &b)?;
+            Ok(wrap(Matrix { dims, ..joined }))
         }
         (BinOp::Mul, Value::Matrix(a), Value::Matrix(b)) => multiply(it, &a, &b).map(wrap),
         (BinOp::Pow, Value::Matrix(a), r) => power(it, &a, r.as_number()?).map(wrap),
@@ -618,7 +646,7 @@ fn inverse(it: &mut Interp, m: &Matrix) -> Result<Matrix, String> {
         .zip(unit.data.chunks(side))
         .map(|(a, b)| a.iter().chain(b).cloned().collect())
         .collect();
-    eliminate(it, &mut rows, 2 * side)?.ok_or("inverse: singular matrix")?;
+    eliminate(it, &mut rows, 2 * side)?.ok_or("Matrix is not invertible")?;
     Ok(Matrix {
         dims: m.dims.clone(),
         data: rows
@@ -731,7 +759,7 @@ fn matrix_builtin(
                     data.push(it.binary_values(BinOp::Sub, x, y)?);
                 }
                 Ok(wrap(Matrix {
-                    dims: m.dims.clone(),
+                    dims: vec![(0, 2)],
                     data,
                 }))
             })(),
@@ -763,10 +791,9 @@ pub fn builtin(it: &mut Interp, name: &str, args: &[Value]) -> Option<Result<Val
             match name {
                 "size" if args.len() == 1 => Some(Ok(number(o.values.len() as i64))),
                 "abs" | "norm" | "conj" | "sgn" | "int" | "frac" | "sqrt" | "round" | "bround"
-                | "root" | "scale" | "min" | "max" | "sum" | "fact" | "test" => {
-                    user_op(it, name, args)
-                }
-                "inverse" => user_op(it, "inv", args),
+                | "root" | "scale" | "fact" => Some(required(it, name, args)),
+                "test" => user_op(it, name, args),
+                "inverse" => Some(required(it, "inv", args)),
                 _ => None,
             }
         }
