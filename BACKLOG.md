@@ -14,7 +14,7 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
 - All of calc's own library scripts load with the same output.
 - Code and error texts taken from calc are in `src/calc/`, under LGPL-2.1.
 - The CI and Release workflows are on.
-- Latest release: `v0.8.0`; 0.9.0 is not tagged.
+- Latest release: `v0.9.1`. `v0.9.0` has no Docker image.
 
 ## Where it still differs from calc
 
@@ -70,7 +70,7 @@ bytes from beyond its string.
 - Arithmetic on value addresses is an error (`E_INVALID_ADDR_OP`), as in the
   latest calc.
 
-## Behaviour changes since `v0.8.0`
+## Behaviour changes in 0.9.0, since `v0.8.0`
 
 - `p->x` is the element `x` of what `p` points to. `a=` or `a = 1` may stand for
   a variable that a function fills, as in `d2dms(x, deg=, min=, sec=)`.
