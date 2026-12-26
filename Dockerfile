@@ -1,8 +1,11 @@
 # Multi-stage Dockerfile for toRustCalcMCP
 
 # Stage 1: Builder
-# Latest Rust; same Debian release as the runtime stage so glibc matches
+# Same Debian release as the runtime stage so glibc matches
 FROM rust:slim-trixie AS builder
+
+# The image can be some days behind the newest stable Rust
+RUN rustup toolchain install stable --profile minimal && rustup default stable
 
 WORKDIR /app
 
