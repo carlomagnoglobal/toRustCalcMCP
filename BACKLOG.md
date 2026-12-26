@@ -13,7 +13,7 @@ Last updated: 2026-12-25. Goal: run every feature of `calc`, keep the port's own
   do 646 of 650 broken programs made at random, errors and warnings included.
 - All of calc's own library scripts load with the same output.
 - Code and error texts taken from calc are in `src/calc/`, under LGPL-2.1.
-- Workflows are off until January 2027.
+- The CI and Release workflows are on.
 - Latest release: `v0.8.0`; 0.9.0 is not tagged.
 
 ## Where it still differs from calc
