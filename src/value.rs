@@ -239,6 +239,7 @@ pub mod guard {
     pub const NO_NEW_TYPE: u16 = 4;
     pub const NO_ERROR: u16 = 8;
     pub const NO_COPY_TO: u16 = 16;
+    pub const NO_RELOCATE: u16 = 32;
     pub const NO_ASSIGN_FROM: u16 = 64;
     pub const NO_COPY_FROM: u16 = 128;
 }
@@ -459,7 +460,7 @@ pub fn source_text(value: &Value, cfg: &Config) -> String {
 fn escaped(text: &str) -> String {
     let octets = crate::octets::bytes(text);
     let mut out = String::new();
-    for octet in octets {
+    for (at, &octet) in octets.iter().enumerate() {
         match octet {
             b'\n' => out.push_str("\\n"),
             b'\r' => out.push_str("\\r"),
@@ -469,6 +470,8 @@ fn escaped(text: &str) -> String {
             11 => out.push_str("\\v"),
             12 => out.push_str("\\f"),
             27 => out.push_str("\\e"),
+            // Before an octal digit it takes all of its own.
+            0 if matches!(octets.get(at + 1), Some(b'0'..=b'7')) => out.push_str("\\000"),
             0 => out.push_str("\\0"),
             b'"' => out.push_str("\\\""),
             b'\\' => out.push_str("\\\\"),

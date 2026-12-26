@@ -239,10 +239,17 @@ pub fn copy_into(src: &Value, dst: &mut Value, rest: &[Value]) -> Result<(), Str
         }
     };
     if let Value::Block(block) = dst {
-        let from = octets(src, true)?;
-        let count = take(from.len())?;
+        let mut from = octets(src, true)?;
+        // calc counts a number in its 32-bit digits, and copies whole ones.
+        let unit = if matches!(src, Value::Number(_)) {
+            4
+        } else {
+            1
+        };
+        from.resize(from.len().next_multiple_of(unit), 0);
+        let count = take(from.len() / unit)?;
         let at = given.unwrap_or(block.len());
-        return block.write(at, &from[start..start + count]);
+        return block.write(at, &from[start * unit..(start + count) * unit]);
     }
     let at = given.unwrap_or(0);
     if let (Value::Str(from), Value::Str(to)) = (src, &*dst) {

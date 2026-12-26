@@ -5833,6 +5833,25 @@ fn test_a_file_runs_up_to_what_is_wrong_in_it() {
     std::fs::remove_file(&path).ok();
 }
 
+/// Not in a script, as calc crashes after a few of these; the values are calc's.
+#[test]
+fn test_pmod_follows_the_modulus_and_the_mode() {
+    for (code, want) in [
+        ("pmod(2,3,-10)", "-2"),
+        ("pmod(2,5,-10)", "-8"),
+        ("config(\"mod\",1); pmod(2,3,-10)", "8"),
+        ("config(\"mod\",1); pmod(2,3,10)", "-2"),
+        ("config(\"mod\",4); pmod(2,5,-10)", "2"),
+        ("config(\"mod\",16); pmod(2,3,10)", "-2"),
+        ("config(\"mod\",16); pmod(5,1,10)", "5"),
+        ("config(\"mod\",17); pmod(5,1,-10)", "5"),
+        ("config(\"mod\",17); pmod(5,1,10)", "-5"),
+    ] {
+        let shown = render(code);
+        assert_eq!(shown.lines().last(), Some(want), "{code}");
+    }
+}
+
 #[test]
 fn test_wrong_argument_counts_are_no_error_values() {
     let mut it = Interp::new();

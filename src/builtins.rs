@@ -546,11 +546,21 @@ fn f_comb(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if k.is_negative() || (x.is_integer() && !x.is_negative() && *x.numer() < k) {
         return Ok(integer(BigInt::from(0)));
     }
-    let count = factor_count("comb", &k)?;
+    // For whole x the shorter of two equal products serves; and for negative
+    // ones comb(-x, k) is comb(x + k - 1, k) with the sign of (-1)^k.
+    let (top, count, negate) = match (x.is_integer(), x.is_negative()) {
+        (false, _) => (x.clone(), k.clone(), false),
+        (true, false) => (x.clone(), (x.numer() - &k).min(k.clone()), false),
+        (true, true) => {
+            let top: BigInt = -x.numer() - 1 + &k;
+            let count = (&top - &k).min(k.clone());
+            (Num::from_integer(top), count, (&k % 2u32).is_one())
+        }
+    };
+    let count = factor_count("comb", &count)?;
     let factorial = (1..=count).fold(BigInt::from(1), |product, i| product * i);
-    Ok(Value::Number(
-        falling(x, count) / Num::from_integer(factorial),
-    ))
+    let result = falling(&top, count) / Num::from_integer(factorial);
+    Ok(Value::Number(if negate { -result } else { result }))
 }
 
 // Permutations: P(n, k) = n! / (n-k)!
@@ -700,16 +710,20 @@ fn prime_count(name: &str, count: &BigInt) -> Result<i64, String> {
 }
 
 // nextcand(n [, count [, skip [, residue [, modulus]]]])
-fn f_nextcand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_nextcand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let (n, count, skip, residue, modulus) = candidate_args("nextcand", a)?;
-    let found = number::nextcand(&n, count, &skip, &residue, &modulus)?;
+    let generator = calc_rand(it)?;
+    let random = &mut |span: &BigInt| random_below(generator, span);
+    let found = number::nextcand(&n, count, &skip, &residue, &modulus, random)?;
     Ok(integer(found))
 }
 
 // prevcand(n [, count [, skip [, residue [, modulus]]]])
-fn f_prevcand(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_prevcand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     let (n, count, skip, residue, modulus) = candidate_args("prevcand", a)?;
-    let found = number::prevcand(&n, count, &skip, &residue, &modulus)?;
+    let generator = calc_rand(it)?;
+    let random = &mut |span: &BigInt| random_below(generator, span);
+    let found = number::prevcand(&n, count, &skip, &residue, &modulus, random)?;
     Ok(integer(found))
 }
 
@@ -887,18 +901,17 @@ fn f_lfactor(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Probabilistic primality test
-fn f_ptest(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_ptest(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("ptest", a, 1, 3)?;
     let or_one = |i: usize| match a.get(i) {
         Some(_) => int(a, i),
         None => Ok(BigInt::from(1)),
     };
     let count = prime_count("ptest", &or_one(1)?)?;
-    Ok(Value::boolean(number::ptest(
-        &int(a, 0)?,
-        count,
-        &or_one(2)?,
-    )))
+    let (n, skip) = (int(a, 0)?, or_one(2)?);
+    let generator = calc_rand(it)?;
+    let random = &mut |span: &BigInt| random_below(generator, span);
+    Ok(Value::boolean(number::ptest(&n, count, &skip, random)))
 }
 
 // Euler numbers
@@ -1484,17 +1497,21 @@ fn f_rand(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     if !span.is_positive() || span.bits() > 1_000_000 {
         return Err("rand: range out of bounds".to_string());
     }
-    let generator = calc_rand(it)?;
-    // As many bits as the largest offset has, until one is in range.
-    let width = (&span - 1u32).bits();
-    let offset = loop {
-        let offset = random_bits(generator, width);
-        if offset < span {
-            break offset;
-        }
-    };
-    Ok(integer(low + offset))
+    Ok(integer(low + random_below(calc_rand(it)?, &span)))
 }
+
+/// A random number from 0 up to but not including `span`: as many bits as the
+/// largest has, until one is in range.
+fn random_below(generator: &mut rand::Generator, span: &BigInt) -> BigInt {
+    let width = (span - 1u32).bits();
+    loop {
+        let drawn = random_bits(generator, width);
+        if drawn < *span {
+            return drawn;
+        }
+    }
+}
+
 /// calc's `random([[min,] beyond])`, from its Blum-Blum-Shub generator.
 fn f_random(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("random", a, 0, 2)?;
@@ -1621,9 +1638,11 @@ fn f_srandom(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             let trials = int(a, 3)?.to_i64().filter(|t| t.abs() < 1 << 24);
             let trials = trials.ok_or("srandom: too many trials")?;
             // Both primes are 3 mod 4.
-            let prime = |from: BigInt| {
-                let skip = BigInt::from(0);
-                number::nextcand(&from, trials, &skip, &BigInt::from(3), &BigInt::from(4))
+            let generator = calc_rand(it)?;
+            let mut prime = |from: BigInt| {
+                let (skip, three, four) = (BigInt::from(0), BigInt::from(3), BigInt::from(4));
+                let random = &mut |span: &BigInt| random_below(generator, span);
+                number::nextcand(&from, trials, &skip, &three, &four, random)
             };
             let modulus = prime(int(a, 1)?)? * prime(int(a, 2)?)?;
             Blum::with_modulus(modulus.magnitude().clone())
@@ -2465,7 +2484,7 @@ fn f_strrev(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 
 // Phase 5.2: Advanced Modular Arithmetic Functions
 
-fn f_pmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_pmod(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("pmod", a, 2, 3)?;
     // With two arguments, an extension to calc: x modulo y in [0, |y|).
     if a.len() == 2 {
@@ -2483,7 +2502,20 @@ fn f_pmod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
             .filter(|p| u64::from(*p) * x.bits() < 1 << 28);
         return Ok(integer(x.pow(power.ok_or("pmod: power too large")?)));
     }
-    Ok(integer(x.modpow(&power, &m)))
+    // calc's rules for the sign, as `config("mod")` has them.
+    let size = m.abs();
+    let residue = x.modpow(&power, &size);
+    if residue.is_zero() || size.is_one() {
+        return Ok(integer(BigInt::from(0)));
+    }
+    let mode = config_mode(it, "mod");
+    let mut negative = mode & 4 == 0 && m.is_negative();
+    negative ^= mode & 1 != 0;
+    let other = &size - &residue;
+    if mode & 16 != 0 && residue != other {
+        negative = residue > other;
+    }
+    Ok(integer(if negative { -other } else { residue }))
 }
 
 fn f_quomod(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
@@ -2941,6 +2973,19 @@ fn f_assoc(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // Get all keys from a hash as a list
 fn f_indices(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc_range("indices", a, 1, 2)?;
+    if let (Value::Matrix(m), Some(Value::Number(at))) = (&a[0], a.get(1)) {
+        let mut at = at.to_integer().to_i64().ok_or("indices: out of range")?;
+        if at < 0 || at as usize >= m.data.len() {
+            return Ok(Value::Null);
+        }
+        let mut indices = Vec::new();
+        for (low, high) in m.dims.iter().rev() {
+            let width = high - low + 1;
+            indices.insert(0, integer(BigInt::from(at % width + low)));
+            at /= width;
+        }
+        return Ok(Value::List(indices));
+    }
     let Value::Hash(map) = &a[0] else {
         return Err("indices: argument must be a hash".to_string());
     };
@@ -4466,9 +4511,8 @@ fn f_eval(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     }
     let exprs = crate::parser::parse(&expr_str).map_err(|e| format!("eval: parse error: {}", e))?;
 
-    // Evaluate all expressions and return the last result
     it.evaluating += 1;
-    let result = exprs.iter().try_fold(Value::Null, |_, expr| it.eval(expr));
+    let result = it.run_apart(exprs);
     it.evaluating -= 1;
     result
 }
@@ -5934,17 +5978,11 @@ fn prime_count_up_to(n: u64) -> u64 {
 }
 
 // mmin(x, m): residue of x mod m with minimal absolute value
-fn f_mmin(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+fn f_mmin(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("mmin", a, 2)?;
-    let (x, m) = (n(a, 0)?, n(a, 1)?.abs());
-    if m.is_zero() {
-        return Ok(Value::Number(x.clone()));
-    }
-    let mut r = x - &m * (x / &m).floor();
-    if &r + &r > m {
-        r -= &m;
-    }
-    Ok(Value::Number(r))
+    // calc's mod(x, m, 16): to the nearest multiple of m.
+    let nearest = integer(BigInt::from(16));
+    f_mod(it, &[a[0].clone(), a[1].clone(), nearest])
 }
 
 // minv(a, m): modular inverse, with the sign `config("mod")` asks for
@@ -6819,60 +6857,52 @@ fn f_unique(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 }
 
 // Find minimum value in list
-fn f_min_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if let Some(result) = of_strings("min", a) {
-        return Ok(result);
+fn f_min_list(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    extreme(it, "min", a, false)
+}
+
+/// calc's `min` and `max`: of lists that of their items, of objects what
+/// `TYPE_min` or `TYPE_max` gives or else the object.
+fn extreme(it: &mut Interp, name: &str, a: &[Value], listed: bool) -> Result<Value, String> {
+    let mut best = Value::Null;
+    for value in a {
+        let term = match value {
+            Value::List(items) => extreme(it, name, items, true)?,
+            Value::Object(_) => crate::matrix::user_op(it, name, std::slice::from_ref(value))
+                .unwrap_or_else(|| Ok(value.clone()))?,
+            other => other.clone(),
+        };
+        if matches!(best, Value::Null) {
+            best = term;
+            continue;
+        }
+        match term {
+            Value::Null => continue,
+            Value::Error(_) if !listed => return Ok(term),
+            _ => {}
+        }
+        let pair = [best, term];
+        let order = match pair.iter().any(|v| matches!(v, Value::Object(_))) {
+            true => crate::matrix::required(it, "rel", &pair)?,
+            false => f_cmp(it, &pair)?,
+        };
+        let [first, second] = pair;
+        let Value::Number(order) = order else {
+            let list = if listed { "LIST" } else { "" };
+            return Err(format!("E_{list}{}", name.to_uppercase()));
+        };
+        let replaces = match name {
+            "min" => order.is_positive(),
+            _ => order.is_negative(),
+        };
+        best = if replaces { second } else { first };
     }
-    let mut all = Vec::new();
-    numbers("min", a, &mut all)?;
-    Ok(all
-        .into_iter()
-        .min()
-        .map_or(Value::Null, |x| Value::Number(x.clone())))
+    Ok(best)
 }
 
 // Find maximum value in list
-/// `min`, `max` and `sum` of arguments that are all strings.
-fn of_strings(name: &str, a: &[Value]) -> Option<Value> {
-    let strings: Option<Vec<&String>> = a
-        .iter()
-        .map(|v| match v {
-            Value::Str(s) => Some(&**s),
-            _ => None,
-        })
-        .collect();
-    let strings = strings.filter(|s| !s.is_empty())?;
-    let out = match name {
-        "min" => strings.into_iter().min()?.clone(),
-        "max" => strings.into_iter().max()?.clone(),
-        _ => strings.into_iter().map(String::as_str).collect(),
-    };
-    Some(Value::Str(out.into()))
-}
-
-/// The numbers among the arguments, looking inside lists, as calc.
-fn numbers<'a>(name: &str, a: &'a [Value], out: &mut Vec<&'a Num>) -> Result<(), String> {
-    for value in a {
-        match value {
-            Value::Number(x) => out.push(x),
-            Value::List(items) => numbers(name, items, out)?,
-            Value::Null => {}
-            _ => return Err(format!("{name}: expects numbers")),
-        }
-    }
-    Ok(())
-}
-
-fn f_max_list(_it: &mut Interp, a: &[Value]) -> Result<Value, String> {
-    if let Some(result) = of_strings("max", a) {
-        return Ok(result);
-    }
-    let mut all = Vec::new();
-    numbers("max", a, &mut all)?;
-    Ok(all
-        .into_iter()
-        .max()
-        .map_or(Value::Null, |x| Value::Number(x.clone())))
+fn f_max_list(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
+    extreme(it, "max", a, false)
 }
 
 // Sum all numeric elements in list
@@ -6881,13 +6911,20 @@ fn f_sum_list(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
         values.iter().try_fold(sum, |sum, v| match (sum, v) {
             (sum, Value::List(items)) => add(it, sum, items),
             (sum, Value::Null) => Ok(sum),
-            (Value::Null, v) => Ok(v.clone()),
-            (sum, v) => it.binary_values(BinOp::Add, sum, v.clone()),
+            (sum, v) => {
+                let own = match v {
+                    Value::Object(_) => crate::matrix::user_op(it, "sum", std::slice::from_ref(v)),
+                    _ => None,
+                };
+                let v = own.unwrap_or_else(|| Ok(v.clone()))?;
+                match sum {
+                    Value::Null => Ok(v),
+                    sum => it.binary_values(BinOp::Add, sum, v),
+                }
+            }
         })
     }
-    if let Some(result) = of_strings("sum", a) {
-        return Ok(result);
-    }
+    // Strings join, as with `+`.
     add(it, Value::Null, a)
 }
 
@@ -7491,7 +7528,7 @@ fn f_name(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
 // calclevel(): how many functions and `eval`s are running
 fn f_calclevel(it: &mut Interp, a: &[Value]) -> Result<Value, String> {
     argc("calclevel", a, 0)?;
-    Ok(integer(BigInt::from(it.frames.len() + it.evaluating)))
+    Ok(integer(BigInt::from(it.frames.len())))
 }
 
 // inputlevel(): how many files and `eval` strings are being read
@@ -7806,7 +7843,24 @@ fn format_value(
         Value::Block(b) if conversion == 'c' => b.text_from(0).chars().take(1).collect(),
         Value::Number(x) if conversion == 'f' => crate::value::decimal_text(x, &cfg),
         Value::Number(x) if conversion == 'g' => general_text(x, &cfg),
-        _ => value.render(&cfg),
+        // What holds numbers shows them as the conversion has it.
+        _ => {
+            let mode = match conversion {
+                'f' => Some(Mode::Real),
+                'r' => Some(Mode::Frac),
+                'e' => Some(Mode::Sci),
+                'n' => Some(Mode::Eng),
+                'x' => Some(Mode::Hex),
+                'o' => Some(Mode::Oct),
+                'b' => Some(Mode::Bin),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                cfg.mode = mode;
+                cfg.mode2 = None;
+            }
+            value.render(&cfg)
+        }
     }
 }
 

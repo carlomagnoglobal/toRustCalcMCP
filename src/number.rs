@@ -910,8 +910,9 @@ pub fn nextcand(
     skip: &BigInt,
     residue: &BigInt,
     modulus: &BigInt,
+    random: Random,
 ) -> Result<BigInt, String> {
-    candidate_from(n, count, skip, residue, modulus, true)
+    candidate_from(n, count, skip, residue, modulus, true, random)
 }
 
 /// prevcand(n, ...): the largest `i` below `|n|` that `ptest` accepts and that
@@ -922,8 +923,9 @@ pub fn prevcand(
     skip: &BigInt,
     residue: &BigInt,
     modulus: &BigInt,
+    random: Random,
 ) -> Result<BigInt, String> {
-    candidate_from(n, count, skip, residue, modulus, false)
+    candidate_from(n, count, skip, residue, modulus, false, random)
 }
 
 /// Candidates tried before giving up.
@@ -936,6 +938,7 @@ fn candidate_from(
     residue: &BigInt,
     modulus: &BigInt,
     upward: bool,
+    random: Random,
 ) -> Result<BigInt, String> {
     let n = n.abs();
     let beyond = |i: &BigInt| {
@@ -945,7 +948,7 @@ fn candidate_from(
             *i < n && !i.is_negative()
         }
     };
-    let accept = |i: &BigInt| beyond(i) && ptest(i, count, skip);
+    let mut accept = |i: &BigInt| beyond(i) && ptest(i, count, skip, random);
     if modulus.is_zero() {
         let found = accept(residue);
         return Ok(if found { residue.clone() } else { bi(0) });
@@ -969,7 +972,7 @@ fn candidate_from(
         if !upward && i < bi(2) {
             return Ok(bi(0));
         }
-        if ptest(&i, count, skip) {
+        if ptest(&i, count, skip, random) {
             return Ok(i);
         }
         i += &step;
@@ -1070,8 +1073,15 @@ pub fn lfactor(n: i64) -> Result<BigInt, String> {
     Ok(factors.last().cloned().unwrap_or_else(|| bi(n)))
 }
 
+/// calc's `config("redc2")`: numbers with fewer 32-bit digits are tested in
+/// Montgomery's form, which shows in the random bases.
+const REDC_DIGITS: u64 = 25;
+
+/// A source of random numbers from 0 up to but not including its argument.
+pub type Random<'a> = &'a mut dyn FnMut(&BigInt) -> BigInt;
+
 /// calc's `ptest(n, count, skip)`: false proves `|n|` composite.
-pub fn ptest(n: &BigInt, count: i64, skip: &BigInt) -> bool {
+pub fn ptest(n: &BigInt, count: i64, skip: &BigInt, random: Random) -> bool {
     let n = n.abs();
     if n < bi(2) {
         return false;
@@ -1087,15 +1097,15 @@ pub fn ptest(n: &BigInt, count: i64, skip: &BigInt) -> bool {
             return false;
         }
     }
-    let count = count.unsigned_abs().min(1 << 16) as usize;
+    if n == bi(3) {
+        return true;
+    }
+    let count = count.unsigned_abs() as usize;
     let minus_one: BigInt = &n - 1;
     let s = minus_one.trailing_zeros().unwrap_or(0);
     let odd = &minus_one >> s;
     let passes = |base: BigInt| {
         let base = base.mod_floor(&n);
-        if base.is_zero() {
-            return true;
-        }
         let mut x = base.modpow(&odd, &n);
         if x == bi(1) || x == minus_one {
             return true;
@@ -1105,8 +1115,26 @@ pub fn ptest(n: &BigInt, count: i64, skip: &BigInt) -> bool {
             x == minus_one
         })
     };
-    // A skip of 0 asks for random bases; successive primes serve.
-    if *skip == bi(0) || *skip == bi(1) {
+    // A skip of 0 asks for random bases other than 1 and n - 1.
+    if skip.is_zero() {
+        let digits = n.bits().div_ceil(32);
+        if digits >= REDC_DIGITS {
+            let span = &n - 3;
+            return (0..count).all(|_| passes(random(&span) + 2));
+        }
+        // calc draws `b * 2^(32 * digits)` modulo n for the base `b`.
+        let span = &n - 1;
+        let one = (bi(1) << (32 * digits)) % &n;
+        let Some(back) = one.modinv(&n) else {
+            return false;
+        };
+        (0..count).all(|_| loop {
+            let drawn = random(&span) + 1;
+            if drawn != one && &drawn + &one != n {
+                break passes(drawn * &back);
+            }
+        })
+    } else if *skip == bi(1) {
         small_primes()
             .take(count)
             .take_while(|&p| BigInt::from(p) <= n)

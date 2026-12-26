@@ -1,0 +1,30 @@
+Not initializing matrix, object or list
+
+Function "nofunc" is undefined
+
+Function "po_rel" is undefined
+
+Function "po_add" is undefined
+
+Incompatible matrix bounds for add
+
+Incompatible matrix dimensions for sub
+
+Incompatible bounds for 1D * 1D  matmul
+
+Incompatible bounds for 1D * 2D matmul
+
+Incompatible bounds for 2D * 1D matmul
+
+Incompatible bounds for 2D * 2D matrix mul
+
+Matrix is not invertible
+
+Matrix is not invertible
+
+Incompatible matrix bounds for add
+
+Incompatible matrix bounds for add
+
+Error 27 caused errcount to exceed errmax
+

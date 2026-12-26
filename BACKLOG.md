@@ -30,13 +30,11 @@ Small ones left:
 - In `read a $b`, an error while `a` runs does not keep `$b` from being read;
   calc then takes `$b` for a new command.
 
-Found by running the examples of calc's help files, and still open:
-
-- `p->one` for an element of the object that `p` points to.
-- `deg=` for a variable that a function fills, as in `d2dms(x, deg=, min=, sec=)`.
-- `*(p + 1)` where `p` points to an element; `max`, `min` and `sum` of objects;
-  `ptest(91,-1,0)`; `mmin` and `pmod` with a negative modulus; `comb` of very
-  large numbers; and examples of `protect`, `variable` and `mat` to look into.
+The examples in calc's help files were run in both programs (2,083 lines). What
+still differs there is in the lists here: printed addresses, `*(p + 1)`,
+`argv(0)`, `ilog(x)`, `links`, and the compiled code that
+`config("trace", 8)` lists. In `rsearch(L, 4i, 4)` calc
+stops with "This should not happen"; the port answers.
 
 Cannot be matched, or would mean nothing here:
 
@@ -52,7 +50,7 @@ On purpose:
   (`norm(list)`, `trunc(matrix)`), `str` of any value, `push(x)`, `join(h, sep)`,
   `count(list, x)`, `fsize(name)`, `remove(name)`, `fprintf(2, ..)`, `insert`
   and `delete` of an association,
-  negative list indices, a function's name as a value, `for i = 1, 10`, several
+  `ilog(x)` with one argument, negative list indices, a function's name as a value, `for i = 1, 10`, several
   separate commands on the command line, `ungetc(f)` with no character.
 - `argv(0)` is `rcalc`; pointers to values print as `v-ptr`, with no address.
 - Outside the command line (library, MCP, web), a line runs up to an undefined
@@ -74,6 +72,24 @@ bytes from beyond its string.
 
 ## Behaviour changes since `v0.8.0`
 
+- `p->x` is the element `x` of what `p` points to. `a=` or `a = 1` may stand for
+  a variable that a function fills, as in `d2dms(x, deg=, min=, sec=)`.
+- Adding or multiplying matrices whose sizes do not fit, inverting a singular
+  one, and an operation for which an object type has no function, now stop the
+  line, as in calc. They gave an error value.
+- `print` writes each value before it works out the next.
+- `eval` sees no locals of its caller and keeps its own; it gives the last value
+  that is not null, and a failure or `quit` inside it stops the caller too.
+- `copy` of a number to a block writes whole 32-bit words and counts in them.
+- `ptest`, `nextcand` and `prevcand` with a skip of 0 take their bases from
+  `rand`, so they change what `rand` gives next.
+- `pmod` and `mmin` follow the sign of the modulus, and `pmod` `config("mod")`.
+- `max`, `min` and `sum` take objects; `comb` works for large and negative
+  numbers; `indices(matrix, n)` gives the indices of element n.
+- `%r`, `%x`, `%e` and the like reach the numbers inside lists and matrices.
+- Assigning through what is not a pointer (`*n = 6`) gives an error value.
+- After `mat` or `obj` outside `global`, `local` and `static`, a comma starts an
+  expression, as in `mat A[2] = {1,2}, A`.
 - On the command line: a result follows a tab, except with `-p`; a line naming an
   undefined variable does not run, and a function that uses one is not defined; a
   function must declare the variables it assigns; an error ends piped input
